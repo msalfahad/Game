@@ -36,13 +36,35 @@ let mySlot = 0;
 let countdownTimer: ReturnType<typeof setInterval> | null = null;
 
 const ids = ['scrOnlineHome', 'scrQueue', 'scrParty', 'scrSeries', 'scrOnlineOver', 'scrBoard'];
+/** True from match:start until the player is back on an online menu screen. */
+let liveMatch = false;
 function showOnline(id: string) {
-  hideScreens();
-  for (const s of ids) document.getElementById(s)?.classList.add('hidden');
+  liveMatch = false;
+  hideScreens(); // hides every screen, the online ones included
   document.getElementById(id)?.classList.remove('hidden');
 }
 export function hideOnlineScreens() {
   for (const s of ids) document.getElementById(s)?.classList.add('hidden');
+}
+/** Is the player currently inside the online flow (lobby screens or a live match)? */
+function onlineFlowActive(): boolean {
+  if (liveMatch) return true;
+  return ids.some((s) => s !== 'scrBoard' && document.getElementById(s)?.classList.contains('hidden') === false);
+}
+/**
+ * Back out of whatever online state we are in (queue, party room, series) —
+ * called when the player returns to the title, e.g. with the phone BACK button.
+ */
+export function leaveOnline() {
+  stopCountdown();
+  if (onlineFlowActive()) {
+    net.leaveQueue();
+    net.leaveRoom();
+    net.leaveSeries();
+    hooks?.stopMatch?.();
+  }
+  liveMatch = false;
+  hideOnlineScreens();
 }
 
 export function buildOnlineScreens(h: OnlineHooks) {
@@ -123,6 +145,21 @@ export function buildOnlineScreens(h: OnlineHooks) {
     <button class="alt" id="boardBack">◀ BACK</button>`;
   root.appendChild(board);
   document.getElementById('boardBack')!.addEventListener('click', () => show('scrTitle'));
+
+  // The between-games countdown must never be a trap: give it its own exit
+  // (appended here so the screen's markup above stays untouched).
+  const serLeave = document.createElement('button');
+  serLeave.className = 'alt';
+  serLeave.id = 'serLeave';
+  serLeave.textContent = '✕ LEAVE SERIES';
+  serLeave.addEventListener('click', () => {
+    net.leaveSeries();
+    hooks.stopMatch?.();
+    stopCountdown();
+    showOnline('scrOnlineHome');
+    refreshWho();
+  });
+  document.getElementById('scrSeries')!.appendChild(serLeave);
 
   // Floating reaction pop-ups layer (over everything).
   if (!document.getElementById('reactPops')) {
@@ -568,7 +605,6 @@ function stopCountdown() {
 /** Title-screen LEADERBOARD: fetch the top players from the game server. */
 export async function showLeaderboard() {
   hideScreens();
-  for (const s of ids) document.getElementById(s)?.classList.add('hidden');
   document.getElementById('scrBoard')!.classList.remove('hidden');
   const list = document.getElementById('boardList')!;
   const note = (t: string) => { list.innerHTML = `<p class="tag">${t}</p>`; };

@@ -33,9 +33,17 @@ let chosenGameId = 'frost-1';
 /** True while the player came in via the DAILY card: NEXT skips the world list. */
 let dailyPending = false;
 
-const ids = ['scrTitle', 'scrChar', 'scrFamilies', 'scrGames', 'scrVs', 'scrOver'];
+/**
+ * Hide EVERY menu screen — the local ones built here and any screen another
+ * module adds under #screens (online lobby, leaderboard, …). `show()` used to
+ * hide only its own six, so BACK from Play Online / Leaderboard left that
+ * screen on top of the title and the player was stuck.
+ */
+function hideAll() {
+  root.querySelectorAll('.screen').forEach((s) => s.classList.add('hidden'));
+}
 export function show(id: string) {
-  for (const s of ids) document.getElementById(s)?.classList.add('hidden');
+  hideAll();
   document.getElementById(id)?.classList.remove('hidden');
   // Only run the live hero animations while the select screen is on view.
   if (id === 'scrChar') startCharSelect3d();
@@ -55,7 +63,7 @@ function renderDaily() {
 }
 /** Hide every menu screen so the 3D canvas + HUD are visible during a match. */
 export function hideScreens() {
-  for (const s of ids) document.getElementById(s)?.classList.add('hidden');
+  hideAll();
   stopCharSelect3d();
 }
 
@@ -91,6 +99,7 @@ export function buildScreens(hooks: Hooks) {
       <div class="diff" data-d="expert">EXPERT</div>
     </div>
     <button class="big" id="charNext">NEXT ▶</button>
+    <button class="alt" data-go="scrTitle">◀ BACK</button>
   </div>
 
   <div id="scrFamilies" class="screen hidden">
@@ -254,6 +263,8 @@ function countGames(): number {
 
 function buildTuning() {
   const drawer = document.getElementById('tuneDrawer')!;
+  // Balance sliders are a developer tool: players only see them with ?debug=1.
+  if (!DEBUG) document.getElementById('tuneBtn')!.style.display = 'none';
   document.getElementById('tuneBtn')!.addEventListener('click', () => drawer.classList.toggle('hidden'));
   document.getElementById('tuneClose')!.addEventListener('click', () => drawer.classList.add('hidden'));
   const rows = Array.from(drawer.querySelectorAll('.tuneRow')) as HTMLElement[];
@@ -263,8 +274,6 @@ function buildTuning() {
       const k = input.dataset.k as keyof typeof TUNING;
       input.value = String(Math.round((TUNING[k] as number) * 100));
       (row.querySelector('em') as HTMLElement).textContent = input.value + '%';
-  // Balance sliders are a developer tool: players only see them with ?debug=1.
-  if (!DEBUG) document.getElementById('tuneBtn')!.style.display = 'none';
     }
   };
   for (const row of rows) {

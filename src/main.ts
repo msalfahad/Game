@@ -4,7 +4,7 @@ import { SFX } from './core/audio';
 import { loadTuning } from './core/tuning';
 import { Match } from './game/match';
 import { buildScreens, show, hideScreens, showResults } from './ui/screens';
-import { buildOnlineScreens, enterOnline, offerInviteJoin, showLeaderboard } from './ui/online';
+import { buildOnlineScreens, enterOnline, leaveOnline, offerInviteJoin, showLeaderboard } from './ui/online';
 import { setupInstall } from './ui/install';
 import { characterVoice } from './core/voice-barks';
 import { OnlineMatch } from './net/onlinematch';
@@ -36,8 +36,9 @@ function enterMatch(kind: 'offline' | 'online') {
   inMatch = true;
   matchKind = kind;
   // Push a history entry so the browser/phone BACK button pops back to the menu
-  // instead of leaving the site.
-  history.pushState({ inMatch: true }, '');
+  // instead of leaving the site. One entry is reused for rematches / the next
+  // game of a series, so BACK never needs more than one press per match.
+  if (!history.state?.inMatch) history.pushState({ inMatch: true }, '');
 }
 function quitToMenu() {
   if (!inMatch) return;
@@ -97,7 +98,14 @@ document.getElementById('quit')!.addEventListener('pointerdown', (e) => {
   e.stopPropagation();
   if (inMatch) history.back(); // pops the pushed state → popstate → quitToMenu
 });
-addEventListener('popstate', () => { if (inMatch) quitToMenu(); });
+addEventListener('popstate', () => {
+  if (inMatch) { quitToMenu(); return; }
+  // BACK on a menu (results, series countdown, queue, party…) returns to the
+  // title, so the phone BACK button is never a dead key and never a trap.
+  leaveOnline();
+  SFX.playMusic('menu');
+  show('scrTitle');
+});
 
 // Mute toggle.
 // In-game speaker button = master (all sound) mute. Persists + syncs the title
@@ -119,10 +127,10 @@ addEventListener('pointerdown', () => { SFX.unlock(); SFX.playMusic('menu'); }, 
 
 document.getElementById('loading')!.style.display = 'none';
 show('scrTitle');
+(globalThis as Record<string, unknown>).__booted = true; // see the boot-failure fallback in index.html
 
 offerInviteJoin();
 setupInstall();
-(globalThis as Record<string, unknown>).__booted = true; // see the boot-failure fallback in index.html
 
 // Test/debug handle for the QA harness (scripts/qa) — only with ?debug=1.
 if (DEBUG) (globalThis as Record<string, unknown>).__ba = { engine, input, match };
