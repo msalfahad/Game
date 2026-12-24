@@ -345,6 +345,10 @@ html.tv #jumpBtn, html.tv #coach { display: none !important; }
 .head .sc.long { font-size: 12px; line-height: 17px; white-space: nowrap; }
 @media (orientation: portrait) { .head:has(.sc.long) { padding-left: 4px; padding-right: 4px; } #hudHeads:has(.sc.long) { gap: 6px; } }
 
+/* The coach points at the real controls: keep the control ribbon out of its way until it is done. */
+body.coaching #howLine { display: none !important; }
+#coachStep { direction: ltr; unicode-bidi: isolate; }
+
 /* --- Quit confirmation: the ✕ grows into "LEAVE?" for a moment ---------------- */
 #quit.ask { width: auto; padding: 0 14px; border-radius: 22px; gap: 6px; font-family: 'Bungee', system-ui, sans-serif; font-size: 14px;
   background: #E02A2A; border-color: #fff; box-shadow: 0 0 0 4px rgba(224, 42, 42, .35); animation: pulse .35s ease-in-out infinite alternate; }
