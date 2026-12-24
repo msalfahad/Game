@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { view } from '../core/viewport';
 import type { FamilyDef, GameDef, Mechanic } from '../data/maps';
 
 // Ambient life: small animated touches that make each world feel alive —
@@ -44,7 +45,7 @@ function flocks(scene: THREE.Scene, hs: number, col: number, size: number): Part
   let next = rand(1, 4);
   // Enter/leave just past the visible edge for this screen shape (the strip
   // behind the board spans about ±2.15·hs·aspect), so flocks never pop in.
-  const edge = () => hs * (2.15 * (innerWidth / Math.max(1, innerHeight)) + 0.4);
+  const edge = () => hs * (2.15 * view.aspect + 0.4); // cached size: reading innerWidth here forced a layout every frame
   const spawn = () => {
     const n = 3 + Math.floor(Math.random() * 5);
     const dir = Math.random() < 0.5 ? 1 : -1;

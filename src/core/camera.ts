@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { view } from './viewport';
 
 // Locked camera behaviour from the prototype (SPEC section 10):
 // ~35deg isometric feel via a perspective cam pulled back and up, aspect-aware
@@ -30,7 +31,7 @@ export class IsoCamera {
   private arenaHalfL = 24;
 
   constructor() {
-    this.cam = new THREE.PerspectiveCamera(52, innerWidth / innerHeight, 0.1, 600);
+    this.cam = new THREE.PerspectiveCamera(52, view.aspect, 0.1, 600);
   }
 
   /**
@@ -40,7 +41,7 @@ export class IsoCamera {
   frame(halfSize: number, zoomSpec: FrameZoom = 1) {
     this.halfSize = halfSize;
     this.zoom = zoomSpec;
-    const aspect = innerWidth / innerHeight;
+    const aspect = view.aspect;
     const zoom = typeof zoomSpec === 'function' ? zoomSpec(aspect < 1) : zoomSpec;
     this.cam.fov = 56;
     this.cam.aspect = aspect;
@@ -71,10 +72,14 @@ export class IsoCamera {
    * writes `base`/`look` just like the fixed framings do.
    */
   chaseBehind(tx: number, ty: number, tz: number, heading: number, dist = 13, height = 7.5) {
-    const aspect = innerWidth / innerHeight;
-    this.cam.fov = 62;
-    this.cam.aspect = aspect;
-    this.cam.updateProjectionMatrix();
+    // Called every frame by the race games: rebuild the projection only when
+    // the lens or the window actually changed.
+    const aspect = view.aspect;
+    if (this.cam.fov !== 62 || this.cam.aspect !== aspect) {
+      this.cam.fov = 62;
+      this.cam.aspect = aspect;
+      this.cam.updateProjectionMatrix();
+    }
     const fx = Math.sin(heading), fz = Math.cos(heading);
     const dx = tx - fx * dist, dy = ty + height, dz = tz - fz * dist;
     if (!this.chasing) {
@@ -100,7 +105,7 @@ export class IsoCamera {
   frameTopDown(halfSize: number) {
     this.halfSize = halfSize;
     this.zoom = 1;
-    const aspect = innerWidth / innerHeight;
+    const aspect = view.aspect;
     this.cam.fov = 52;
     this.cam.aspect = aspect;
     this.cam.updateProjectionMatrix();
@@ -124,7 +129,7 @@ export class IsoCamera {
   frameArena(halfW: number, halfL: number) {
     this.arenaHalfW = halfW;
     this.arenaHalfL = halfL;
-    const aspect = innerWidth / innerHeight;
+    const aspect = view.aspect;
     this.cam.fov = 46;
     this.cam.aspect = aspect;
     this.cam.updateProjectionMatrix();
@@ -154,7 +159,7 @@ export class IsoCamera {
   frameAngled(halfW: number, halfL: number) {
     this.arenaHalfW = halfW;
     this.arenaHalfL = halfL;
-    const aspect = innerWidth / innerHeight;
+    const aspect = view.aspect;
     this.cam.fov = 40;
     this.cam.aspect = aspect;
     this.cam.updateProjectionMatrix();
@@ -187,7 +192,7 @@ export class IsoCamera {
   }
 
   onResize() {
-    this.cam.aspect = innerWidth / innerHeight;
+    this.cam.aspect = view.aspect;
     this.cam.updateProjectionMatrix();
     // Chase rig re-derives its transform every tick, so a resize only needs the
     // projection refresh above.

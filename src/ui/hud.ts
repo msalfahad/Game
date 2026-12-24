@@ -1,5 +1,6 @@
 import type { Player } from '../game/player';
 import { faceIcon, attachFaces } from './portrait';
+import { view } from '../core/viewport';
 
 // In-match HUD (SPEC section 12): corner player panels (head + score/status),
 // top-center timer + objective, banner callouts, and the ability hint.
@@ -16,7 +17,17 @@ export function showHud(on: boolean) {
   document.getElementById('mute')!.classList.toggle('hidden', !on);
   document.getElementById('quit')!.classList.toggle('hidden', !on);
   abilityHintEl.style.display = on ? 'block' : 'none';
-  if (!on) { hideClimbMap(); hideIntro(); }
+  // The per-frame setters below only touch the DOM when their value changes;
+  // a new HUD starts from "unknown" so its first value is always written.
+  shownClock = -1;
+  shownHint = null;
+  if (!on) {
+    hideClimbMap();
+    hideIntro();
+    // A knockout taunt bubble (2.3 s) used to stay over the menu after ✕.
+    clearTimeout(tauntTimer);
+    document.getElementById('taunt')?.classList.remove('show');
+  }
 }
 
 // --- Match intro: 3-2-1-GO digits, control ribbon, "YOU" marker ---------------
@@ -94,12 +105,18 @@ export function hideHowLine(fade = false) {
 export function setYouMark(x: number, y: number) {
   const e = introEl('youMark');
   if (!e.firstChild) e.innerHTML = '<span>YOU<br>▼</span>';
-  e.style.display = 'block';
   // Keep the whole word on screen when the hero stands at the edge.
-  const cx = Math.max(30, Math.min(innerWidth - 30, x));
-  e.style.transform = `translate(${Math.round(cx)}px, ${Math.round(Math.max(40, y))}px) translate(-50%, -100%)`;
+  const cx = Math.round(Math.max(30, Math.min(view.w - 30, x))), cy = Math.round(Math.max(40, y));
+  // Called every frame of the intro: write the style only when the marker moved a whole pixel.
+  if (cx === youX && cy === youY && e.style.display === 'block') return;
+  youX = cx; youY = cy;
+  e.style.display = 'block';
+  e.style.transform = `translate(${cx}px, ${cy}px) translate(-50%, -100%)`;
 }
+let youX = -1, youY = -1;
 export function hideYouMark() {
+  if (youX === -1 && youY === -1) return; // already hidden (called every frame while the hero is off screen)
+  youX = youY = -1;
   const e = document.getElementById('youMark');
   if (e) e.style.display = 'none';
 }
@@ -137,7 +154,7 @@ export function showClimbMap(cols: string[], youIndex: number) {
     const d = document.createElement('div');
     d.style.cssText =
       `position:absolute;left:50%;width:${s}px;height:${s}px;margin-left:${-s / 2}px;` +
-      `border-radius:50%;background:${c};bottom:1%;transition:bottom .15s linear;` +
+      `border-radius:50%;background:${c};bottom:1%;transition:transform .15s linear;will-change:transform;` +
       (you ? 'border:2px solid #fff;box-shadow:0 0 8px #fff;z-index:2;' : 'opacity:.92;');
     el.appendChild(d);
     return d;
@@ -149,18 +166,30 @@ export function showClimbMap(cols: string[], youIndex: number) {
 /** progress: 0 (start) .. 1 (summit) per player; dead climbers fade. */
 export function updateClimbMap(progress: number[], dead?: boolean[]) {
   if (!climbMapEl) return;
-  progress.forEach((t, i) => {
+  // Called every frame. The dots used to animate `bottom`, which re-ran layout
+  // on every frame of the match (4 ms of a throttled frame); they now slide
+  // with a transform, which the compositor moves without layout, and the style
+  // is only written when a dot moves half a pixel.
+  if (climbH < 0 || climbViewH !== view.h) { climbViewH = view.h; climbH = climbMapEl.clientHeight; }
+  for (let i = 0; i < progress.length; i++) {
     const d = climbDots[i];
-    if (!d) return;
-    d.style.bottom = Math.max(0, Math.min(1, t)) * 92 + 1 + '%';
-    if (dead?.[i]) d.style.opacity = '0.25';
-  });
+    if (!d) continue;
+    const y = Math.round(Math.max(0, Math.min(1, progress[i])) * 0.92 * climbH * 2) / 2;
+    if (y !== climbPos[i]) { climbPos[i] = y; d.style.transform = `translateY(${-y}px)`; }
+    if (dead?.[i] && !climbDead[i]) { climbDead[i] = true; d.style.opacity = '0.25'; }
+  }
 }
+let climbPos: number[] = [];
+let climbDead: boolean[] = [];
+let climbH = -1, climbViewH = 0;
 
 export function hideClimbMap() {
   climbMapEl?.remove();
   climbMapEl = null;
   climbDots = [];
+  climbPos = [];
+  climbDead = [];
+  climbH = -1;
 }
 
 export function makeHeads(players: Player[], initialScore: string | number) {
@@ -223,15 +252,18 @@ export function markDead(p: Player) {
   }
 }
 
+/** Whole seconds the clock shows now (-1 = unknown). Games call setClock every frame. */
+let shownClock = -1;
 export function setClock(secondsLeft: number) {
-  const s = Math.max(0, secondsLeft);
-  const mm = Math.floor(s / 60);
-  const ss = Math.floor(s % 60);
-  clockEl.textContent = `${mm}:${String(ss).padStart(2, '0')}`;
+  const whole = Math.floor(Math.max(0, secondsLeft));
+  if (whole === shownClock) return; // 59 of 60 frames: nothing to do, no string, no DOM
+  shownClock = whole;
+  const ss = whole % 60;
+  clockEl.textContent = `${Math.floor(whole / 60)}:${ss < 10 ? '0' : ''}${ss}`;
 }
 
 export function setObjective(text: string) {
-  objectiveEl.textContent = text;
+  if (objectiveEl.textContent !== text) objectiveEl.textContent = text;
 }
 
 /** `ms` = how long it stays up; 0 keeps it up until the next banner / hideBanner(). */
@@ -267,6 +299,9 @@ export function taunt(heroName: string, text: string, col: string) {
   tauntTimer = window.setTimeout(() => el!.classList.remove('show'), 2300);
 }
 
+let shownHint: string | null = null;
 export function setAbilityHint(state: 'armed' | 'ready' | '') {
+  if (state === shownHint) return; // called every frame
+  shownHint = state;
   abilityHintEl.className = state;
 }

@@ -7,6 +7,7 @@ import { HITBOX_RADIUS } from '../player';
 import { speedMult, strengthMult, accuracyMult } from '../../data/characters';
 import { SFX } from '../../core/audio';
 import { matchTime } from '../../core/tuning';
+import { view } from '../../core/viewport';
 import { makeHeads } from '../../ui/hud';
 import { decorateRink, sealStrip, cornerServe, cornerBounce, type RinkDeco } from '../rinkdeco';
 
@@ -206,7 +207,7 @@ export class HockeyGame implements GameModule {
     you.cd = Math.max(0, you.cd - dt);
     if (you.freezeT > 0) { you.freezeT = Math.max(0, you.freezeT - dt); return; } // frozen by hazard
     if (this.ctx.input.hockeyDX !== 0) {
-      you.pos += this.ctx.input.hockeyDX / (innerWidth * 0.75);
+      you.pos += this.ctx.input.hockeyDX / (view.w * 0.75);
       this.ctx.input.hockeyDX = 0;
     } else {
       you.pos += this.ctx.input.ax * this.paddleSpeed(you) * dt;

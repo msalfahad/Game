@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Engine } from '../core/engine';
 import { Input } from '../core/input';
+import { view } from '../core/viewport';
 import { SFX } from '../core/audio';
 import { characterVoice } from '../core/voice-barks';
 import { Chaos } from './chaos';
@@ -308,7 +309,7 @@ export class Match {
     v.y += HITBOX_RADIUS * 2.15 * 0.9; // just above the hero's head
     v.project(this.engine.camera.cam);
     if (you.dead || !you.group.visible || v.z > 1 || Math.abs(v.x) > 1.05 || Math.abs(v.y) > 1.05) HUD.hideYouMark();
-    else HUD.setYouMark((v.x * 0.5 + 0.5) * innerWidth, (-v.y * 0.5 + 0.5) * innerHeight);
+    else HUD.setYouMark((v.x * 0.5 + 0.5) * view.w, (-v.y * 0.5 + 0.5) * view.h);
   }
 
   private loop(dt: number, elapsed: number) {
