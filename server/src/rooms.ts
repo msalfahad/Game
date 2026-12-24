@@ -529,6 +529,14 @@ export class Lobby {
     const winnerSlot = endMsg.ranking[0]?.slot ?? 0;
     if (state.mode === '2v2') { if (endMsg.winnerTeam === 0 || endMsg.winnerTeam === 1) state.score[endMsg.winnerTeam]++; }
     else state.score[winnerSlot] = (state.score[winnerSlot] ?? 0) + 1;
+    // Loophole fix: one result per ACCOUNT per game. The same token in two seats
+    // (two tabs) was paid twice, and in 2v2 with both on one team won twice. An
+    // account that holds more than one seat gets one game and never the win.
+    const seen = new Map<string, number>();
+    for (const seat of state.seats) {
+      const tok = seat.socketId ? this.sessions.get(seat.socketId)?.account.token : undefined;
+      if (tok) seen.set(tok, (seen.get(tok) ?? 0) + 1);
+    }
     for (const seat of state.seats) {
       if (!seat.socketId) continue;
       const sess = this.sessions.get(seat.socketId);
@@ -536,7 +544,9 @@ export class Lobby {
       sess.match = null;
       sess.socket.emit('match:end', endMsg);
       const won = state.mode === '2v2' ? seat.team === endMsg.winnerTeam : state.seats.indexOf(seat) === winnerSlot;
-      recordResult(sess.account.token, won);
+      const n = seen.get(sess.account.token) ?? 1;
+      if (n === 1) recordResult(sess.account.token, won);
+      else if (n > 1) { recordResult(sess.account.token, false); seen.set(sess.account.token, -1); }
     }
     for (const id of state.spectators) this.sessions.get(id)?.socket.emit('match:end', endMsg);
     state.sim = null;
