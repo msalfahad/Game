@@ -31,6 +31,13 @@ const BOOST = 25;
 const ACCEL = 2.4;
 const TURN = 2.4;
 const AUTOCURVE = 2.0;
+// Share of its speed a kart KEEPS per second while it grinds along a kerb.
+// (This was x0.92 per FRAME: 0.7 % left after one second at 60 fps, and a
+// different penalty at every frame rate.)
+const KERB_KEEP = 0.35;
+// Bots hold the SPEED button this share of the time: 60 / 68 / 76 / 83 %.
+const BOT_BOOST = 0.35;
+const BOT_BOOST_CAP = 0.5;
 
 export class KartGame implements GameModule {
   readonly stickMode = 'float' as const;
@@ -54,6 +61,10 @@ export class KartGame implements GameModule {
   private held: (Item | null)[] = [];
   private botItemT: number[] = [];
   private cruiseMul: number[] = [];
+  private botLane: number[] = [];
+  private botBoostT: number[] = [];
+  private botBoostOn: boolean[] = [];
+  private raceT = 0;
 
   private pickups: Pickup[] = [];
   private bananas: Banana[] = [];
@@ -84,7 +95,7 @@ export class KartGame implements GameModule {
 
     this.karts = []; this.head = []; this.speed = []; this.spinT = [];
     this.progress = []; this.lastTheta = []; this.laps = []; this.held = []; this.botItemT = [];
-    this.cruiseMul = [];
+    this.cruiseMul = []; this.botLane = []; this.botBoostT = []; this.botBoostOn = []; this.raceT = 0;
 
     // Grid start: strung out behind the finish line (θ = 0, +x axis) so they don't
     // start in a pile, alternating lanes, all pointing anticlockwise.
@@ -416,6 +427,7 @@ export class KartGame implements GameModule {
     if (this.finished) return;
     const ctx = this.ctx;
     this.timeLeft -= dt;
+    this.raceT += dt;
     ctx.setClock(this.timeLeft);
 
     for (const p of ctx.players) if (!p.dead) this.driveKart(p, dt);
@@ -486,7 +498,7 @@ export class KartGame implements GameModule {
       while (d < -Math.PI) d += Math.PI * 2;
       this.head[i] += d * AUTOCURVE * dt;
       // Speed: cruise, boosted by the SPEED button (you) / AI, faster with a 👟.
-      const wantBoost = i === 0 ? this.boosting : this.botBoost();
+      const wantBoost = i === 0 ? this.boosting : this.botBoost(i, dt);
       let target = (wantBoost ? BOOST : CRUISE) * this.cruiseMul[i];
       if (p.speedT > 0) target *= 1.5;
       this.speed[i] += (target - this.speed[i]) * ACCEL * dt;
@@ -496,7 +508,7 @@ export class KartGame implements GameModule {
     p.x += fx * this.speed[i] * dt;
     p.z += fz * this.speed[i] * dt;
     p.vx = fx * this.speed[i]; p.vz = fz * this.speed[i];
-    if (this.clampToTrack(p)) this.speed[i] *= 0.92; // scrub speed on the kerb
+    if (this.clampToTrack(p)) this.speed[i] *= Math.pow(KERB_KEEP, dt); // scrub speed on the kerb
 
     // Lap progress (anticlockwise = increasing θ). Cross the line → next lap.
     const th = Math.atan2(p.z, p.x);
@@ -514,27 +526,44 @@ export class KartGame implements GameModule {
   }
 
   private botSteer(p: Player): number {
+    const i = p.index, D = this.ctx.diff;
     // Drift toward the nearest item pickup that's roughly ahead.
     let best: Pickup | null = null, bd = 16;
     for (const pk of this.pickups) {
       const d = Math.hypot(pk.x - p.x, pk.z - p.z);
       if (d < bd) { bd = d; best = pk; }
     }
-    if (!best || this.held[p.index]) return (Math.random() - 0.5) * 0.2;
-    // Steer toward it: compare bearing to current heading.
-    const want = Math.atan2(best.x - p.x, best.z - p.z);
-    let d = want - this.head[p.index];
+    let want: number;
+    if (best && !this.held[i]) {
+      want = Math.atan2(best.x - p.x, best.z - p.z);
+    } else {
+      // Hold a racing line. Each bot keeps its own lane and wanders around it
+      // a little (more on easy). Bots used to steer at random, slid out to the
+      // kerb and stayed there scrubbing speed: 3 laps a match, against 9-10
+      // for anyone who simply kept off the kerb.
+      const r = Math.hypot(p.x, p.z) || 1;
+      if (this.botLane[i] === undefined) this.botLane[i] = (Math.random() - 0.5) * (this.outerR - this.innerR) * 0.5;
+      const lane = this.midR + this.botLane[i] + Math.sin(this.raceT * 0.9 + i * 2.1) * D.err * 14;
+      const errR = Math.max(-1, Math.min(1, (lane - r) / 6));
+      const th = this.tangentHead(p.x, p.z);
+      want = Math.atan2(Math.sin(th) + (p.x / r) * errR * 0.6, Math.cos(th) + (p.z / r) * errR * 0.6);
+    }
+    let d = want - this.head[i];
     while (d > Math.PI) d -= Math.PI * 2;
     while (d < -Math.PI) d += Math.PI * 2;
     return Math.max(-1, Math.min(1, d * 1.5));
   }
 
-  private botBoost(): boolean {
-    return Math.random() < 0.65; // bots floor it most of the time
+  /** Bots hold the SPEED button in bursts: on for BOT_BOOST + cap x BOT_BOOST_CAP of the time. */
+  private botBoost(i: number, dt: number): boolean {
+    this.botBoostT[i] = (this.botBoostT[i] ?? 0) - dt;
+    if (this.botBoostT[i] <= 0) {
+      this.botBoostT[i] = 0.4 + Math.random() * 0.6;
+      this.botBoostOn[i] = Math.random() < BOT_BOOST + this.ctx.diff.cap * BOT_BOOST_CAP;
+    }
+    return !!this.botBoostOn[i];
   }
 
-  /** Snap a kart back between the inner and outer kerbs. Returns true if it was
-   *  off the track (so the caller can scrub some speed). */
   private clampToTrack(p: Player): boolean {
     const r = Math.hypot(p.x, p.z) || 0.001;
     const lo = this.innerR + 1.6, hi = this.outerR - 1.6;
