@@ -32,6 +32,9 @@ const match = new Match(engine, input);
 // the menu (a match has no screen of its own to navigate away from).
 let inMatch = false;
 let matchKind: 'offline' | 'online' = 'offline';
+// A page reloaded on a match's history entry starts on the title again: drop
+// the stale marker so the next match pushes its own entry for ✕ / BACK.
+if (history.state?.inMatch) history.replaceState(null, '');
 function enterMatch(kind: 'offline' | 'online') {
   inMatch = true;
   matchKind = kind;
