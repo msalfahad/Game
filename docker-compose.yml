@@ -6,13 +6,33 @@
 #
 # HTTPS is required: the GitHub Pages site (https) cannot talk to a plain
 # http:// server, and phones refuse to install the game as an app without it.
+#
+# Optional settings (put them in front of the command like DOMAIN, or in a
+# file named .env next to this one):
+#   ALLOWED_ORIGINS   extra web sites allowed to use this server, comma-separated
+#   GIT_SHA           shown by /health, e.g. GIT_SHA=$(git rev-parse --short HEAD)
 
 services:
   game:
-    build: .
+    build:
+      context: .
+      args:
+        GIT_SHA: ${GIT_SHA:-unknown}
     restart: unless-stopped
+    init: true
+    environment:
+      # Exactly one proxy (Caddy) sits in front: believe one X-Forwarded-For hop.
+      TRUST_PROXY: "1"
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
     volumes:
       - game-data:/data
+    stop_grace_period: 15s
+    # A small VM disk must never fill up with logs.
+    logging: &logs
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   caddy:
     image: caddy:2
@@ -20,14 +40,20 @@ services:
     ports:
       - "80:80"
       - "443:443"
+      - "443:443/udp"
     environment:
       DOMAIN: ${DOMAIN:?set DOMAIN=your.domain.name}
+    # Caddy passes WebSocket upgrades through by itself and adds
+    # X-Forwarded-For, so no extra configuration is needed.
     command: caddy reverse-proxy --from ${DOMAIN} --to game:3001
     volumes:
       - caddy-data:/data
+      - caddy-config:/config
     depends_on:
       - game
+    logging: *logs
 
 volumes:
   game-data:
   caddy-data:
+  caddy-config:
