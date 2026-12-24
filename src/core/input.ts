@@ -124,6 +124,8 @@ export class Input {
     return null;
   }
   private onKeyDown = (e: KeyboardEvent) => {
+    // Browser shortcuts (Ctrl+S, Ctrl+D, Alt+arrow, Cmd+W …) are not game input.
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     const a = Input.keyAction(e);
     if (!a) return;
     if (a === 'ability' || a === 'jump') {
