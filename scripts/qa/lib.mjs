@@ -109,6 +109,9 @@ const PROBE_PATCH = () => {
 // match 5-10x faster. Time flows naturally while the test is not fast-forwarding.
 //   window.__advance(ms)   fire every timer / animation frame due in the next ms
 //   window.__natural=false freeze the natural flow: time then moves only through __advance()
+//   window.__rafPaused=true animation frames stop (a hidden tab); timers keep running
+//   window.__frameMs=33    animation frames come this far apart (a slow device)
+//   window.__tick(ms)      called from inside a frame: that frame used ms of CPU time
 const FAST_CLOCK = () => {
   const realNow = performance.now.bind(performance);
   window.__realNow ??= realNow;
@@ -123,13 +126,16 @@ const FAST_CLOCK = () => {
   window.setTimeout = (fn, ms, ...args) => add(fn, Math.max(0, +ms || 0), args, 0, false);
   window.setInterval = (fn, ms, ...args) => add(fn, Math.max(1, +ms || 0), args, Math.max(1, +ms || 0), false);
   window.clearTimeout = window.clearInterval = (id) => { timers.delete(id); };
-  window.requestAnimationFrame = (fn) => add(fn, FRAME, [], 0, true);
+  window.requestAnimationFrame = (fn) => add(fn, window.__frameMs ?? FRAME, [], 0, true); // __frameMs: pretend the device is slow
   window.cancelAnimationFrame = (id) => { timers.delete(id); };
   const run = async (ms) => {
     const end = now + ms;
     for (;;) {
       let next = null;
-      for (const t of timers.values()) if (t.at <= end && (!next || t.at < next.at || (t.at === next.at && t.id < next.id))) next = t;
+      for (const t of timers.values()) {
+        if (t.raf && window.__rafPaused) continue; // a hidden tab: timers still run, animation frames do not
+        if (t.at <= end && (!next || t.at < next.at || (t.at === next.at && t.id < next.id))) next = t;
+      }
       if (!next) break;
       if (next.at > now) now = next.at;
       if (next.every) next.at += next.every; else timers.delete(next.id);
@@ -140,6 +146,8 @@ const FAST_CLOCK = () => {
     }
     now = end;
   };
+  // Let virtual time pass inside the running callback (a frame that takes `ms` of CPU).
+  window.__tick = (ms) => { now += ms; };
   window.__advance = async (ms, draw) => {
     while (busy) await new Promise((f) => realSetTimeout(f, 1));
     busy = true;

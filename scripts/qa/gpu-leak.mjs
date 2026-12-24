@@ -29,6 +29,8 @@ const games = Array.from({ length: N }, (_, i) => list[i % list.length]);
 const KINDS = ['Buffer', 'Texture', 'Framebuffer', 'Program'];
 // The eight hero models are cached for the whole session on purpose (6 buffers
 // + 1 texture each); rivals are random, so they trickle in over the first matches.
+// Anything beyond that is a leak: typically a mesh a game detached mid-match
+// (a thrown item, a spent pickup) whose geometry nobody disposed.
 const HERO_BUFFERS = 6 * 8, HERO_TEXTURES = 8;
 
 const c = checker('gpu-leak');
@@ -124,9 +126,15 @@ try {
   c.ok(last.live.Buffer <= 300 && last.live.Texture <= 90, 'menu: little GPU memory is held while idle', `${last.live.Buffer} buffers, ${last.live.Texture} textures, ${last.live.Framebuffer} framebuffers`);
   // 5. Nothing else left behind.
   const lis = (o) => Object.entries(o).map(([k, n]) => `${k}=${n}`).sort().join(' ');
-  const baseLis = lis(rows[0].menu.listeners);
-  const grown = rows.filter((r) => Object.entries(r.menu.listeners).some(([k, n]) => n > (rows[0].menu.listeners[k] ?? 0)));
-  c.ok(grown.length === 0, 'no match leaves a listener on window/document', grown.length ? grown.map((r) => `${r.id}: ${lis(r.menu.listeners)}`).join(' | ') + `  (after match 1: ${baseLis})` : baseLis);
+  // Name the match after which a count first rose (later matches inherit it).
+  const leaks = [];
+  for (let i = 1; i < rows.length; i++) {
+    for (const [k, n] of Object.entries(rows[i].menu.listeners)) {
+      const before = rows[i - 1].menu.listeners[k] ?? 0;
+      if (n > before) leaks.push(`${rows[i].id} (match ${rows[i].i}) left ${k} +${n - before}`);
+    }
+  }
+  c.ok(leaks.length === 0, 'no match leaves a listener on window/document', leaks.length ? leaks.join(' | ') : lis(rows[0].menu.listeners));
   const baseDom = new Set(rows[0].menu.dom);
   const stray = rows.flatMap((r) => r.menu.dom.filter((d) => !baseDom.has(d)).map((d) => `${r.id}:${d}`));
   c.ok(stray.length === 0, 'no match leaves DOM nodes behind', stray.join(' '));

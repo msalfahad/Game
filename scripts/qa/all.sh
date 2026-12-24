@@ -3,12 +3,13 @@
 #   QA_BASE=http://localhost:3016/ scripts/qa/all.sh merged   # after every merge: everything below in < 15 min
 #   scripts/qa/all.sh quick                                   # menu / input / online flows only (~6 min)
 #   scripts/qa/all.sh                                         # full: merged + the faithful sweep + fresh-start HUD (~25 min)
-#   scripts/qa/all.sh perf                                    # only the per-game frame budget + HUD pass (~3 min)
+#   scripts/qa/all.sh perf                                    # only the per-game frame budget + HUD pass (~4 min)
+# Not part of any mode (information, ~5 min): node scripts/qa/phone.mjs — CPU frame times on an emulated mid-range phone.
 # Exit code 0 only if every script passed.
 cd "$(dirname "$0")/../.." || exit 2
 export QA_OUT="${QA_OUT:-${TMPDIR:-/tmp}/bash-arena-qa}"
 mkdir -p "$QA_OUT"
-flows=(unused flow-back flow-storage flow-input flow-online flow-misc flow-sw)
+flows=(unused flow-back flow-storage flow-input flow-online flow-misc flow-sw flow-phone)
 case "${1:-full}" in
   quick)  steps=("${flows[@]}") ;;
   perf)   steps=(games) ;;
