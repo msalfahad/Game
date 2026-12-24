@@ -36,7 +36,7 @@ for (const id of ids) {
       await turbo(page, (at - gt) * 1000); gt = at;
       await page.waitForTimeout(150);
       const s = await domState(page);
-      if (label === 'a') rec.started = !!s.clock && s.screen.length === 0;
+      if (label === 'a') rec.started = !!(s.clock || s.objective) && s.screen.length === 0; // Sprint hides the global clock (it has its own race timer)
       if (s.over) break;
       await shot(page, `${dir}/${id}-${label}.png`);
       rec.steps.push({ at, clock: s.clock, obj: s.objective, heads: s.heads, off: s.inter.filter((i) => i.off).map((i) => `${i.id}:${i.r.join(',')}`) });
