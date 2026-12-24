@@ -76,6 +76,89 @@ export function merge(parts: Geo[]): Geo {
   return out;
 }
 
+/**
+ * Bake scenery that never moves into as few meshes as possible.
+ *
+ * Pass the props a game built the easy way (a Group per tree, a Mesh per tyre);
+ * every mesh under them is moved into world space and merged with all the
+ * others that look the same (same kind of material, colour, shadow flags), so a
+ * forest of 150 four-part trees is 2 draw calls instead of 600 — and 2 objects
+ * for three.js to cull, sort and update each frame instead of 750. The props
+ * must not be in the scene yet and must never be moved, hidden or removed
+ * afterwards. Materials with a texture, and anything that is not a plain Mesh,
+ * are added to `parent` untouched.
+ */
+export function bakeStatic(parent: THREE.Object3D, props: THREE.Object3D[]): THREE.Mesh[] {
+  type Bucket = { mat: THREE.Material; cast: boolean; recv: boolean; parts: Geo[] };
+  const buckets = new Map<string, Bucket>();
+  const spare: THREE.Material[] = [];
+  for (const prop of props) {
+    prop.updateMatrixWorld(true);
+    let plain = true;
+    prop.traverse((o) => {
+      const m = o as THREE.Mesh;
+      const mat = m.material as THREE.MeshStandardMaterial;
+      if ((o as any).isLight || (o as any).isPoints || (o as any).isLine || (o as any).isSprite) plain = false;
+      if (m.isMesh && ((m as any).isInstancedMesh || (m as any).isSkinnedMesh || Array.isArray(m.material) || mat.map || (mat as any).alphaMap || (mat as any).emissiveMap || mat.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile || !m.geometry.attributes.normal)) plain = false;
+    });
+    if (!plain) { parent.add(prop); continue; }
+    prop.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh || !m.visible) return;
+      const mat = m.material as THREE.MeshStandardMaterial;
+      const key = [mat.type, mat.color?.getHex(), mat.roughness, mat.metalness, mat.emissive?.getHex(), mat.emissiveIntensity, mat.flatShading, mat.side, mat.transparent, mat.opacity, mat.depthWrite, mat.blending, mat.fog, mat.vertexColors, m.castShadow, m.receiveShadow, m.renderOrder].join('|');
+      let b = buckets.get(key);
+      if (!b) buckets.set(key, (b = { mat, cast: m.castShadow, recv: m.receiveShadow, parts: [] }));
+      else if (mat !== b.mat) spare.push(mat);
+      // Same attribute set for every part (position / normal / uv), no index, world space.
+      const src = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+      for (const name of Object.keys(src.attributes)) if (name !== 'position' && name !== 'normal' && name !== 'uv') src.deleteAttribute(name);
+      if (!src.attributes.uv) src.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(src.attributes.position.count * 2), 2));
+      src.applyMatrix4(m.matrixWorld);
+      b.parts.push(src);
+      m.geometry.dispose();
+    });
+  }
+  const out: THREE.Mesh[] = [];
+  for (const b of buckets.values()) {
+    const mesh = new THREE.Mesh(merge(b.parts), b.mat);
+    mesh.castShadow = b.cast;
+    mesh.receiveShadow = b.recv;
+    mesh.matrixAutoUpdate = false; // world-space vertices: the identity matrix never changes
+    parent.add(mesh);
+    out.push(mesh);
+  }
+  for (const m of new Set(spare)) if (![...buckets.values()].some((b) => b.mat === m)) m.dispose();
+  return out;
+}
+
+/**
+ * Recompute smooth vertex normals of an indexed mesh in place, allocating
+ * nothing. Same result as `geometry.computeVertexNormals()` (area-weighted face
+ * normals), but that one boxes every component it reads: on the animated river
+ * it produced about 200 KB of garbage per call.
+ */
+export function refreshNormals(geo: Geo) {
+  const index = geo.index, posA = geo.attributes.position as THREE.BufferAttribute, norA = geo.attributes.normal as THREE.BufferAttribute;
+  if (!index || !norA) { geo.computeVertexNormals(); return; }
+  const idx = index.array, p = posA.array as Float32Array, n = norA.array as Float32Array;
+  n.fill(0);
+  for (let i = 0; i < idx.length; i += 3) {
+    const a = idx[i] * 3, b = idx[i + 1] * 3, c = idx[i + 2] * 3;
+    const e1x = p[c] - p[b], e1y = p[c + 1] - p[b + 1], e1z = p[c + 2] - p[b + 2];
+    const e2x = p[a] - p[b], e2y = p[a + 1] - p[b + 1], e2z = p[a + 2] - p[b + 2];
+    const nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
+    n[a] += nx; n[a + 1] += ny; n[a + 2] += nz;
+    n[b] += nx; n[b + 1] += ny; n[b + 2] += nz;
+    n[c] += nx; n[c + 1] += ny; n[c + 2] += nz;
+  }
+  for (let i = 0; i < n.length; i += 3) {
+    const l = Math.hypot(n[i], n[i + 1], n[i + 2]) || 1;
+    n[i] /= l; n[i + 1] /= l; n[i + 2] /= l;
+  }
+  norA.needsUpdate = true;
+}
+
 // --- primitives (all already painted) -----------------------------------------
 export function box(w: number, h: number, d: number, hex: number, o?: PaintOpts): Geo {
   return paint(new THREE.BoxGeometry(w, h, d), hex, o);

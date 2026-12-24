@@ -30,6 +30,7 @@ export class LavaFloorGame implements GameModule {
 
   private ctx!: MatchContext;
   private tiles: Tile[] = [];
+  private tileMats: THREE.MeshStandardMaterial[] = [];
   private step = 6;
   private timeLeft = 75;
   private finished = false;
@@ -122,13 +123,23 @@ export class LavaFloorGame implements GameModule {
     // mid-tone so a standing tile is unmistakable against the lava glow.
     const geo = tileGeo(this.step * 0.92, 1.4, this.step * 0.92);
     const floorMap = (this.ctx.world.floorMesh.material as THREE.MeshStandardMaterial).map ?? null;
+    // Four materials for the whole board (two shades, cool and glowing) instead
+    // of one per slab: three.js re-sends every uniform when the material changes
+    // between two draws, and with ~190 slabs drawn twice (shadows) that was the
+    // biggest single cost of this game on a phone.
+    const mats = [0, 1, 2, 3].map((k) => {
+      const shade = k % 2, hot = k >= 2;
+      const mat = floorTileMaterial(floorMap, {
+        color: floorMap ? 0xffffff : (shade ? 0x8c7a63 : 0x9c8a72), roughness: 0.95, emissive: hot ? 0xff5a1e : 0x3a1c08, emissiveIntensity: hot ? 0.6 : 0.15,
+      });
+      if (floorMap) mat.color.setRGB(shade ? 1.5 : 1.75, shade ? 1.35 : 1.55, shade ? 1.25 : 1.4);
+      return mat;
+    });
+    this.tileMats = mats;
     for (let gy = 0; gy < N; gy++) {
       for (let gx = 0; gx < N; gx++) {
         const shade = (gx + gy) % 2;
-        const m = new THREE.Mesh(geo, floorTileMaterial(floorMap, {
-          color: floorMap ? 0xffffff : (shade ? 0x8c7a63 : 0x9c8a72), roughness: 0.95, emissive: 0x3a1c08, emissiveIntensity: 0.15,
-        }));
-        if (floorMap) (m.material as THREE.MeshStandardMaterial).color.setRGB(shade ? 1.5 : 1.75, shade ? 1.35 : 1.55, shade ? 1.25 : 1.4);
+        const m = new THREE.Mesh(geo, mats[shade]);
         const x = -half + this.step * (gx + 0.5);
         const z = -half + this.step * (gy + 0.5);
         m.position.set(x, TILE_TOP - 0.7, z);
@@ -170,6 +181,11 @@ export class LavaFloorGame implements GameModule {
   }
 
   // --- tick -------------------------------------------------------------------
+  /** The glowing twins are only on a tile while it cracks, so the scene sweep can miss them. */
+  dispose() {
+    for (const m of this.tileMats) m.dispose();
+  }
+
   tick(dt: number, elapsed: number) {
     if (this.finished) return;
     const ctx = this.ctx;
@@ -287,8 +303,7 @@ export class LavaFloorGame implements GameModule {
       if (t.state === 'breaking') {
         t.t -= dt;
         t.m.position.y = (TILE_TOP - 0.7) + Math.sin(t.t * 45) * 0.14; // shake
-        const mat = t.m.material as THREE.MeshStandardMaterial;
-        mat.emissiveIntensity = 0.6; mat.emissive.setHex(0xff5a1e);
+        t.m.material = this.tileMats[2 + ((t.gx + t.gy) % 2)]; // the glowing twin of its shade
         if (t.t <= 0) { t.state = 'gone'; t.fallY = 0; }
       } else if (t.state === 'gone' && t.m.visible) {
         t.fallY += dt * 26;

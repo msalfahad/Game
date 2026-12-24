@@ -175,8 +175,8 @@ export class Match {
       finish: (ranked, subtitle) => { if (ctx.live) this.finish(ranked, subtitle); },
       live: true,
     };
-
     this.ctx = ctx;
+
     // Ice push + hockey pull back so the FULL arena fits, extra on portrait
     // phones where the rink corners were getting cut off. The chase game uses a
     // steep near-overhead view so the whole yard reads at a glance.
@@ -410,11 +410,11 @@ export class Match {
 
   stop() {
     this.running = false;
-    this.engine.stop();
     // The match is gone: delayed callbacks of its game must not fire into the
     // menu or the next match, and its global listeners must go.
     if (this.ctx) this.ctx.live = false;
     try { this.game?.dispose?.(); } catch (e) { console.warn('[match] game dispose failed', e); }
+    this.engine.stop();
     this.input.setEnabled(false);
     this.endIntro();
     HUD.showHud(false);

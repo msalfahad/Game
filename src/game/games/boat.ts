@@ -1,7 +1,8 @@
 import * as THREE from 'three';
+import { bakeStatic, refreshNormals } from '../art/geo';
 import type { GameModule, MatchContext } from '../context';
-import type { Player } from '../player';
 import { later } from '../context';
+import type { Player } from '../player';
 import { setupRoster, tickRoster, rankBy } from '../freeroam';
 import { matchTime } from '../../core/tuning';
 import { SFX } from '../../core/audio';
@@ -78,6 +79,7 @@ export class BoatGame implements GameModule {
 
   // Animated water.
   private waterGeo!: THREE.BufferGeometry;
+  private staticProps: THREE.Object3D[] = [];
   private waterBase!: Float32Array;
   private waterAmp!: Float32Array;
   private frame = 0;
@@ -110,6 +112,9 @@ export class BoatGame implements GameModule {
     ctx.scene.fog = new THREE.Fog(new THREE.Color(0x9fd8b0).getHex(), 130, 520);
 
     this.buildCourse();
+    // The bank forest was 4 meshes per tree (600+ draw calls with shadows): merge it.
+    bakeStatic(ctx.scene, this.staticProps);
+    this.staticProps = [];
     setupRoster(ctx, '1st', 0.5);
     this.buildUI();
 
@@ -354,7 +359,7 @@ export class BoatGame implements GameModule {
     g.position.set(x, 0.6, z);
     g.rotation.y = Math.random() * 6;
     g.scale.setScalar(0.9 + Math.random() * 0.9);
-    this.ctx.scene.add(g);
+    this.staticProps.push(g); // baked into two meshes for the whole forest, see init()
   }
 
   private makeRock(s: number): THREE.Mesh {
@@ -726,7 +731,7 @@ export class BoatGame implements GameModule {
       }
     }
     this.waterGeo.attributes.position.needsUpdate = true;
-    if (this.frame % 6 === 0) this.waterGeo.computeVertexNormals();
+    if (this.frame % 6 === 0) refreshNormals(this.waterGeo);
   }
 
   private driveBoat(p: Player, dt: number) {

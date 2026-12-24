@@ -1,11 +1,12 @@
 import * as THREE from 'three';
+import { bakeStatic, refreshNormals } from '../art/geo';
 import { setupRoster, tickRoster, rankBy } from '../freeroam';
 import type { GameModule, MatchContext } from '../context';
 import { matchTime } from '../../core/tuning';
 import { SFX } from '../../core/audio';
 import { setScore } from '../../ui/hud';
-
 import { setCss, pct } from '../../ui/domcache';
+
 // CROC RIVER RAFT (Sky tier 1) — a CO-OP river run inspired by Mario Party's
 // River Survival. All four heroes ride ONE big raft, TWO in front and TWO in the
 // back. You PADDLE it yourself with LEFT/RIGHT strokes (kayak-style): paddle both
@@ -45,6 +46,7 @@ export class RaftGame implements GameModule {
   private heads: number[] = [];
   private N = 0;
   private waterGeo!: THREE.BufferGeometry;
+  private staticProps: THREE.Object3D[] = [];
   private waterBase!: Float32Array;
   private frame = 0;
 
@@ -89,6 +91,9 @@ export class RaftGame implements GameModule {
     ctx.scene.fog = new THREE.Fog(new THREE.Color(0xbfe0ff).getHex(), 160, 520);
 
     this.buildCourse();
+    // The bank forest was 4 meshes per tree (600+ draw calls with shadows): merge it.
+    bakeStatic(ctx.scene, this.staticProps);
+    this.staticProps = [];
     setupRoster(ctx, '🚣', 0.5);
     this.buildUI();
 
@@ -250,7 +255,7 @@ export class RaftGame implements GameModule {
       }
     }
     this.waterGeo.attributes.position.needsUpdate = true;
-    if (this.frame % 6 === 0) this.waterGeo.computeVertexNormals();
+    if (this.frame % 6 === 0) refreshNormals(this.waterGeo);
   }
 
   private addTree(x: number, z: number) {
@@ -264,7 +269,7 @@ export class RaftGame implements GameModule {
       cone.position.y = 3.3 + i * 1.4; cone.castShadow = true; g.add(cone);
     }
     g.position.set(x, 0.5, z); g.rotation.y = Math.random() * 6; g.scale.setScalar(0.9 + Math.random() * 0.8);
-    this.ctx.scene.add(g);
+    this.staticProps.push(g); // baked into two meshes for the whole forest, see init()
   }
 
   private buildMountains() {
