@@ -311,7 +311,7 @@ export function buildOnlineScreens(h: OnlineHooks) {
       const hh = HEROES.find((x) => x.key === p.heroKey) ?? HEROES[0];
       const d = document.createElement('div');
       d.className = 'vsCard' + (p.you ? ' you' : '');
-      d.innerHTML = `<img src="${heroImg(hh)}"><div class="n" style="color:${hh.col}">${p.name}${p.host ? ' 👑' : ''}${p.you ? '<br>(YOU)' : ''}</div>`;
+      d.innerHTML = `<img src="${heroImg(hh)}"><div class="n" style="color:${hh.col}">${esc(p.name)}${p.host ? ' 👑' : ''}${p.you ? '<br>(YOU)' : ''}</div>`;
       return d;
     };
 
@@ -517,6 +517,8 @@ function refreshWho() {
 }
 
 const TEAM_NAMES = ['TEAM BLUE', 'TEAM RED'];
+/** Names come from the server: show them as text, never as markup (a `?server=` link can name any server). */
+const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 const TEAM_COLS = ['#4DC3FF', '#FF4D4D'];
 
 // --- Best-of-5 series screens -------------------------------------------------
@@ -531,13 +533,13 @@ function reactBarHtml(id: string): string {
 function seriesScoreHtml(mode: string, score: number[], players: SeriesNextMsg['players']): string {
   if (mode === '2v2') {
     return `<div style="display:flex;gap:14px;justify-content:center;align-items:center;font-family:Bungee,system-ui,sans-serif;font-size:22px;">
-      <span style="color:${TEAM_COLS[0]}">BLUE ${score[0] ?? 0}</span><span style="opacity:.55">–</span>
-      <span style="color:${TEAM_COLS[1]}">${score[1] ?? 0} RED</span></div>`;
+      <span style="color:${TEAM_COLS[0]}">BLUE ${+score[0] || 0}</span><span style="opacity:.55">–</span>
+      <span style="color:${TEAM_COLS[1]}">${+score[1] || 0} RED</span></div>`;
   }
   return `<div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">` +
     players.map((p, i) => {
       const hh = HEROES.find((x) => x.key === p.heroKey) ?? HEROES[0];
-      return `<span style="background:rgba(20,28,54,.7);border-radius:10px;padding:4px 9px;color:${hh.col};font-size:12px;">${p.name.split(' ')[0]} ${score[i] ?? 0}🏆</span>`;
+      return `<span style="background:rgba(20,28,54,.7);border-radius:10px;padding:4px 9px;color:${hh.col};font-size:12px;">${esc(String(p.name).split(' ')[0])} ${+score[i] || 0}🏆</span>`;
     }).join('') + `</div>`;
 }
 
@@ -588,7 +590,7 @@ function renderSeriesEnd(m: SeriesEndMsg) {
     const d = document.createElement('div');
     d.className = 'resRow' + (i === 0 ? ' first' : '');
     const teamChip = m.mode === '2v2' ? `<span style="color:${TEAM_COLS[r.team]};font-size:10px"> ${TEAM_NAMES[r.team]}</span>` : '';
-    d.innerHTML = `<img src="${heroImg(hh)}"><div class="rn" style="color:${hh.col}">${i + 1}. ${r.name}${r.slot === mySlot ? ' (YOU)' : ''}${teamChip}</div><div class="rs">${r.wins} 🏆</div>`;
+    d.innerHTML = `<img src="${heroImg(hh)}"><div class="rn" style="color:${hh.col}">${i + 1}. ${esc(r.name)}${r.slot === mySlot ? ' (YOU)' : ''}${teamChip}</div><div class="rs">${+r.wins || 0} 🏆</div>`;
     list.appendChild(d);
   });
   (list as HTMLElement).style.cssText = 'display:flex;flex-direction:column;gap:8px';
