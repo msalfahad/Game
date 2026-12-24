@@ -339,6 +339,12 @@ html.tv #jumpBtn, html.tv #coach { display: none !important; }
   #jumpBtn { width: 64px; height: 64px; --b: 100px; }
 }
 
+/* --- Online: the last 3 s of the server's intermission countdown are the offline 3-2-1 */
+#scrSeries .serCount.count3 { font-size: 88px; color: #fff; text-shadow: 0 6px 0 rgba(0, 0, 0, .55), 0 0 26px rgba(46, 242, 255, .7); animation: countPop .32s cubic-bezier(.2, 1.6, .4, 1) both; }
+
+.head .sc.long { font-size: 12px; line-height: 17px; white-space: nowrap; }
+@media (orientation: portrait) { .head:has(.sc.long) { padding-left: 4px; padding-right: 4px; } #hudHeads:has(.sc.long) { gap: 6px; } }
+
 /* --- Quit confirmation: the ✕ grows into "LEAVE?" for a moment ---------------- */
 #quit.ask { width: auto; padding: 0 14px; border-radius: 22px; gap: 6px; font-family: 'Bungee', system-ui, sans-serif; font-size: 14px;
   background: #E02A2A; border-color: #fff; box-shadow: 0 0 0 4px rgba(224, 42, 42, .35); animation: pulse .35s ease-in-out infinite alternate; }

@@ -17,10 +17,12 @@ for (const [tag, init] of [['access throws', BLOCK_ALL], ['every call throws', T
   const loading = await page.evaluate(() => getComputedStyle(document.getElementById('loading')).display);
   c.ok(loading === 'none' && (await screens(page)).join() === 'scrTitle', `[${tag}] boots to the title (no stuck LOADING)`, `loading=${loading} screens=${await screens(page)}`);
   // sound toggles must flip instead of throwing
+  await page.click('#settingsBtn'); // the toggles live on the SETTINGS screen
   await page.click('#musicToggle'); await page.click('#soundToggle');
   const m = await page.textContent('#musicToggle'), s = await page.textContent('#soundToggle');
   c.ok(/OFF/.test(m) && /OFF/.test(s), `[${tag}] MUSIC / ALL SOUND toggles work`, `${m} | ${s}`);
   await page.click('#soundToggle');
+  await page.click('#scrSettings [data-go="scrTitle"]');
   // play a whole match to the results screen
   await startGame(page, 'pirate-2');
   c.ok((await screens(page)).length === 0 && !(await page.evaluate(() => document.getElementById('clock').classList.contains('hidden'))), `[${tag}] a match starts`);
@@ -47,7 +49,7 @@ for (const [tag, init] of [['access throws', BLOCK_ALL], ['every call throws', T
 {
   const { ctx, page, log } = await newPage(browser, { turbo: false });
   await gotoTitle(page);
-  await page.click('#musicToggle');
+  await page.click('#settingsBtn'); await page.click('#musicToggle');
   await page.reload(); await page.waitForTimeout(800);
   c.ok(/OFF/.test(await page.textContent('#musicToggle')) && (await page.evaluate(() => localStorage.getItem('muteMusic'))) === '1', '[normal storage] MUSIC OFF survives a reload');
   c.ok(log.pageerrors.length === 0, '[normal storage] no uncaught errors', log.pageerrors);

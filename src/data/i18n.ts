@@ -33,14 +33,16 @@ function lookup(core: string): string | null {
   const hit = dict.get(norm(core));
   if (hit !== undefined) return hit;
   // "🌐 PLAY ONLINE", "NEXT ▶", "YOU ARE OUT!" — translate the words, keep the rest.
-  const d = /^([^A-Za-z0-9]*)([\s\S]*?)([^A-Za-z0-9)]*)$/.exec(core);
-  if (d && (d[1] || d[3]) && d[2]) {
+  const d = /^([^A-Za-z0-9(+]*)([\s\S]*?)([^A-Za-z0-9)%]*)$/.exec(core)!;
+  const pre = flip(d[1]), post = flip(d[3]).replace('?', '؟');
+  if (!d[2]) return null;
+  if (d[1] || d[3]) {
     const inner = dict.get(norm(d[2]));
-    if (inner !== undefined) return flip(d[1]) + inner + flip(d[3]).replace('?', '؟');
+    if (inner !== undefined) return pre + inner + post;
   }
   for (const [re, fn] of AR_RULES) {
-    const m = re.exec(core);
-    if (m) return fn(m, tr);
+    const m = re.exec(d[2]);
+    if (m) return pre + fn(m, tr) + post;
   }
   return null;
 }

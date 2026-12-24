@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { HITBOX_RADIUS, type Player } from '../game/player';
-import { SFX } from '../core/audio';
 import { heroImg } from '../data/characters';
 import { tr, t } from '../data/i18n';
 import { prefs, haptic } from '../core/prefs';
-import { abilityOf, hasJump, POWER_SPEC, type AbilitySpec } from '../data/howto';
+import { abilityOf, hasJump, howTo, controlLine, isTouchDevice, POWER_SPEC, type AbilitySpec } from '../data/howto';
+import { markPlayers } from '../game/cbmarks';
 import type { Input } from '../core/input';
 
 // In-match HUD (SPEC section 12): corner player panels (head + score/status),
@@ -262,14 +262,33 @@ const ONLINE_GO = 0.8;
 let onlineIntroT = 0;
 let onlineGoT = 0;
 
-export function startOnlineIntro(icon: string, line: string) {
+let onPrev = { lives: 0, dead: false, freeze: 0 };
+/**
+ * Online match start (all three online controllers call this once, after
+ * showHud): the action / JUMP buttons, the short rule line, colour-blind
+ * shapes, and — from the server's start message — GO!, the control ribbon and
+ * the YOU marker. A TV viewer gets the rule line and shapes only.
+ */
+export function beginOnline(gameId: string, players: Player[], opts: { spectator: boolean; teams: boolean }) {
+  const rule = howTo(gameId).rule;
+  if (rule) setObjective(opts.teams ? `${tr(rule)} · 2 v 2` : rule);
+  markPlayers(players);
+  if (opts.spectator) return;
+  setControls(gameId);
+  const you = players.find((p) => p.you);
+  onPrev = { lives: you?.lives ?? 0, dead: !!you?.dead, freeze: 0 };
   onlineIntroT = ONLINE_INTRO;
   onlineGoT = ONLINE_GO;
   showCount('GO!', true);
-  showHowLine(icon, line);
-  SFX.gem();
+  showHowLine(isTouchDevice() ? '👆' : '⌨️', controlLine(gameId));
 }
-export function tickOnlineIntro(dt: number, cam: THREE.Camera, you: Player | undefined) {
+/** Per frame online: intro timers + the YOU marker, and a buzz when you are hit / knocked out. */
+export function tickOnline(dt: number, cam: THREE.Camera, you: Player | undefined) {
+  if (you) {
+    if ((you.dead && !onPrev.dead) || you.lives < onPrev.lives) haptic([70, 40, 110]);
+    else if (you.freezeT > 0 && onPrev.freeze <= 0) haptic(35);
+    onPrev.lives = you.lives; onPrev.dead = you.dead; onPrev.freeze = you.freezeT;
+  }
   if (onlineGoT > 0) {
     onlineGoT -= dt;
     if (onlineGoT <= 0) hideCount();
@@ -343,7 +362,7 @@ export function makeHeads(players: Player[], initialScore: string | number) {
     const d = document.createElement('div');
     d.className = 'head' + (p.you ? ' you' : '');
     d.style.borderColor = p.you ? '#FFD23F' : p.hero.col + '66';
-    d.innerHTML = `<img src="${heroImg(p.hero)}"><div class="sc">${initialScore}</div><i class="cbTag">${CB_SHAPES[p.index % 4]}</i>`;
+    d.innerHTML = `<img src="${heroImg(p.hero)}"><div class="sc${String(initialScore).length >= 5 ? ' long' : ''}">${initialScore}</div><i class="cbTag">${CB_SHAPES[p.index % 4]}</i>`;
     headsEl.appendChild(d);
     p.headEl = d;
     p.scoreEl = d.querySelector('.sc');
@@ -351,7 +370,13 @@ export function makeHeads(players: Player[], initialScore: string | number) {
 }
 
 export function setScore(p: Player, text: string | number) {
-  if (p.scoreEl) p.scoreEl.textContent = String(text);
+  if (!p.scoreEl) return;
+  const s = String(text);
+  if (p.scoreEl.textContent === s) return;
+  p.scoreEl.textContent = s;
+  // Words ("Lap 2", "🥢 GUARD") are wider than numbers: print them smaller so the
+  // four tiles never grow under the ✕ / 🔊 buttons on a phone.
+  p.scoreEl.classList.toggle('long', s.length >= 5);
 }
 
 export function markDead(p: Player) {

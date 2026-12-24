@@ -76,8 +76,14 @@ await ctx.close();
   await startGame(page, 'classic-2'); await turbo(page, 1500);
   c.ok((await scr()).length === 0, 'match running: no menu screen on top');
   const h0 = await page.evaluate(() => history.length);
+  // ✕ asks first: one tap arms it ("LEAVE? ✕"), a second tap leaves; left alone it disarms.
+  await tap(page, '#quit'); await page.waitForTimeout(200); await page.clock.runFor(200);
+  c.ok((await scr()).length === 0 && (await page.evaluate(() => document.getElementById('quit').classList.contains('ask'))), 'one ✕ tap does not quit the match, it asks LEAVE?', await page.textContent('#quit'));
+  await page.clock.runFor(4000);
+  c.ok((await scr()).length === 0 && !(await page.evaluate(() => document.getElementById('quit').classList.contains('ask'))), 'the question goes away by itself after a few seconds');
+  await tap(page, '#quit'); await page.waitForTimeout(200); await page.clock.runFor(200);
   await tap(page, '#quit'); await page.waitForTimeout(300); await page.clock.runFor(200);
-  c.ok((await scr()).join() === 'scrTitle' && (await topScreen(page)) === 'scrTitle', '✕ in a match returns to the title', await scr());
+  c.ok((await scr()).join() === 'scrTitle' && (await topScreen(page)) === 'scrTitle', '✕ twice in a match returns to the title', await scr());
   // finish a fast game, REMATCH twice, then the phone BACK button
   await startGame(page, 'pirate-2');
   const toEnd = async () => { for (let t = 0; t < 300; t += 5) { if ((await scr()).includes('scrOver')) return true; await turbo(page, 5000); } return false; };

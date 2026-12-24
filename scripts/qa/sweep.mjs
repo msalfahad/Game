@@ -4,12 +4,14 @@
 //
 // PASS per game = it starts, reaches the results screen, and produces
 // 0 uncaught errors, 0 console errors/warnings, 0 HTTP errors (404…),
-// 0 failed requests, and leaves no stray DOM behind.
+// 0 failed requests, leaves no stray DOM behind, and no on-screen control
+// overlaps another control or the HUD in the normal, left-handed and
+// large-button layouts (checked at 8 s and 20 s).
 //
 //   node scripts/qa/sweep.mjs [all | id,id,…] [capSeconds=420]
 // Output: <QA_OUT>/sweep/<game>-{a,b,c,end}.png, results.json, and a table on stdout.
 import fs from 'node:fs';
-import { launch, newPage, turbo, shot, gotoTitle, pickGame, domState, GAMES, OUT } from './lib.mjs';
+import { launch, newPage, turbo, shot, gotoTitle, pickGame, domState, layoutProblems, GAMES, OUT } from './lib.mjs';
 const ids = process.argv[2] && process.argv[2] !== 'all' ? process.argv[2].split(',') : GAMES;
 const CAP = Number(process.argv[3] ?? 420);
 const dir = `${OUT}/sweep`; fs.mkdirSync(dir, { recursive: true });
@@ -39,6 +41,8 @@ for (const id of ids) {
       if (label === 'a') rec.started = !!(s.clock || s.objective) && s.screen.length === 0; // Sprint hides the global clock (it has its own race timer)
       if (s.over) break;
       await shot(page, `${dir}/${id}-${label}.png`);
+      // buttons must not cover each other or the HUD — normal, left-handed and large layouts
+      if (label !== 'a') (rec.layout ??= []).push(...(await layoutProblems(page)).map((p) => `${p} @${at}s`));
       rec.steps.push({ at, clock: s.clock, obj: s.objective, heads: s.heads, off: s.inter.filter((i) => i.off).map((i) => `${i.id}:${i.r.join(',')}`) });
     }
     while (gt < CAP) {
@@ -66,6 +70,7 @@ for (const id of ids) {
     ...[...new Set(L.failed)].map((e) => 'REQUEST FAILED ' + e),
     ...[...new Set(L.console)].map((e) => 'CONSOLE ' + e),
     ...(rec.leftover?.length ? ['LEFTOVER DOM ' + rec.leftover.join(',')] : []),
+    ...[...new Set(rec.layout ?? [])].map((e) => 'LAYOUT ' + e),
   ];
   rec.pass = rec.problems.length === 0;
   results.push(rec);

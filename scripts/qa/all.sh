@@ -6,7 +6,7 @@
 cd "$(dirname "$0")/../.." || exit 2
 export QA_OUT="${QA_OUT:-${TMPDIR:-/tmp}/bash-arena-qa}"
 mkdir -p "$QA_OUT"
-steps=(unused flow-back flow-storage flow-input flow-online flow-misc flow-sw)
+steps=(unused flow-back flow-storage flow-input flow-online flow-misc flow-sw layout)
 [ "$1" = quick ] || steps+=(sweep)
 fail=0
 for s in "${steps[@]}"; do

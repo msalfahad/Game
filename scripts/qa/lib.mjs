@@ -64,7 +64,7 @@ const SKIP_PATCH = () => {
  * never mask the build under test. `log` collects everything that must stay
  * empty: uncaught errors, console errors/warnings, HTTP >= 400, failed requests.
  */
-export async function newPage(browser, { w = 390, h = 780, touch = true, turbo = true, init, serviceWorkers = 'block', userAgent } = {}) {
+export async function newPage(browser, { w = 390, h = 780, touch = true, turbo = true, init, serviceWorkers = 'block', userAgent, coach = false, prefs = null } = {}) {
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch, deviceScaleFactor: 1, serviceWorkers, userAgent });
   const page = await ctx.newPage();
   const log = { pageerrors: [], console: [], bad: [], failed: [] };
@@ -77,6 +77,15 @@ export async function newPage(browser, { w = 390, h = 780, touch = true, turbo =
   });
   page.on('response', (r) => { if (r.status() >= 400) log.bad.push(`${r.status()} ${r.url()}`); });
   page.on('requestfailed', (r) => log.failed.push(`${r.failure()?.errorText} ${r.url()}`));
+  // The first-match coach (3 tips over the real controls) holds the countdown, so
+  // tests start as a returning player unless they ask for it with { coach: true }.
+  // `prefs` = settings to start with, e.g. { lefty: '1', btnBig: '1', lang: 'ar', cbMarks: '1' }.
+  await page.addInitScript(([seen, prefs]) => {
+    try {
+      if (seen) localStorage.setItem('coachDone', '1');
+      for (const [k, v] of Object.entries(prefs ?? {})) if (localStorage.getItem(k) === null) localStorage.setItem(k, v);
+    } catch { /* storage blocked: the game falls back to memory */ }
+  }, [!coach, prefs]);
   if (init) await page.addInitScript(init);
   if (turbo) {
     await page.addInitScript(SKIP_PATCH);
@@ -145,6 +154,59 @@ export async function domState(page) {
     const scr = [...document.querySelectorAll('#screens .screen')].filter((s) => !s.classList.contains('hidden')).map((s) => s.id);
     return { clock: t('clock'), objective: t('objective'), heads: t('hudHeads'), banner: t('banner'), screen: scr, over: scr.includes('scrOver') ? document.getElementById('scrOver').innerText.replace(/\s+/g, ' ').slice(0, 400) : '', kids, inter };
   });
+}
+
+/**
+ * Layout check of everything a thumb can press plus the HUD it must not cover:
+ * returns { items, overlaps, off } for what is visible right now. Two controls
+ * "overlap" when their boxes share more than 3 px in both directions and one is
+ * not inside the other in the DOM.
+ */
+export async function controlLayout(page) {
+  return page.evaluate(() => {
+    const vis = (el) => { const cs = getComputedStyle(el); const r = el.getBoundingClientRect(); return cs.display !== 'none' && cs.visibility !== 'hidden' && +cs.opacity > 0.02 && r.width > 0 && r.height > 0; };
+    const shown = (el) => { for (let p = el; p && p !== document.body; p = p.parentElement) if (!vis(p)) return false; return true; };
+    const els = [];
+    for (const el of document.querySelectorAll('body *')) {
+      if (el.closest('#screens') || el.closest('#coach')) continue;
+      const cs = getComputedStyle(el);
+      const press = el.tagName === 'BUTTON' || cs.cursor === 'pointer' || el.hasAttribute('data-nostick');
+      const hud = ['clock', 'objective'].includes(el.id) || el.parentElement?.id === 'hudHeads'; // the score tiles themselves, not their full-width row
+      if (!(press || hud) || cs.pointerEvents === 'none' && !hud || !shown(el)) continue;
+      els.push(el);
+    }
+    const name = (el) => el.id || String(el.className).split(' ')[0] || el.tagName;
+    const box = (el) => { const r = el.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)]; };
+    const items = els.map((el) => ({ id: name(el), r: box(el) }));
+    const overlaps = [], off = [];
+    els.forEach((a, i) => {
+      const ra = a.getBoundingClientRect();
+      if (ra.left < -1 || ra.top < -1 || ra.right > innerWidth + 1 || ra.bottom > innerHeight + 1) off.push(`${name(a)}:${box(a).join(',')}`);
+      for (let j = i + 1; j < els.length; j++) {
+        const b = els[j]; if (a.contains(b) || b.contains(a)) continue;
+        const rb = b.getBoundingClientRect();
+        const ox = Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left), oy = Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top);
+        if (ox > 3 && oy > 3) overlaps.push(`${name(a)} x ${name(b)} (${Math.round(ox)}x${Math.round(oy)}px)`);
+      }
+    });
+    return { items, overlaps, off };
+  });
+}
+/** The four control layouts a player can choose in SETTINGS (classes that the settings put on <html>). */
+export const LAYOUTS = [['normal', []], ['left-handed', ['lefty']], ['large', ['btn-big']], ['left-handed + large', ['lefty', 'btn-big']]];
+/** Check `controlLayout` in every layout; returns a list of problem strings (empty = fine). Restores the page's own layout. */
+export async function layoutProblems(page) {
+  const out = [];
+  const own = await page.evaluate(() => ['lefty', 'btn-big'].filter((c) => document.documentElement.classList.contains(c)));
+  const set = (cls) => page.evaluate((cls) => { for (const c of ['lefty', 'btn-big']) document.documentElement.classList.toggle(c, cls.includes(c)); }, cls);
+  for (const [label, cls] of LAYOUTS) {
+    await set(cls);
+    const L = await controlLayout(page);
+    for (const o of L.overlaps) out.push(`[${label}] OVERLAP ${o}`);
+    for (const o of L.off) out.push(`[${label}] OFF-SCREEN ${o}`);
+  }
+  await set(own);
+  return out;
 }
 
 /** Tap an element the way a phone does (a real touch at its centre, plus an optional offset). */

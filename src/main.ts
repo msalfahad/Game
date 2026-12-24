@@ -155,8 +155,9 @@ muteBtn.addEventListener('pointerdown', (e) => {
 // mobile — prime iOS output synchronously in the gesture BEFORE scheduling).
 addEventListener('pointerdown', () => { SFX.unlock(); SFX.playMusic('menu'); }, { once: true });
 
-// Menus are written in English; this keeps them in the chosen language.
-watchDom(document.getElementById('screens')!);
+// Menus and HUD text are written in English; this keeps everything that is put
+// on screen in the chosen language (a no-op while the language is English).
+watchDom(document.body);
 
 document.getElementById('loading')!.style.display = 'none';
 show('scrTitle');

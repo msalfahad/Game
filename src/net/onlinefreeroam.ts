@@ -145,6 +145,7 @@ export class OnlineFreeRoam {
     }
     HUD.showHud(true);
     HUD.setObjective(`${this.game.name} · ONLINE${is2v2 ? ' · 2 VS 2' : ''} — ${this.game.blurb}`);
+    HUD.beginOnline(this.game.id, this.players, { spectator: this.spectator, teams: is2v2 });
     if (isClimb) HUD.showClimbMap(this.players.map((p) => p.hero.col), this.players.findIndex((p) => p.you));
     if (!this.spectator) {
       this.input.setEnabled(true);
@@ -708,7 +709,8 @@ export class OnlineFreeRoam {
         this.players.map((p) => p.dead),
       );
     }
-    HUD.setAbilityHint(!you || you.dead ? '' : you.cd <= 0 ? 'ready' : '');
+    HUD.setAbilityHint(!you || you.dead ? '' : you.cd <= 0 ? 'ready' : '', you?.cd ?? 0);
+    HUD.tickOnline(dt, this.engine.camera.cam, you);
     this.world.tick(dt);
     this.tickParts(dt);
     this.bolts = tickBolts(this.engine.scene, this.bolts, dt);
