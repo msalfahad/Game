@@ -23,6 +23,7 @@ export class Input {
   private keys = { left: 0, right: 0, up: 0, down: 0 };
   private prevGpAbility = false;
   private prevGpJump = false;
+  private gpDriving = false; // the gamepad stick set ax/ay last frame
 
   private stick = { id: null as number | null, ox: 0, oy: 0, lastX: 0 };
   private base: HTMLElement;
@@ -38,6 +39,12 @@ export class Input {
     addEventListener('touchmove', this.onTouchMove, { passive: false });
     addEventListener('touchend', this.onTouchEnd, { passive: false });
     addEventListener('touchcancel', this.onTouchEnd, { passive: false });
+    // The browser never sends key-up / touch-end for inputs that were held when
+    // the window lost focus (alt-tab, a system dialog, switching app), so the
+    // hero would keep running on its own. Release everything instead.
+    addEventListener('blur', this.releaseAll);
+    addEventListener('pagehide', this.releaseAll);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.releaseAll(); });
   }
 
   setEnabled(on: boolean) {
@@ -46,8 +53,30 @@ export class Input {
     this.ay = 0;
     this.hockeyDX = 0;
     this.stick.id = null;
-    if (!on) this.hideStick();
+    // A press made on a menu must not fire on the first frame of the match.
+    this.abilityQueued = false;
+    this.jumpQueued = false;
+    if (on) {
+      // A menu button must not keep keyboard focus, or Space/Enter would
+      // "click" START/REMATCH again in the middle of the match.
+      const a = document.activeElement as HTMLElement | null;
+      if (a && a !== document.body) a.blur?.();
+    } else {
+      this.hideStick();
+    }
   }
+
+  /** Let go of every held key / stick / queued press. */
+  private releaseAll = () => {
+    this.keys.left = this.keys.right = this.keys.up = this.keys.down = 0;
+    this.abilityQueued = false;
+    this.jumpQueued = false;
+    this.gpDriving = false;
+    if (this.stick.id !== null) this.endStick();
+    this.ax = 0;
+    this.ay = 0;
+    this.hockeyDX = 0;
+  };
 
   setMode(mode: StickMode) {
     this.mode = mode;
@@ -67,20 +96,55 @@ export class Input {
   }
 
   // --- Keyboard -------------------------------------------------------------
+  /**
+   * Which game control a key event is. Uses the PHYSICAL key (`e.code`), so
+   * Shift and Caps Lock cannot change it: with `e.key`, holding D then pressing
+   * Shift (jump) made the key-up arrive as "D" — never matched — and the hero
+   * kept running; Caps Lock disabled WASD altogether. Falls back to a
+   * case-insensitive `e.key` for the rare keyboards that send no code.
+   */
+  private static keyAction(e: KeyboardEvent): 'left' | 'right' | 'up' | 'down' | 'ability' | 'jump' | null {
+    switch (e.code) {
+      case 'ArrowLeft': case 'KeyA': return 'left';
+      case 'ArrowRight': case 'KeyD': return 'right';
+      case 'ArrowUp': case 'KeyW': return 'up';
+      case 'ArrowDown': case 'KeyS': return 'down';
+      case 'Space': return 'ability';
+      case 'ShiftLeft': case 'ShiftRight': return 'jump';
+    }
+    if (e.code) return null;
+    switch ((e.key ?? '').toLowerCase()) {
+      case 'arrowleft': case 'a': return 'left';
+      case 'arrowright': case 'd': return 'right';
+      case 'arrowup': case 'w': return 'up';
+      case 'arrowdown': case 's': return 'down';
+      case ' ': case 'spacebar': return 'ability';
+      case 'shift': return 'jump';
+    }
+    return null;
+  }
   private onKeyDown = (e: KeyboardEvent) => {
-    if (e.key === 'ArrowLeft' || e.key === 'a') this.keys.left = 1;
-    if (e.key === 'ArrowRight' || e.key === 'd') this.keys.right = 1;
-    if (e.key === 'ArrowUp' || e.key === 'w') this.keys.up = 1;
-    if (e.key === 'ArrowDown' || e.key === 's') this.keys.down = 1;
-    if (e.key === ' ') this.abilityQueued = true;
-    if (e.key === 'Shift') this.jumpQueued = true;
+    // Browser shortcuts (Ctrl+S, Ctrl+D, Alt+arrow, Cmd+W …) are not game input.
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const a = Input.keyAction(e);
+    if (!a) return;
+    if (a === 'ability' || a === 'jump') {
+      // Only during a match (a press on a menu is not a game input).
+      if (!this.enabled) return;
+      if (a === 'ability') {
+        this.abilityQueued = true;
+        e.preventDefault(); // no page scroll / re-click of a focused button
+      } else this.jumpQueued = true;
+      return;
+    }
+    this.keys[a] = 1;
+    if (this.enabled) e.preventDefault(); // arrows must not scroll the page mid-match
     this.applyKeys();
   };
   private onKeyUp = (e: KeyboardEvent) => {
-    if (e.key === 'ArrowLeft' || e.key === 'a') this.keys.left = 0;
-    if (e.key === 'ArrowRight' || e.key === 'd') this.keys.right = 0;
-    if (e.key === 'ArrowUp' || e.key === 'w') this.keys.up = 0;
-    if (e.key === 'ArrowDown' || e.key === 's') this.keys.down = 0;
+    const a = Input.keyAction(e);
+    if (!a || a === 'ability' || a === 'jump') return;
+    this.keys[a] = 0;
     this.applyKeys();
   };
   private applyKeys() {
@@ -107,6 +171,11 @@ export class Input {
     if (lx || ly) {
       this.ax = lx;
       this.ay = ly;
+      this.gpDriving = true;
+    } else if (this.gpDriving) {
+      // Stick let go: stop (it used to keep the last direction forever).
+      this.gpDriving = false;
+      this.applyKeys();
     }
     // A / RT = ability, X / LB = jump
     const ability = !!(gp.buttons[0]?.pressed || gp.buttons[7]?.pressed);
@@ -147,6 +216,14 @@ export class Input {
     if (!this.enabled) return;
     SFX.unlock();
     for (const t of Array.from(e.changedTouches)) {
+      // A touch that starts ON a control — a game's own button (SPEED, ITEM,
+      // TORCH, JUMP …), anything marked [data-nostick], or the ✕ / 🔊 HUD
+      // buttons — belongs to that control only. It must not ALSO count as the
+      // ⚡ corner tap (pressing kart/boat SPEED used to throw away the held
+      // item; the right edge of the Night Heist TORCH toggled it twice) and
+      // must not spawn a steering stick.
+      const tgt = t.target as HTMLElement | null;
+      if (tgt && tgt.closest && tgt.closest('button, [data-nostick], #quit, #mute')) continue;
       // Ability = the ⚡ button in the bottom-right CORNER only. (This used to
       // be the whole lower-right 38% of the screen, which swallowed movement
       // drags — you couldn't steer from the right half in hockey.)
@@ -157,10 +234,6 @@ export class Input {
       // 'none': no analog stick at all (movement is button-driven, e.g. Musical
       // Chairs) — so a tap under the RUN/HIT buttons never spawns a phantom stick.
       if (this.mode === 'none') continue;
-      // A touch that starts on a game-control button (marked [data-nostick], e.g.
-      // the kart SPEED/ITEM buttons) must not also spawn a steering stick.
-      const tgt = t.target as HTMLElement | null;
-      if (tgt && tgt.closest && tgt.closest('[data-nostick]')) continue;
       if (this.stick.id !== null) continue;
       this.stick.id = t.identifier;
       this.stick.ox = t.clientX;

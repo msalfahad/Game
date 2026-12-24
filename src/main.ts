@@ -4,7 +4,7 @@ import { SFX } from './core/audio';
 import { loadTuning } from './core/tuning';
 import { Match } from './game/match';
 import { buildScreens, show, hideScreens, showResults } from './ui/screens';
-import { buildOnlineScreens, enterOnline, offerInviteJoin, showLeaderboard } from './ui/online';
+import { buildOnlineScreens, enterOnline, leaveOnline, offerInviteJoin, showLeaderboard } from './ui/online';
 import { setupInstall } from './ui/install';
 import { characterVoice } from './core/voice-barks';
 import { OnlineMatch } from './net/onlinematch';
@@ -15,11 +15,16 @@ import type { MatchStartMsg } from './net/protocol';
 import { gameById, familyById } from './data/maps';
 import { startFpsMeter } from './ui/fps';
 import { startTv, tvParam } from './ui/tv';
+import { store, DEBUG } from './core/storage';
 
 // Boot: engine + input + match controller, screen flow, tuning, title.
 
-loadTuning();
-startFpsMeter();
+// Developer tools (saved balance sliders, FPS badge) only exist with ?debug=1,
+// so a normal player always gets the shipped balance and a clean screen.
+if (DEBUG) {
+  loadTuning();
+  startFpsMeter();
+}
 
 const engine = new Engine();
 const input = new Input();
@@ -29,12 +34,16 @@ const match = new Match(engine, input);
 // the menu (a match has no screen of its own to navigate away from).
 let inMatch = false;
 let matchKind: 'offline' | 'online' = 'offline';
+// A page reloaded on a match's history entry starts on the title again: drop
+// the stale marker so the next match pushes its own entry for ✕ / BACK.
+if (history.state?.inMatch) history.replaceState(null, '');
 function enterMatch(kind: 'offline' | 'online') {
   inMatch = true;
   matchKind = kind;
   // Push a history entry so the browser/phone BACK button pops back to the menu
-  // instead of leaving the site.
-  history.pushState({ inMatch: true }, '');
+  // instead of leaving the site. One entry is reused for rematches / the next
+  // game of a series, so BACK never needs more than one press per match.
+  if (!history.state?.inMatch) history.pushState({ inMatch: true }, '');
 }
 function quitToMenu() {
   if (!inMatch) return;
@@ -98,18 +107,25 @@ document.getElementById('quit')!.addEventListener('pointerdown', (e) => {
   e.stopPropagation();
   if (inMatch) history.back(); // pops the pushed state → popstate → quitToMenu
 });
-addEventListener('popstate', () => { if (inMatch) quitToMenu(); });
+addEventListener('popstate', () => {
+  if (inMatch) { quitToMenu(); return; }
+  // BACK on a menu (results, series countdown, queue, party…) returns to the
+  // title, so the phone BACK button is never a dead key and never a trap.
+  leaveOnline();
+  SFX.playMusic('menu');
+  show('scrTitle');
+});
 
 // Mute toggle.
 // In-game speaker button = master (all sound) mute. Persists + syncs the title
 // toggles so the two never disagree.
 const muteBtn = document.getElementById('mute')!;
-SFX.muted = localStorage.getItem('muteAll') === '1';
+SFX.muted = store.get('muteAll') === '1';
 muteBtn.textContent = SFX.muted ? '🔇' : '🔊';
 muteBtn.addEventListener('pointerdown', (e) => {
   e.stopPropagation();
   SFX.muted = !SFX.muted;
-  localStorage.setItem('muteAll', SFX.muted ? '1' : '0');
+  store.set('muteAll', SFX.muted ? '1' : '0');
   muteBtn.textContent = SFX.muted ? '🔇' : '🔊';
   (globalThis as any).__refreshAudioUI?.();
 });
@@ -120,6 +136,7 @@ addEventListener('pointerdown', () => { SFX.unlock(); SFX.playMusic('menu'); }, 
 
 document.getElementById('loading')!.style.display = 'none';
 show('scrTitle');
+(globalThis as Record<string, unknown>).__booted = true; // see the boot-failure fallback in index.html
 
 // An invite / TV-QR link from a static host carries ?server=…; remember it now,
 // because offerInviteJoin() cleans the query off the address before the player
@@ -132,3 +149,6 @@ if (tvParam()) {
   offerInviteJoin();
   setupInstall();
 }
+
+// Test/debug handle for the QA harness (scripts/qa) — only with ?debug=1.
+if (DEBUG) (globalThis as Record<string, unknown>).__ba = { engine, input, match };

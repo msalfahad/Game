@@ -118,7 +118,13 @@ function pruneUnplayed() {
 setInterval(pruneUnplayed, 10 * 60 * 1000).unref();
 
 function sanitizeName(raw: unknown): string {
-  const name = (typeof raw === 'string' ? raw.slice(0, 64) : '').replace(/[^\w\- ]/g, '').trim().slice(0, 16);
+  // Letters, combining marks and digits of ANY script (Arabic, Hindi, CJK …)
+  // plus _ - and space. The old ASCII-only filter erased non-Latin names
+  // ("محمد" became "Basher1234"). Markup characters (< > & " ') stay excluded
+  // because the client shows names inside HTML. Cut by code point so a
+  // surrogate pair is never split.
+  const clean = (typeof raw === 'string' ? raw.slice(0, 64) : '').normalize('NFC').replace(/[^\p{L}\p{M}\p{N}_\- ]/gu, '').replace(/\s+/g, ' ').trim();
+  const name = Array.from(clean).slice(0, 16).join('').trim();
   return name || 'Basher' + Math.floor(Math.random() * 9000 + 1000);
 }
 

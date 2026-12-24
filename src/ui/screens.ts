@@ -7,6 +7,7 @@ import { dailyChallenge } from '../data/daily';
 import { howTo, howToCardHtml } from '../data/howto';
 import type { Player } from '../game/player';
 import { TUNING, saveTuning, resetTuning } from '../core/tuning';
+import { store, DEBUG } from '../core/storage';
 
 // Screen flow (SPEC section 8): title -> hero select -> FAMILY picker ->
 // game picker (4 per family) -> versus -> results, plus a live tuning drawer
@@ -33,9 +34,17 @@ let chosenGameId = 'frost-1';
 /** True while the player came in via the DAILY card: NEXT skips the world list. */
 let dailyPending = false;
 
-const ids = ['scrTitle', 'scrChar', 'scrFamilies', 'scrGames', 'scrVs', 'scrOver'];
+/**
+ * Hide EVERY menu screen — the local ones built here and any screen another
+ * module adds under #screens (online lobby, leaderboard, …). `show()` used to
+ * hide only its own six, so BACK from Play Online / Leaderboard left that
+ * screen on top of the title and the player was stuck.
+ */
+function hideAll() {
+  root.querySelectorAll('.screen').forEach((s) => s.classList.add('hidden'));
+}
 export function show(id: string) {
-  for (const s of ids) document.getElementById(s)?.classList.add('hidden');
+  hideAll();
   document.getElementById(id)?.classList.remove('hidden');
   // Only run the live hero animations while the select screen is on view.
   if (id === 'scrChar') startCharSelect3d();
@@ -55,7 +64,7 @@ function renderDaily() {
 }
 /** Hide every menu screen so the 3D canvas + HUD are visible during a match. */
 export function hideScreens() {
-  for (const s of ids) document.getElementById(s)?.classList.add('hidden');
+  hideAll();
   stopCharSelect3d();
 }
 
@@ -92,6 +101,7 @@ export function buildScreens(hooks: Hooks) {
       <div class="diff" data-d="expert">EXPERT</div>
     </div>
     <button class="big" id="charNext">NEXT ▶</button>
+    <button class="alt" data-go="scrTitle">◀ BACK</button>
   </div>
 
   <div id="scrFamilies" class="screen hidden">
@@ -157,8 +167,8 @@ export function buildScreens(hooks: Hooks) {
   // the choice, and keep the in-game speaker button (#mute) in sync.
   const musicBtn = document.getElementById('musicToggle')!;
   const soundBtn = document.getElementById('soundToggle')!;
-  SFX.musicMuted = localStorage.getItem('muteMusic') === '1';
-  SFX.muted = localStorage.getItem('muteAll') === '1';
+  SFX.musicMuted = store.get('muteMusic') === '1';
+  SFX.muted = store.get('muteAll') === '1';
   const refreshAudioUI = () => {
     musicBtn.textContent = SFX.musicMuted ? '🔇 OFF' : '🎵 ON';
     soundBtn.textContent = SFX.muted ? '🔇 OFF' : '🔊 ON';
@@ -168,12 +178,12 @@ export function buildScreens(hooks: Hooks) {
   (globalThis as any).__refreshAudioUI = refreshAudioUI;
   musicBtn.addEventListener('click', () => {
     SFX.musicMuted = !SFX.musicMuted;
-    localStorage.setItem('muteMusic', SFX.musicMuted ? '1' : '0');
+    store.set('muteMusic', SFX.musicMuted ? '1' : '0');
     refreshAudioUI();
   });
   soundBtn.addEventListener('click', () => {
     SFX.muted = !SFX.muted;
-    localStorage.setItem('muteAll', SFX.muted ? '1' : '0');
+    store.set('muteAll', SFX.muted ? '1' : '0');
     refreshAudioUI();
   });
   refreshAudioUI();
@@ -257,6 +267,8 @@ function countGames(): number {
 
 function buildTuning() {
   const drawer = document.getElementById('tuneDrawer')!;
+  // Balance sliders are a developer tool: players only see them with ?debug=1.
+  if (!DEBUG) document.getElementById('tuneBtn')!.style.display = 'none';
   document.getElementById('tuneBtn')!.addEventListener('click', () => drawer.classList.toggle('hidden'));
   document.getElementById('tuneClose')!.addEventListener('click', () => drawer.classList.add('hidden'));
   const rows = Array.from(drawer.querySelectorAll('.tuneRow')) as HTMLElement[];

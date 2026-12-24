@@ -15,10 +15,17 @@ function standalone(): boolean {
 }
 
 export function setupInstall() {
-  if (import.meta.env.PROD && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
-  }
-  if (standalone()) return;
+  // Everything here is optional: a browser that blocks service workers or
+  // storage (private mode, in-app browsers, sandboxed iframes) may throw on
+  // access, and that must never stop the game from booting.
+  try {
+    if (import.meta.env.PROD && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+      navigator.serviceWorker.register('sw.js').catch(() => {});
+    }
+  } catch { /* no offline cache — the game still runs */ }
+  let installed = false;
+  try { installed = standalone(); } catch { /* treat as a normal browser tab */ }
+  if (installed) return;
 
   const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
   const btn = document.createElement('button');

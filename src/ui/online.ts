@@ -8,6 +8,8 @@ import type {
   MatchStartMsg, ReactionShowMsg, RematchUpdateMsg, SeriesEndMsg, SeriesNextMsg,
 } from '../net/protocol';
 import { show, hideScreens } from './screens';
+import { store } from '../core/storage';
+import { SFX } from '../core/audio';
 
 // Clickable between-game reactions.
 const REACTIONS = ['GG', 'EZ', '😂', '😢', '👍'];
@@ -37,13 +39,35 @@ let mySlot = 0;
 let countdownTimer: ReturnType<typeof setInterval> | null = null;
 
 const ids = ['scrOnlineHome', 'scrQueue', 'scrParty', 'scrSeries', 'scrOnlineOver', 'scrBoard'];
+/** True from match:start until the player is back on an online menu screen. */
+let liveMatch = false;
 function showOnline(id: string) {
-  hideScreens();
-  for (const s of ids) document.getElementById(s)?.classList.add('hidden');
+  liveMatch = false;
+  hideScreens(); // hides every screen, the online ones included
   document.getElementById(id)?.classList.remove('hidden');
 }
 export function hideOnlineScreens() {
   for (const s of ids) document.getElementById(s)?.classList.add('hidden');
+}
+/** Is the player currently inside the online flow (lobby screens or a live match)? */
+function onlineFlowActive(): boolean {
+  if (liveMatch) return true;
+  return ids.some((s) => s !== 'scrBoard' && document.getElementById(s)?.classList.contains('hidden') === false);
+}
+/**
+ * Back out of whatever online state we are in (queue, party room, series) —
+ * called when the player returns to the title, e.g. with the phone BACK button.
+ */
+export function leaveOnline() {
+  stopCountdown();
+  if (onlineFlowActive()) {
+    net.leaveQueue();
+    net.leaveRoom();
+    net.leaveSeries();
+    hooks?.stopMatch?.();
+  }
+  liveMatch = false;
+  hideOnlineScreens();
 }
 
 export function buildOnlineScreens(h: OnlineHooks) {
@@ -124,6 +148,21 @@ export function buildOnlineScreens(h: OnlineHooks) {
     <button class="alt" id="boardBack">◀ BACK</button>`;
   root.appendChild(board);
   document.getElementById('boardBack')!.addEventListener('click', () => show('scrTitle'));
+
+  // The between-games countdown must never be a trap: give it its own exit
+  // (appended here so the screen's markup above stays untouched).
+  const serLeave = document.createElement('button');
+  serLeave.className = 'alt';
+  serLeave.id = 'serLeave';
+  serLeave.textContent = '✕ LEAVE SERIES';
+  serLeave.addEventListener('click', () => {
+    net.leaveSeries();
+    hooks.stopMatch?.();
+    stopCountdown();
+    showOnline('scrOnlineHome');
+    refreshWho();
+  });
+  document.getElementById('scrSeries')!.appendChild(serLeave);
 
   // Floating reaction pop-ups layer (over everything).
   if (!document.getElementById('reactPops')) {
@@ -301,11 +340,31 @@ export function buildOnlineScreens(h: OnlineHooks) {
     stopCountdown();
     hideOnlineScreens();
     hideScreens();
+    liveMatch = true;
     hooks.onMatchStart(m);
   };
   net.cb.onDisconnect = () => {
-    setErr('Disconnected from server.');
-    showOnline('scrOnlineHome');
+    // A connect attempt that has not signed in yet retries by itself.
+    if (!net.socket || !net.me) return;
+    const wasOnline = onlineFlowActive();
+    // Drop the dead socket completely. The server has already removed this
+    // player from its queue / room / series, so there is nothing to resume —
+    // and the next PLAY ONLINE must sign in again BEFORE it may queue (a
+    // queue request sent on a half-reconnected socket was silently ignored,
+    // which left "Waiting for players…" on screen forever).
+    const dead = net.socket;
+    net.socket = null;
+    net.me = null;
+    try { dead.close(); } catch { /* already closed */ }
+    if (queueTick) { clearInterval(queueTick); queueTick = null; }
+    stopCountdown();
+    liveMatch = false;
+    // Playing offline or sitting on the title: nothing of the player's to interrupt.
+    if (!wasOnline) return;
+    hooks.stopMatch?.(); // stop the 3D match + HUD instead of leaving a zombie running
+    SFX.playMusic('menu');
+    show('scrTitle');
+    notice('📡 Connection lost — the online game was stopped. Tap PLAY ONLINE to reconnect.');
   };
 }
 
@@ -349,7 +408,7 @@ async function shareInvite(code: string) {
   } catch { /* user dismissed the sheet — fall through to copy */ }
   try {
     await navigator.clipboard.writeText(`${text} ${url}`);
-    titleBanner('📋 Invite link copied — paste it in WhatsApp / any chat!');
+    notice('📋 Invite link copied — paste it in WhatsApp / any chat!', 'ok');
   } catch {
     window.open(`https://wa.me/?text=${encodeURIComponent(`${text} ${url}`)}`, '_blank');
   }
@@ -367,6 +426,9 @@ export function offerInviteJoin() {
   d.onclick = () => { d.remove(); enterOnline(code); };
   const title = document.getElementById('scrTitle')!;
   title.insertBefore(d, title.querySelector('button'));
+  // Read (and remember) a ?server= from the link BEFORE the query is stripped,
+  // otherwise the invited friend is asked to type a server URL.
+  resolveServerUrl();
   history.replaceState(null, '', location.pathname); // don't re-offer after reload
 }
 
@@ -414,8 +476,8 @@ export async function enterOnline(joinCode?: string) {
   } catch (e) {
     show('scrTitle');
     if ((e as Error).message !== 'cancelled') {
-      localStorage.removeItem('ba-server');
-      titleBanner(
+      store.remove('ba-server');
+      notice(
         '🌐 Online is unavailable right now (the game server did not answer). ' +
         'PLAY OFFLINE works — or try online again in a minute.',
       );
@@ -427,19 +489,26 @@ export async function enterOnline(joinCode?: string) {
   }
 }
 
-/** Dismissable notice on the title screen (replaces blocking alert()s). */
-function titleBanner(text: string) {
+/**
+ * Dismissable notice (replaces blocking alert()s). It floats above whichever
+ * screen is showing — it used to be inserted into the title screen, so a
+ * notice raised on the party screen ("invite link copied") was never seen.
+ */
+function notice(text: string, kind: 'warn' | 'ok' = 'warn') {
   document.getElementById('titleBanner')?.remove();
   const d = document.createElement('div');
   d.id = 'titleBanner';
+  d.setAttribute('role', 'status');
   d.style.cssText =
-    'margin:4px auto 0;max-width:420px;background:rgba(170,40,50,.92);color:#fff;' +
-    'border-radius:12px;padding:10px 14px;font-size:13px;font-weight:700;line-height:1.35;cursor:pointer';
+    'position:fixed;left:50%;top:max(10px,env(safe-area-inset-top));transform:translateX(-50%);z-index:46;' +
+    'width:max-content;max-width:min(420px,92vw);box-sizing:border-box;color:#fff;text-align:center;' +
+    `background:${kind === 'ok' ? 'rgba(24,130,78,.96)' : 'rgba(170,40,50,.96)'};` +
+    'border-radius:12px;padding:10px 14px;font-size:13px;font-weight:700;line-height:1.35;cursor:pointer;' +
+    'box-shadow:0 6px 18px rgba(0,0,0,.45)';
   d.textContent = text;
   d.onclick = () => d.remove();
-  const title = document.getElementById('scrTitle')!;
-  title.insertBefore(d, title.children[1] ?? null);
-  setTimeout(() => d.remove(), 12000);
+  document.body.appendChild(d);
+  setTimeout(() => d.remove(), kind === 'ok' ? 5000 : 12000);
 }
 
 function refreshWho() {
@@ -568,7 +637,6 @@ function stopCountdown() {
 /** Title-screen LEADERBOARD: fetch the top players from the game server. */
 export async function showLeaderboard() {
   hideScreens();
-  for (const s of ids) document.getElementById(s)?.classList.add('hidden');
   document.getElementById('scrBoard')!.classList.remove('hidden');
   const list = document.getElementById('boardList')!;
   const note = (t: string) => { list.innerHTML = `<p class="tag">${t}</p>`; };

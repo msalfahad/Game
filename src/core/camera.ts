@@ -5,6 +5,14 @@ import * as THREE from 'three';
 // dynamic zoom so the whole arena + all players fit on any screen (portrait
 // phones pull back further), and an accessibility camera-shake slider.
 
+/**
+ * Zoom for `frame()`: a fixed number, or a function of the screen orientation
+ * (`portrait` = taller than wide). Pass a function when portrait and landscape
+ * need different values — it is re-evaluated when the phone is rotated, so a
+ * match started in one orientation is framed correctly in the other.
+ */
+export type FrameZoom = number | ((portrait: boolean) => number);
+
 export class IsoCamera {
   readonly cam: THREE.PerspectiveCamera;
   private base = new THREE.Vector3();
@@ -12,7 +20,7 @@ export class IsoCamera {
   private shakeT = 0;
   private shakeScale = 0; // default OFF (user request); slider re-enables it
   private halfSize = 30;
-  private zoom = 1;
+  private zoom: FrameZoom = 1;
   private followZ = 0;
   private topDown = false;
   private chasing = false;
@@ -29,10 +37,11 @@ export class IsoCamera {
    * Frame the arena. `halfSize` is the arena half-extent in world units;
    * `zoom` > 1 pulls in tighter (used for the small hockey rink).
    */
-  frame(halfSize: number, zoom = 1) {
+  frame(halfSize: number, zoomSpec: FrameZoom = 1) {
     this.halfSize = halfSize;
-    this.zoom = zoom;
+    this.zoom = zoomSpec;
     const aspect = innerWidth / innerHeight;
+    const zoom = typeof zoomSpec === 'function' ? zoomSpec(aspect < 1) : zoomSpec;
     this.cam.fov = 56;
     this.cam.aspect = aspect;
     this.cam.updateProjectionMatrix();
@@ -183,12 +192,17 @@ export class IsoCamera {
     // Chase rig re-derives its transform every tick, so a resize only needs the
     // projection refresh above.
     if (this.chasing) return;
-    if (this.angled) { this.frameAngled(this.arenaHalfW, this.arenaHalfL); return; }
-    if (this.arena) { this.frameArena(this.arenaHalfW, this.arenaHalfL); return; }
-    if (this.base.lengthSq() > 0) {
+    // Re-framing resets the follow offset; keep it so the climb camera does not
+    // jump back to the start line when the phone is rotated.
+    const followZ = this.followZ;
+    if (this.angled) this.frameAngled(this.arenaHalfW, this.arenaHalfL);
+    else if (this.arena) this.frameArena(this.arenaHalfW, this.arenaHalfL);
+    else if (this.base.lengthSq() > 0) {
       if (this.topDown) this.frameTopDown(this.halfSize);
       else this.frame(this.halfSize, this.zoom);
-    }
+    } else return;
+    this.followZ = followZ;
+    this.applyBase();
   }
 
   /** 0 (off) .. 1 (full) accessibility scaling for screen shake. */
