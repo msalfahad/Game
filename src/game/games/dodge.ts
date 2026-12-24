@@ -148,11 +148,21 @@ export class DodgeGame implements GameModule {
       p.retarget -= dt;
       if (p.retarget <= 0) {
         p.retarget = ctx.diff.lapse * 1.5 + Math.random() * ctx.diff.lapse;
-        // Dodge bots drift toward center with a random offset; better bots
-        // stay more central where they can react.
-        const spread = (1.1 - ctx.diff.cap) * ctx.halfSize;
-        p.tx = (Math.random() - 0.5) * spread;
-        p.tz = (Math.random() - 0.5) * spread;
+        if (this.hz === 'lasers') {
+          // A beam crawls near the hub (a hop cannot outlast it there) and
+          // whips past further out, so bots hold a ring in the outer half and
+          // shuffle along it instead of bunching in the middle.
+          const a = Math.atan2(p.z, p.x) + (Math.random() - 0.5) * 1.2;
+          const r = ctx.halfSize * (0.55 + Math.random() * 0.25);
+          p.tx = Math.cos(a) * r;
+          p.tz = Math.sin(a) * r;
+        } else {
+          // Dodge bots drift toward center with a random offset; better bots
+          // stay more central where they can react.
+          const spread = (1.1 - ctx.diff.cap) * ctx.halfSize;
+          p.tx = (Math.random() - 0.5) * spread;
+          p.tz = (Math.random() - 0.5) * spread;
+        }
       }
       botMove(ctx, p, p.tx, p.tz, dt, { noClamp: open });
       botMaybeUltimate(ctx, p, dt);
@@ -284,15 +294,33 @@ export class DodgeGame implements GameModule {
       });
     } else if (this.hz === 'lasers') {
       this.beamPivots.forEach((pivot, i) => {
-        this.beamAngles[i] += dt * (0.7 + prog * 0.8) * (i === 0 ? 1 : -0.8);
+        const w = (0.7 + prog * 0.8) * (i === 0 ? 1 : -0.8); // beam turn rate (rad/s)
+        this.beamAngles[i] += dt * w;
         pivot.rotation.y = this.beamAngles[i];
         for (const p of ctx.players) {
-          if (p.dead || p.invulnT > 0 || p.y > 2.4) continue;
+          if (p.dead) continue;
           const r = Math.hypot(p.x, p.z);
           if (r > ctx.halfSize || r < 1) continue;
           let diff = Math.atan2(p.z, p.x) - -this.beamAngles[i];
           while (diff > Math.PI) diff -= Math.PI * 2;
           while (diff < -Math.PI) diff += Math.PI * 2;
+          // Bots hop the beam like they hop logs: one committed call per pass
+          // (skill scales with difficulty), then a jump timed so the beam goes
+          // by underneath. They used to never jump here and were all out in
+          // 9-16 s, which let an idle player win.
+          if (!p.you && p.freezeT <= 0) {
+            const halfWidth = Math.asin(Math.min(1, 1.8 / r));
+            const eta = (-diff * Math.sign(w) - halfWidth) / Math.abs(w); // s until the beam's edge arrives
+            const dec = ((p as any)._lzDec ??= []) as (boolean | undefined)[];
+            if (eta > 0.8 || eta < -0.3) dec[i] = undefined;
+            else {
+              if (dec[i] === undefined) dec[i] = Math.random() < 0.55 + ctx.diff.cap * 0.4;
+              // Clear of the beam 0.15-0.6 s after take-off; if the second beam
+              // arrives while still coming down from the first hop, double-jump it.
+              if (dec[i] && eta < 0.22 && (p.grounded || (p.vy < 0 && p.y < 3))) tryJump(p);
+            }
+          }
+          if (p.invulnT > 0 || p.y > 2.4) continue;
           if (Math.abs(diff) > Math.PI / 2) continue;
           const perp = Math.abs(Math.sin(diff)) * r;
           const now = performance.now() / 1000;
