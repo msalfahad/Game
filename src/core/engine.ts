@@ -3,7 +3,7 @@ import { IsoCamera } from './camera';
 import { PostFX } from './postfx';
 import { disposeTree, type DisposeStats } from './gpu';
 import {
-  QualityGovernor, defaultTier, loadAutoTier, loadSavedTier, lowerOf, saveAutoTier, saveTier, stepDown, syncQualityUI, type Tier,
+  QualityGovernor, defaultTier, loadAutoTier, loadSavedTier, lowerOf, saveAutoTier, saveTier, setLiveTier, stepDown, syncQualityUI, type Tier,
 } from './quality';
 
 // Owns the renderer, scene, isometric camera and the animation loop.
@@ -56,6 +56,7 @@ export class Engine {
     this.renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false });
     this.chosenTier = loadSavedTier() ?? defaultTier(isMobile());
     this.tier = lowerOf(this.chosenTier, loadAutoTier());
+    setLiveTier(this.tier);
     // Phones have very high device-pixel-ratios; rendering at full 2x is the
     // biggest cause of mobile frame drops, so every tier caps it.
     this.renderer.setPixelRatio(tierSpec(this.tier).pixelRatio);
@@ -123,6 +124,7 @@ export class Engine {
 
   private applyTier(tier: Tier) {
     this.tier = tier;
+    setLiveTier(tier);
     const spec = tierSpec(tier);
     this.renderer.setPixelRatio(spec.pixelRatio);
     this.renderer.setSize(innerWidth, innerHeight);

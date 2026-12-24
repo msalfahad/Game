@@ -7,6 +7,23 @@ const KEY = 'ba-quality';
 
 const isTier = (v: unknown): v is Tier => typeof v === 'string' && (ORDER as string[]).includes(v);
 
+// The tier in effect right now. The engine keeps it current; code that picks
+// asset detail (hero models) reads it without needing the engine.
+let liveTier: Tier = 'medium';
+export function setLiveTier(tier: Tier) {
+  liveTier = tier;
+}
+/**
+ * Folder of the hero models to use. Low and Medium (every mid-range phone)
+ * get the light versions in models/lod/ — about 7,500 triangles and a 512²
+ * texture instead of 31,000 and 1024², which is the bulk of every frame; so
+ * does anything that asks for `light` (the hero-select preview). High and
+ * Ultra keep the full models. Built by scripts/dev/make-hero-lod.mjs.
+ */
+export function heroModelDir(light = false): string {
+  return light || liveTier === 'low' || liveTier === 'medium' ? 'models/lod/' : 'models/';
+}
+
 /** The tier the player picked on an earlier visit, if any. */
 export function loadSavedTier(): Tier | null {
   try {

@@ -4,6 +4,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { clone as skeletonClone } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { buildRig, type Rig } from './charanim';
 import { keepAlive } from '../core/gpu';
+import { heroModelDir } from '../core/quality';
 
 // Real 3D hero models (Higgsfield/Meshy rigged GLBs in public/models/<key>.glb).
 // Loaded once per hero and cloned per player (SkeletonUtils handles the rig).
@@ -29,7 +30,11 @@ function base(): string {
   return (import.meta as any).env?.BASE_URL ?? './';
 }
 
-function loadGltf(key: string, cb: (l: Loaded | null) => void) {
+function loadGltf(key: string, cb: (l: Loaded | null) => void, light = false) {
+  // Low / Medium quality and the hero-select preview use the light model (models/lod/).
+  const dir = heroModelDir(light);
+  const hero = key;
+  key = dir + key; // cache per file, so a tier change picks up the other version
   // Always resolve asynchronously — even on a cache hit — so callers can finish
   // their synchronous setup first. buildRider() adds the player group to the
   // scene AFTER requesting the model; a synchronous cache callback would run
@@ -50,22 +55,23 @@ function loadGltf(key: string, cb: (l: Loaded | null) => void) {
     for (const w of waiters[key] ?? []) w(l);
     delete waiters[key];
   };
-  loader.load(
-    base() + 'models/' + key + '.glb',
-    (gltf) => {
-      try { normalizeMaterials(gltf.scene); } catch (e) { console.warn('[char3d] normalize failed', e); }
-      if ((globalThis as any).__CHAR3D_DEBUG) {
-        let meshes = 0; const mats = new Set<string>();
-        gltf.scene.traverse((o: any) => { if (o.isMesh) { meshes++; mats.add(o.material?.type); } });
-        console.log(`[char3d] ${key} loaded: meshes=${meshes} mats=${[...mats].join(',')} clips=${gltf.animations.length}`);
-      }
-      // Cached master shared by every clone: must survive the per-match GPU sweep.
-      keepAlive(gltf.scene);
-      done({ scene: gltf.scene as unknown as THREE.Group, clips: gltf.animations });
-    },
-    undefined,
-    (e) => { if ((globalThis as any).__CHAR3D_DEBUG) console.log(`[char3d] ${key} FAILED`, (e as any)?.message || e); done(null); },
-  );
+  const ok = (gltf: { scene: THREE.Object3D; animations: THREE.AnimationClip[] }) => {
+    try { normalizeMaterials(gltf.scene); } catch (e) { console.warn('[char3d] normalize failed', e); }
+    if ((globalThis as any).__CHAR3D_DEBUG) {
+      let meshes = 0; const mats = new Set<string>();
+      gltf.scene.traverse((o: any) => { if (o.isMesh) { meshes++; mats.add(o.material?.type); } });
+      console.log(`[char3d] ${key} loaded: meshes=${meshes} mats=${[...mats].join(',')} clips=${gltf.animations.length}`);
+    }
+    // Cached master shared by every clone: must survive the per-match GPU sweep.
+    keepAlive(gltf.scene);
+    done({ scene: gltf.scene as unknown as THREE.Group, clips: gltf.animations });
+  };
+  const fail = (e: unknown) => {
+    if ((globalThis as any).__CHAR3D_DEBUG) console.log(`[char3d] ${key} FAILED`, (e as any)?.message || e);
+    done(null);
+  };
+  // A missing light model must never cost the player the 3D hero: fall back to the full one.
+  loader.load(base() + key + '.glb', ok, undefined, dir === 'models/' ? fail : () => loader.load(base() + 'models/' + hero + '.glb', ok, undefined, fail));
 }
 
 /**
@@ -186,7 +192,7 @@ export interface CharInstance {
  * Clone a hero's 3D model, scaled to `height` world units with feet at y=0 and
  * centred on x/z. onReady(null) if the model is missing (caller keeps the 2D art).
  */
-export function makeCharInstance(key: string, height: number, onReady: (inst: CharInstance | null) => void) {
+export function makeCharInstance(key: string, height: number, onReady: (inst: CharInstance | null) => void, light = false) {
   loadGltf(key, (l) => {
     if (!l) return onReady(null);
     const model = skeletonClone(l.scene) as THREE.Group;
@@ -210,5 +216,5 @@ export function makeCharInstance(key: string, height: number, onReady: (inst: Ch
     // the skeleton procedurally instead, so a mixer would just fight the pose.
     const rig = buildRig(model);
     onReady({ model, mixer: null, clips: l.clips, rig });
-  });
+  }, light);
 }
