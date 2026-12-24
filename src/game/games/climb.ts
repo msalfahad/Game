@@ -400,34 +400,53 @@ export class ClimbGame implements GameModule {
       p.retarget -= dt;
       if (p.retarget <= 0) {
         p.retarget = ctx.diff.lapse + Math.random() * ctx.diff.lapse;
-        // Climb straight up; sidestep the nearest boulder that is actually on
-        // a collision course AND can still be cleared in time (on the ice a
-        // late swerve only bleeds climbing speed). Bots used to weave at every
-        // boulder within 5 units and lose more height than the knocks cost.
-        let dodge = 0;
-        for (const r of this.rocks) {
-          const dz = p.z - r.z;
-          if (dz <= 0 || dz > 22) continue;
-          const t = dz / (r.vz + 6);                      // s until it reaches the bot
+        // Climb straight up; sidestep the soonest boulder (or guardian fireball)
+        // that is actually on a collision course AND can still be cleared in
+        // time — on the ice a late swerve only bleeds climbing speed. Bots used
+        // to weave at every boulder within 5 units, ignored fireballs entirely,
+        // and lost more height than the knocks cost.
+        const reachRate = this.volcano ? 9 : 5; // sideways ground covered per second
+        const rw = CLIMB_W - 1.5;
+        let dodge = 0, soonest = Infinity;
+        const consider = (x: number, z: number, vx: number, vz: number, rad: number, t0: number) => {
+          const dz = p.z - 6 * t0 - z;                   // t0 = s until it lands (fireballs in the air)
+          if (dz < -rad || dz > 30) return;
+          const t = t0 + Math.max(0, dz) / (vz + 6);      // s until it reaches the bot
+          if (t >= soonest) return;
           // Volcano boulders tumble diagonally and bounce off the corridor walls.
-          const rw = CLIMB_W - 1.5;
-          let rx = r.x + r.vx * t;
+          let rx = x + vx * (t - t0);
           if (rx > rw) rx = 2 * rw - rx; else if (rx < -rw) rx = -2 * rw - rx;
           const gap = p.x - rx;                           // sideways miss distance then
-          const need = HITBOX_RADIUS + 2.8 - Math.abs(gap); // how far to step to clear it
-          if (need <= 0) continue;
-          if (need < (this.volcano ? 9 : 5) * t) {
-            dodge = (gap >= 0 ? 1 : -1) * (need + 2);
-            if (Math.abs(p.x + dodge) > CLIMB_W - 2) dodge = -(gap >= 0 ? 1 : -1) * (HITBOX_RADIUS + 2.8 + Math.abs(gap) + 2);
-            if (Math.abs(dodge) > (this.volcano ? 9 : 5) * t + 2) dodge = 0; // the long way round is too far
+          const need = rad - Math.abs(gap);               // how far to step to clear it
+          if (need <= 0) return;
+          soonest = t;
+          dodge = 0;
+          if (need < reachRate * t) {
+            const side = gap >= 0 ? 1 : -1;
+            dodge = side * (need + 2);
+            if (Math.abs(p.x + dodge) > CLIMB_W - 2) dodge = -side * (rad + Math.abs(gap) + 2);
+            if (Math.abs(dodge) > reachRate * t + 2) dodge = 0; // the long way round is too far
           }
-          break;
+        };
+        for (const r of this.rocks) consider(r.x, r.z, r.vx, r.vz, HITBOX_RADIUS + 2.8, 0);
+        for (const fb of this.balls) {
+          const ground = fb.r * 0.7, rad = HITBOX_RADIUS + fb.r * 0.8 + 0.8;
+          if (fb.y > ground + 0.05) {
+            // Still in the air: it lands, then rolls down the slope from there.
+            const tl = (fb.vy + Math.sqrt(fb.vy * fb.vy + 60 * (fb.y - ground))) / 30;
+            consider(fb.x + fb.vx * tl, fb.z + fb.vz * tl, 0, 9 + (fb.big ? 3 : 0), rad, tl);
+          } else consider(fb.x, fb.z, fb.vx, fb.vz, rad, 0);
         }
         p.tx = Math.max(-CLIMB_W + 2, Math.min(CLIMB_W - 2, p.x + dodge * 1.6 + (Math.random() - 0.5) * ctx.diff.err * 8));
         p.tz = p.z - 12;
+        if (dodge !== 0) {
+          // Commit to the sidestep (mostly sideways, a little up) and look again soon.
+          p.tz = p.z - 4;
+          p.retarget = Math.min(p.retarget, 0.12 + ctx.diff.lapse * 0.5);
+        }
         // Only bother with the freeze box when it is on the way up — bots used
         // to turn round and run back down the mountain for it.
-        if (this.box && this.box.z < p.z + 2 && p.z - this.box.z < 26 && Math.random() < ctx.diff.cap * 0.25) {
+        if (dodge === 0 && this.box && this.box.z < p.z + 2 && p.z - this.box.z < 26 && Math.random() < ctx.diff.cap * 0.25) {
           p.tx = this.box.x;
           p.tz = this.box.z;
         }
