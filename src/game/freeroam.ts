@@ -36,6 +36,7 @@ export function setupRoster(ctx: MatchContext, initScore: string | number, sprea
     p.dead = false; p.cd = 0; p.armed = false; p.held = false;
     p.score = 0; p.hp = 100; p.lives = 3; p.retarget = 0; p.wp = 0; p.lap = 0;
     (p as any)._outSeq = undefined;
+    (p as any)._tie = Math.random(); // coin for dead-even results (see rankBy)
     p.group.scale.setScalar(1);
     p.buildRider(ctx.scene);
   });
@@ -165,8 +166,11 @@ function outOrder(p: Player): number {
 /**
  * Rank helper: sort a copy of players by a score function, best first. Equal
  * scores are split by who was knocked out LATER, so when everyone ends up OUT
- * the first one to go is last (the seat-0 human used to win every such tie).
+ * the first one to go is last. Players who are still dead level after that are
+ * split by a coin tossed at the start of the match: the list used to keep seat
+ * order, so the seat-0 human won every tie ("3 lives each" = YOU WIN).
  */
 export function rankBy(ctx: MatchContext, fn: (p: Player) => number): Player[] {
-  return [...ctx.players].sort((a, b) => fn(b) - fn(a) || outOrder(b) - outOrder(a));
+  return [...ctx.players].sort((a, b) =>
+    fn(b) - fn(a) || outOrder(b) - outOrder(a) || ((b as any)._tie ?? 0) - ((a as any)._tie ?? 0));
 }

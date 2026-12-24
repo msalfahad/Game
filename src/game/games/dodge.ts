@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { GameModule, MatchContext } from '../context';
 import type { Player } from '../player';
 import { HITBOX_RADIUS } from '../player';
-import { setupRoster, localMove, botMove, collidePlayers, tickRoster, localJump, rankBy } from '../freeroam';
+import { setupRoster, localMove, botMove, botStick, collidePlayers, tickRoster, localJump, rankBy } from '../freeroam';
 import { tryJump } from '../physics';
 import { fireUltimate, botMaybeUltimate, tickDecoys } from '../ultimates';
 import { Powerups } from '../powerups';
@@ -15,6 +15,23 @@ import { setScore, markDead } from '../../ui/hud';
 // be the last basher standing. Jump over logs/lasers; fight the wind/belts.
 
 type Hz = 'logs' | 'lasers' | 'wind' | 'conveyor';
+
+// Wind Gauntlet: push of the gale in units/s² at the start, and how much it
+// gains by the end. A hero accelerates at about 36, so the opening wind is a
+// nuisance and the closing gusts (x1.0 at their peak, x0.4 in a lull) are
+// stronger than anyone can walk against: you have to be upwind when they hit.
+// The old 10 -> 24 never beat a walking player, so every match ended with four
+// players on 3 lives. KEEP IN SYNC with server freesim.ts.
+const WIND_START = 20;
+const WIND_RAMP = 55;
+// Rolling Logs: a log that catches you rolls you along with it for LOG_CARRY
+// seconds at LOG_DRAG of its own speed, then passes over; you stay winded for
+// LOG_STUN after each frame of contact. KEEP IN SYNC with server freesim.ts.
+const LOG_CARRY = 0.8;
+const LOG_DRAG = 0.85;
+const LOG_STUN = 0.2;
+// Chance a bot commits to hopping a log: this + cap x 0.5 (72 / 80 / 88 / 95 %).
+const LOG_HOP_BASE = 0.47;
 
 interface Log { m: THREE.Mesh; x: number; z: number; vx: number; vz: number; }
 
@@ -162,9 +179,20 @@ export class DodgeGame implements GameModule {
           const spread = (1.1 - ctx.diff.cap) * ctx.halfSize;
           p.tx = (Math.random() - 0.5) * spread;
           p.tz = (Math.random() - 0.5) * spread;
+          if (this.hz === 'wind') {
+            // Stand UPWIND of the middle, so a gust has the whole floor to
+            // push you across before the edge. Better bots lean further.
+            const lean = ctx.halfSize * 0.45 * ctx.diff.cap;
+            p.tx -= Math.cos(this.windAngle) * lean;
+            p.tz -= Math.sin(this.windAngle) * lean;
+          }
         }
       }
-      botMove(ctx, p, p.tx, p.tz, dt, { noClamp: open });
+      // Against the gale it is leg strength that counts, so wind bots push as
+      // hard as a player can (95 / 100 / 100 % by difficulty) instead of at
+      // the generic bot stick (75 / 85 / 94 %), which the wind simply beat.
+      const windLegs = this.hz === 'wind' ? Math.min(1, 0.82 + ctx.diff.cap * 0.27) / botStick(ctx) : 1;
+      botMove(ctx, p, p.tx, p.tz, dt, { noClamp: open, speedMul: windLegs });
       botMaybeUltimate(ctx, p, dt);
     }
     collidePlayers(ctx);
@@ -268,20 +296,36 @@ export class DodgeGame implements GameModule {
           const along = l.vx !== 0 ? Math.abs(p.z - l.z) : Math.abs(p.x - l.x);
           const across = l.vx !== 0 ? Math.abs(p.x - l.x) : Math.abs(p.z - l.z);
           // Bots hop imminent logs — commit a per-log dodge roll (skill scales
-          // with difficulty) once, then leap while still grounded and in range.
-          if (!p.you && p.grounded && p.freezeT <= 0 && along < ctx.halfSize * 0.55) {
+          // with difficulty) once, then leap just before the log arrives. A slow
+          // log takes longer to pass than one hop lasts, so a bot that is still
+          // over it on the way down hops again in the air (as a player must).
+          if (!p.you && p.freezeT <= 0 && along < ctx.halfSize * 0.55) {
             const toward = l.vx !== 0 ? (p.x - l.x) * l.vx : (p.z - l.z) * l.vz;
-            if (toward > 0 && across < 7) {
-              const dec = ((l as any)._dec ??= {}) as Record<number, boolean>;
-              if (dec[p.index] === undefined) dec[p.index] = Math.random() < 0.35 + ctx.diff.cap * 0.5;
-              if (dec[p.index] && across < 6) tryJump(p);
+            const reach = HITBOX_RADIUS + 1.6;
+            const dec = ((l as any)._dec ??= {}) as Record<number, boolean>;
+            if (toward > 0 && across < reach + 8 && dec[p.index] === undefined) {
+              dec[p.index] = Math.random() < LOG_HOP_BASE + ctx.diff.cap * 0.5;
+            }
+            if (dec[p.index]) {
+              const eta = (across - reach) / (Math.hypot(l.vx, l.vz) || 1);
+              if (p.grounded) { if (toward > 0 && eta < 0.14) tryJump(p); }
+              else if (across < reach + 0.5 && p.vy < 0 && p.y < 5) tryJump(p);
             }
           }
           if (across < HITBOX_RADIUS + 1.6 && along < ctx.halfSize * 0.55) {
-            const L = Math.hypot(l.vx, l.vz) || 1;
-            p.vx += (l.vx / L) * 34;
-            p.vz += (l.vz / L) * 34;
-            p.freezeT = Math.max(p.freezeT, 0.25);
+            // A log rolls you along for LOG_CARRY seconds, then goes over you.
+            // The shove used to be re-applied on every frame of contact for as
+            // long as the log touched you (only the speed limit kept it sane),
+            // so the slow opening logs rode a player all the way off the edge
+            // while the fast late ones barely moved anyone.
+            const carry = ((l as any)._carry ??= []) as number[];
+            const left = carry[p.index] ?? LOG_CARRY;
+            if (left <= 0) continue;
+            carry[p.index] = left - dt;
+            p.vx = l.vx * LOG_DRAG;
+            p.vz = l.vz * LOG_DRAG;
+            p.freezeT = Math.max(p.freezeT, LOG_STUN);
+            if (left < LOG_CARRY) continue; // sound + sparks on first contact only
             SFX.bump();
             ctx.fx.burst(p.x, p.z, '#C98A3F', 8);
           }
@@ -333,7 +377,7 @@ export class DodgeGame implements GameModule {
     } else if (this.hz === 'wind') {
       // Gale rotates slowly; strength ramps. Fight it or be blown off.
       this.windAngle += dt * 0.25;
-      const strength = 10 + prog * 14;
+      const strength = WIND_START + prog * WIND_RAMP;
       const gust = 0.7 + 0.3 * Math.sin(this.windAngle * 3.1);
       for (const p of ctx.players) {
         if (p.dead) continue;
