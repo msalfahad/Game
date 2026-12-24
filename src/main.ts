@@ -10,7 +10,7 @@ import { characterVoice } from './core/voice-barks';
 import { OnlineMatch } from './net/onlinematch';
 import { OnlineHockey } from './net/onlinehockey';
 import { OnlineFreeRoam } from './net/onlinefreeroam';
-import { net, resolveServerUrl } from './net/client';
+import { net, resolveServerUrl, foreignServer, useHomeServer } from './net/client';
 import type { MatchStartMsg } from './net/protocol';
 import { gameById, familyById } from './data/maps';
 import { startFpsMeter } from './ui/fps';
@@ -171,9 +171,29 @@ if (tvParam()) {
   // Opened with ?tv=1 (or ?tv=CODE): go straight to the TV lobby.
   startTv(onlineHooks);
 } else {
+  warnForeignServer();
   offerInviteJoin();
   setupInstall();
 }
 
 // Test/debug handle for the QA harness (scripts/qa) — only with ?debug=1.
 if (DEBUG) (globalThis as Record<string, unknown>).__ba = { engine, input, match };
+
+/**
+ * A link can carry `?server=…` and it is remembered (a static host needs that
+ * to find its game server). It used to happen silently, so a "join my party"
+ * link could quietly move a friend onto somebody else's server for good. Say so
+ * on the title screen, and offer the way back.
+ */
+function warnForeignServer() {
+  const host = foreignServer();
+  if (!host) return;
+  const b = document.createElement('button');
+  b.id = 'serverWarn';
+  b.style.cssText = 'background:rgba(170,40,50,.96);color:#fff;border:none;border-radius:12px;padding:9px 12px;margin:0 auto 8px;' +
+    'max-width:min(420px,92vw);font-size:12px;font-weight:700;line-height:1.35;cursor:pointer;display:block';
+  b.textContent = `⚠ Online play is set to another game server: ${host}. Only use it if you trust who sent the link. Tap here to go back to the normal server.`;
+  b.onclick = () => { useHomeServer(); b.remove(); };
+  const title = document.getElementById('scrTitle')!;
+  title.insertBefore(b, title.querySelector('button'));
+}

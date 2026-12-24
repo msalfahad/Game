@@ -40,6 +40,8 @@ export class LavaFloorGame implements GameModule {
   private leapX: number[] = [];
   private leapZ: number[] = [];
   private overGapT: number[] = [];
+  /** True once a hero has hopped off thin air (a hole); cleared by landing on real stone. */
+  private gapHop: boolean[] = [];
 
   private lava!: THREE.Mesh;
   private lavaTex!: THREE.CanvasTexture;
@@ -71,6 +73,7 @@ export class LavaFloorGame implements GameModule {
     this.leapX = ctx.players.map(() => 0);
     this.leapZ = ctx.players.map(() => 0);
     this.overGapT = ctx.players.map(() => 0);
+    this.gapHop = ctx.players.map(() => false);
     this.pickups = [];
     this.pickupT = 5;
 
@@ -154,6 +157,16 @@ export class LavaFloorGame implements GameModule {
   private doJump(p: Player) {
     if (p.dead) return;
     if (p.grounded) {
+      // Loophole fix: "grounded" only means y = 0, and that is also true over a
+      // hole. Jumping again on every landing kept a hero in the air for the whole
+      // match (95 % airborne, never melted, 6 wins out of 6 standing still). One
+      // late hop off a hole is still allowed (the 0.3 s coyote time); after that
+      // you need real stone under your feet before you can jump again.
+      const t = this.tileAt(p.x, p.z);
+      if (this.startGrace <= 0 && (!t || t.state === 'gone')) {
+        if (this.gapHop[p.index]) return;
+        this.gapHop[p.index] = true;
+      }
       tryJump(p); // normal hop
       SFX.tick();
     } else if (p.airJumps > 0) {
@@ -340,8 +353,12 @@ export class LavaFloorGame implements GameModule {
     for (const p of this.ctx.players) {
       if (p.dead) continue;
       const t = this.tileAt(p.x, p.z);
-      const safe = this.startGrace > 0 || p.invulnT > 0 || p.y > 0.35 || this.leapT[p.index] > 0 || (t && t.state !== 'gone');
-      if (safe) { this.overGapT[p.index] = 0; continue; }
+      const onStone = !!t && t.state !== 'gone';
+      if (onStone && p.y <= 0.35) this.gapHop[p.index] = false; // feet on real stone: jumps are back
+      const safe = this.startGrace > 0 || p.invulnT > 0 || p.y > 0.35 || this.leapT[p.index] > 0 || onStone;
+      // Time over a hole is only forgiven by real stone. It used to reset in the
+      // air too, so a hop off a hole bought a fresh 0.3 s on every landing.
+      if (safe) { if (onStone || this.startGrace > 0 || p.invulnT > 0) this.overGapT[p.index] = 0; continue; }
       // Over the lava — a short coyote-time before you actually drop in.
       this.overGapT[p.index] += dt;
       if (this.overGapT[p.index] < 0.3) continue;

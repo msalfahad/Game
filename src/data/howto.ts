@@ -217,7 +217,7 @@ export const HOWTO: Record<string, HowTo> = {
     keys: 'Arrows or WASD = run · Space = THROW (hold = power) · E = CATCH · Shift = DODGE',
     goal: 'You are on the LEFT team. Hit the players on the right. Nobody can cross the middle line.',
     win: 'Everyone has 3 lives. Knock out both rivals to win. If time runs out, more lives wins.',
-    tip: 'When CATCH lights up, tap it! Hold THROW for a power throw.',
+    tip: 'Tap CATCH only when it lights up: a tap too early fumbles and locks it for a moment. Hold THROW for a power throw.',
     rule: 'LEFT team · hit them out',
   },
   'sky-3': {

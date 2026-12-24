@@ -51,6 +51,14 @@ const RUN_CAP = 1.6;      // max extra angular speed → ~4x walk pace, still sm
 const HIT_REACH = HITBOX_RADIUS * 2 + 6;
 const HIT_WINDOW = 5;     // seconds the HIT power stays lit
 const STUN_TIME = 1.5;    // stun + fall duration when hit
+// Loophole fix: RUN and SIT are the same key and the same spot on the screen, so
+// drumming RUN sat you down on the very first frame of "SIT!" (0 s reaction, 6
+// wins out of 6 for a script that only mashes). A press only counts as SIT once
+// the player could have seen the signal: someone who was still drumming RUN
+// when the music stopped cannot sit for the first SIT_GUARD seconds. No rule
+// changes and nothing to learn — running fast is not punished.
+const SKID_FREE = 0.15;  // run boost below this = not mashing
+const SIT_GUARD = 0.25;  // seconds (about the fastest honest reaction)
 
 export class MusicalChairsGame implements GameModule {
   readonly stickMode = 'none' as const;
@@ -64,6 +72,8 @@ export class MusicalChairsGame implements GameModule {
   private musicOnT = 0;
   private musicStopAt = 8;
   private sitT = 0;
+  /** Seconds before a SIT press counts after the music stopped (only the local player, only if mashing). */
+  private skidT: number[] = [];
   private resolved = false;
   private finished = false;
   private outCount = 0;
@@ -161,8 +171,9 @@ export class MusicalChairsGame implements GameModule {
     // Bot reaction times — snappy so they dash to a seat quickly (no dawdling),
     // still staggered so one is left standing. Fallen bots are a touch slower.
     const D = this.ctx.diff;
+    this.skidT = this.ctx.players.map((_p, i) => (i === 0 && (this.runBoost[0] ?? 0) > SKID_FREE ? SIT_GUARD : 0));
     this.botReact = this.ctx.players.map((p, i) =>
-      i === 0 ? Infinity : BOT_REACT + D.lapse * 0.6 + Math.random() * (0.5 + D.lapse * 1.4) + (p.fallen ? 0.8 : 0));
+      i === 0 ? Infinity : BOT_REACT + D.lapse * 0.6 + Math.random() * (0.5 + D.lapse * 1.4) + (p.fallen ? 0.8 : 0) + this.skidT[i]);
     this.ctx.fx.banner('SIT!', '#FF4D4D');
     this.ctx.fx.shake(1.5);
     this.updateButtons();
@@ -382,6 +393,10 @@ export class MusicalChairsGame implements GameModule {
   private tickSit(dt: number) {
     const ctx = this.ctx;
     this.sitT -= dt;
+    if (this.skidT[0] > 0) {
+      this.skidT[0] -= dt;
+      if (this.skidT[0] <= 0) this.updateButtons(); // SIT lights up again
+    }
 
     for (const p of ctx.players.slice(1)) {
       if (p.dead || p.sitting || this.seatOf[p.index] != null || p.freezeT > 0 || p.fallen) continue;
@@ -441,6 +456,7 @@ export class MusicalChairsGame implements GameModule {
 
   private claimSeat(p: Player): boolean {
     if (this.seatOf[p.index] != null || p.dead || p.freezeT > 0 || p.fallen) return false;
+    if (p.you && this.skidT[0] > 0) return false; // pressed before the signal could be seen
     let best = -1, bestD = Infinity;
     for (let i = 0; i < this.chairs.length; i++) {
       if (this.chairs[i].occupant != null) continue;
@@ -587,6 +603,8 @@ export class MusicalChairsGame implements GameModule {
     this.runBtn.style.display = canAct ? 'inline-block' : 'none';
     this.hitBtn.style.display = canAct && this.hitWinT[0] > 0 ? 'inline-block' : 'none';
     this.sitBtn.style.display = this.phase === 'sit' && !you.dead ? 'inline-block' : 'none';
+    this.sitBtn.textContent = '🪑 SIT';
+    this.sitBtn.style.opacity = '1';
   }
 
   private setMusicPlaying(on: boolean) {

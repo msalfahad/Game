@@ -1071,8 +1071,10 @@ export class FreeSim {
         for (const p of this.players) {
           if (p.dead) continue;
           const r = Math.hypot(p.x, p.z);
-          if (r > HALF || r < 1) continue;
-          let diff = Math.atan2(p.z, p.x) - -angle;
+          // Loophole fix: this skipped r > HALF and r < 1. The floor is square, so
+          // the four corners (r up to 41) and the hub were never hit. A beam runs
+          // from the hub to the wall it points at; the hub is inside both.
+          let diff = r < 1 ? 0 : Math.atan2(p.z, p.x) - -angle;
           while (diff > Math.PI) diff -= Math.PI * 2;
           while (diff < -Math.PI) diff += Math.PI * 2;
           // Bots hop the beam (mirrors client dodge.ts): one committed call per

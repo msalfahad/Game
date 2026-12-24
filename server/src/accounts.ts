@@ -117,15 +117,22 @@ function pruneUnplayed() {
 }
 setInterval(pruneUnplayed, 10 * 60 * 1000).unref();
 
-function sanitizeName(raw: unknown): string {
+/** The name filter alone: '' when nothing printable is left. */
+function cleanName(raw: unknown): string {
   // Letters, combining marks and digits of ANY script (Arabic, Hindi, CJK …)
   // plus _ - and space. The old ASCII-only filter erased non-Latin names
   // ("محمد" became "Basher1234"). Markup characters (< > & " ') stay excluded
   // because the client shows names inside HTML. Cut by code point so a
   // surrogate pair is never split.
-  const clean = (typeof raw === 'string' ? raw.slice(0, 64) : '').normalize('NFC').replace(/[^\p{L}\p{M}\p{N}_\- ]/gu, '').replace(/\s+/g, ' ').trim();
-  const name = Array.from(clean).slice(0, 16).join('').trim();
-  return name || 'Basher' + Math.floor(Math.random() * 9000 + 1000);
+  // Loophole fixes: NFKC folds look-alike forms (full-width "Ａｄｍｉｎ" -> "Admin");
+  // the Hangul fillers are "letters" that draw nothing (a blank leaderboard
+  // name); and a pile of combining marks (zalgo) drew over the rows around it.
+  const clean = (typeof raw === 'string' ? raw.slice(0, 64) : '').normalize('NFKC').replace(/[\u115F\u1160\u3164\uFFA0]/g, '')
+    .replace(/[^\p{L}\p{M}\p{N}_\- ]/gu, '').replace(/(\p{M}{3})\p{M}+/gu, '$1').replace(/^\p{M}+/u, '').replace(/\s+/g, ' ').trim();
+  return Array.from(clean).slice(0, 16).join('').trim();
+}
+function sanitizeName(raw: unknown): string {
+  return cleanName(raw) || 'Basher' + Math.floor(Math.random() * 9000 + 1000);
 }
 
 /** Resolve or create the account for a hello message (both fields are untrusted). */
@@ -137,7 +144,9 @@ export function hello(tokenRaw: unknown, nameRaw: unknown): Account {
     if (existing) {
       // Only a real, different name renames the account (an empty or
       // all-symbol name must not replace it with a random "Basher1234").
-      const clean = name ? name.slice(0, 64).replace(/[^\w\- ]/g, '').trim().slice(0, 16) : '';
+      // (Same filter as a new account: the old ASCII-only one here silently
+      // ignored a rename to an Arabic name.)
+      const clean = name ? cleanName(name) : '';
       if (clean && clean !== existing.name) {
         existing.name = clean;
         if (existing.games > 0) scheduleSave();

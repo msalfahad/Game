@@ -605,7 +605,11 @@ export class Lobby {
   private releaseHolds(token: string, keep: SeriesState | null) {
     for (const st of this.live) {
       if (st === keep) continue;
-      st.owners.forEach((o, i) => { if (o === token && !st.seats[i].socketId) st.owners[i] = null; });
+      st.owners.forEach((o, i) => {
+        if (o !== token || st.seats[i].socketId) return;
+        if (st.phase === 'playing') recordResult(token, false); // abandoned mid-game for another one
+        st.owners[i] = null;
+      });
     }
   }
 
@@ -761,6 +765,14 @@ export class Lobby {
     const winnerSlot = endMsg.ranking[0]?.slot ?? 0;
     if (state.mode === '2v2') { if (endMsg.winnerTeam === 0 || endMsg.winnerTeam === 1) state.score[endMsg.winnerTeam]++; }
     else state.score[winnerSlot] = (state.score[winnerSlot] ?? 0) + 1;
+    // Loophole fix: one result per ACCOUNT per game. The same token in two seats
+    // (two tabs) was paid twice, and in 2v2 with both on one team won twice. An
+    // account that holds more than one seat gets one game and never the win.
+    const seen = new Map<string, number>();
+    for (const seat of state.seats) {
+      const tok = seat.socketId ? this.sessions.get(seat.socketId)?.account.token : undefined;
+      if (tok) seen.set(tok, (seen.get(tok) ?? 0) + 1);
+    }
     for (const seat of state.seats) {
       if (!seat.socketId) continue;
       const sess = this.sessions.get(seat.socketId);
@@ -768,8 +780,15 @@ export class Lobby {
       sess.match = null;
       sess.socket.emit('match:end', endMsg);
       const won = state.mode === '2v2' ? seat.team === endMsg.winnerTeam : state.seats.indexOf(seat) === winnerSlot;
-      recordResult(sess.account.token, won);
+      const n = seen.get(sess.account.token) ?? 1;
+      if (n === 1) recordResult(sess.account.token, won);
+      else if (n > 1) { recordResult(sess.account.token, false); seen.set(sess.account.token, -1); }
     }
+    // A held seat whose owner did not come back before the end: the game counts as lost.
+    state.seats.forEach((seat, i) => {
+      const owner = state.owners[i];
+      if (!seat.socketId && owner && !seen.has(owner)) { seen.set(owner, -1); recordResult(owner, false); }
+    });
     for (const id of this.screens(state)) this.sessions.get(id)?.socket.emit('match:end', endMsg);
     state.sim = null;
     const over = Math.max(...state.score) >= SERIES_WIN || state.index + 1 >= SERIES_GAMES;
@@ -858,7 +877,15 @@ export class Lobby {
     if (sess && sess.series === state) { sess.series = null; sess.match = null; }
     if (slot < 0) return;
     state.seats[slot].socketId = null;
-    if (!hold) state.owners[slot] = null;
+    // Loophole fix: walking out of a game that is being played used to cost
+    // nothing, so a losing game was simply never recorded. Leaving for good now
+    // counts as a game played and lost (the countdown is still free). A dropped
+    // connection keeps its seat instead: it gets the game's real result if it is
+    // back before the end, and the loss in endMatch() if it is not.
+    if (!hold) {
+      if (sess && state.phase === 'playing') recordResult(sess.account.token, false);
+      state.owners[slot] = null;
+    }
     // Mid-game: hand the hero to the bot AI and stop sending this socket state.
     try { state.sim?.dropPlayer(socketId); } catch (e) { console.error('[lobby] dropPlayer failed', e); }
     state.rematch.delete(slot);

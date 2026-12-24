@@ -183,6 +183,9 @@ export class Input {
     if (a === 'ability' || a === 'jump') {
       // Only during a match (a press on a menu is not a game input).
       if (!this.enabled) return;
+      // A held key auto-repeats ~30 times a second, which made "hold Space" a
+      // perfect auto-masher in the tap games. One physical press = one action.
+      if (e.repeat) { if (a === 'ability') e.preventDefault(); return; }
       if (a === 'ability') {
         this.abilityQueued = true;
         e.preventDefault(); // no page scroll / re-click of a focused button

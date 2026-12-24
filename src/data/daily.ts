@@ -11,6 +11,8 @@ const ELIGIBLE = new Set<Mechanic>([
 ]);
 
 const KEY = 'ba-daily';
+/** Ten years of days: nothing above this can be a real streak. */
+const MAX_STREAK = 3660;
 
 interface Saved { lastDone: string; streak: number }
 
@@ -21,7 +23,14 @@ const yesterday = () => dayStr(new Date(Date.now() - 86400000));
 function load(): Saved {
   try {
     const j = JSON.parse(localStorage.getItem(KEY) ?? '');
-    if (typeof j?.lastDone === 'string' && typeof j?.streak === 'number') return j;
+    if (typeof j?.lastDone === 'string' && typeof j?.streak === 'number') {
+      // The save is plain text on the device, so it is only ever trusted as far
+      // as it can be true: a real date that is not in the future and a whole,
+      // finite number of days (1e999 parses to Infinity, 9999 was shown as-is).
+      if (!/^\d{4}-\d\d-\d\d$/.test(j.lastDone) || j.lastDone > today()) return { lastDone: '', streak: 0 };
+      const n = Number.isFinite(j.streak) ? Math.min(MAX_STREAK, Math.max(0, Math.floor(j.streak))) : 0;
+      return { lastDone: j.lastDone, streak: n };
+    }
   } catch { /* first run / blocked storage */ }
   return { lastDone: '', streak: 0 };
 }
