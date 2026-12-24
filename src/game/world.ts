@@ -436,6 +436,25 @@ function buildProps(scene: THREE.Scene, family: FamilyDef, half: number, trimMat
 }
 
 // --- ambient particles ------------------------------------------------------
+// Soft round sprite for snow / embers / stars (untextured points are hard
+// squares up to 8 px across). One shared 32 px canvas for every match.
+let softDot: THREE.CanvasTexture | null = null;
+function softDotTexture(): THREE.CanvasTexture {
+  if (softDot) return softDot;
+  const c = document.createElement('canvas');
+  c.width = c.height = 32;
+  const g = c.getContext('2d')!;
+  const grd = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+  grd.addColorStop(0, 'rgba(255,255,255,1)');
+  grd.addColorStop(0.45, 'rgba(255,255,255,0.85)');
+  grd.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 32, 32);
+  softDot = new THREE.CanvasTexture(c);
+  softDot.colorSpace = THREE.SRGBColorSpace;
+  return softDot;
+}
+
 function buildAmbient(scene: THREE.Scene, family: FamilyDef, half: number): THREE.Points | null {
   const amb = family.theme.ambient;
   if (amb === 'none') return null;
@@ -453,7 +472,7 @@ function buildAmbient(scene: THREE.Scene, family: FamilyDef, half: number): THRE
     leaves: [0x9ad85a, 1.4], stars: [0xffffff, 1.2], bubbles: [0xbfefff, 1.0],
   };
   const [col, size] = conf[amb] ?? [0xffffff, 1.2];
-  const mat = new THREE.PointsMaterial({ color: col, size, transparent: true, opacity: 0.8, depthWrite: false });
+  const mat = new THREE.PointsMaterial({ color: col, size: size * 1.3, map: softDotTexture(), transparent: true, opacity: 0.85, depthWrite: false });
   const pts = new THREE.Points(geo, mat);
   scene.add(pts);
   return pts;

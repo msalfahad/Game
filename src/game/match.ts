@@ -8,6 +8,7 @@ import { koTaunt } from './taunt';
 import { recordDailyResult } from '../data/daily';
 import { Player } from './player';
 import { buildWorld } from './world';
+import { fxBurst, fxTick } from './burstfx';
 import { Hazards } from './hazards';
 import { HEROES, type Hero } from '../data/characters';
 import { gameById, familyById } from '../data/maps';
@@ -36,7 +37,6 @@ export class Match {
   private running = false;
   private game: GameModule | null = null;
   private ctx: MatchContext | null = null;
-  private parts: { m: THREE.Mesh; vx: number; vy: number; vz: number; life: number }[] = [];
   private onFinish: StartOpts['onFinish'] | null = null;
 
   // Voice-bark edge detection for the local player (players[0]): barks fire on
@@ -67,34 +67,11 @@ export class Match {
   };
 
   private spawnBurst(x: number, z: number, col: string, n: number) {
-    for (let i = 0; i < n; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const sp = Math.random() * 18 + 6;
-      const m = new THREE.Mesh(
-        new THREE.BoxGeometry(1, 1, 1),
-        new THREE.MeshBasicMaterial({ color: new THREE.Color(col).getHex() }),
-      );
-      m.position.set(x, 2, z);
-      this.engine.scene.add(m);
-      this.parts.push({ m, vx: Math.cos(a) * sp, vy: Math.random() * 14 + 6, vz: Math.sin(a) * sp, life: 1 });
-    }
+    fxBurst(this.engine.scene, x, z, col, n);
   }
 
   private tickParts(dt: number) {
-    this.parts = this.parts.filter((p) => {
-      p.life -= dt * 1.6;
-      if (p.life <= 0) {
-        this.engine.scene.remove(p.m);
-        return false;
-      }
-      p.m.position.x += p.vx * dt;
-      p.m.position.y += p.vy * dt;
-      p.m.position.z += p.vz * dt;
-      p.vy -= 40 * dt;
-      const s = Math.max(p.life, 0.01);
-      p.m.scale.set(s, s, s);
-      return true;
-    });
+    fxTick(dt);
   }
 
   start(opts: StartOpts) {
@@ -113,7 +90,6 @@ export class Match {
     const halfSize = isGoal ? ASBASE * 0.48 : isIce ? ASBASE * 0.7 : isClimb ? CLIMB_L : isSprint ? ASBASE * 2 : ASBASE;
 
     this.engine.clearScene();
-    this.parts = [];
     const world = buildWorld(this.engine.scene, family, game, halfSize, isClimb ? { w: CLIMB_W, l: CLIMB_L } : undefined);
     const hazards = new Hazards(this.engine.scene, game, family, halfSize, this.fx);
 
