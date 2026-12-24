@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { artMesh, crusherGeo, logGeo } from '../art/objects';
 import type { GameModule, MatchContext } from '../context';
 import type { Player } from '../player';
 import { HITBOX_RADIUS } from '../player';
@@ -73,10 +74,7 @@ export class DodgeGame implements GameModule {
     if (this.hz === 'conveyor') {
       // Crusher walls on ±x.
       for (const sx of [-1, 1]) {
-        const wall = new THREE.Mesh(
-          new THREE.BoxGeometry(2.5, 6, ctx.halfSize * 2),
-          new THREE.MeshStandardMaterial({ color: 0x8a2020, roughness: 0.6, emissive: 0x501010 }),
-        );
+        const wall = artMesh(crusherGeo(2.5, 6, ctx.halfSize * 2));
         wall.position.set(sx * (ctx.halfSize - 1.2), 3, 0);
         ctx.scene.add(wall);
       }
@@ -230,10 +228,7 @@ export class DodgeGame implements GameModule {
     const off = ctx.halfSize + 5;
     const t = (Math.random() - 0.5) * ctx.halfSize * 1.5;
     const sp = 16 + prog * 22;
-    const m = new THREE.Mesh(
-      new THREE.CylinderGeometry(1.6, 1.6, ctx.halfSize * 1.1, 10),
-      new THREE.MeshStandardMaterial({ color: 0x5a3a22, roughness: 1 }),
-    );
+    const m = artMesh(logGeo(1.6, ctx.halfSize * 1.1));
     m.rotation.z = axis ? 0 : Math.PI / 2;
     m.rotation.x = axis ? Math.PI / 2 : 0;
     m.castShadow = true;

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { artMesh, cactusGeo, sweeperGeo } from '../art/objects';
 import type { GameModule, MatchContext } from '../context';
 import type { Player } from '../player';
 import { HITBOX_RADIUS } from '../player';
@@ -48,20 +49,14 @@ export class PushoutGame implements GameModule {
     const edge = ctx.game.mods?.edge;
     if (edge === 'cacti') {
       for (let i = 0; i < 8; i++) {
-        const cactus = new THREE.Mesh(
-          new THREE.ConeGeometry(1.6, 6, 7),
-          new THREE.MeshStandardMaterial({ color: 0x3e8a44, roughness: 0.9, emissive: 0x1a3a1c }),
-        );
+        const cactus = artMesh(cactusGeo(1.6, 6));
         cactus.castShadow = true;
         ctx.scene.add(cactus);
         this.cacti.push(cactus);
       }
     } else if (edge === 'gears') {
       for (let i = 0; i < 2; i++) {
-        const bar = new THREE.Mesh(
-          new THREE.BoxGeometry(ctx.halfSize * 0.92, 1.6, 2.2),
-          new THREE.MeshStandardMaterial({ color: 0x8a929e, roughness: 0.5, metalness: 0.7, emissive: 0x223038 }),
-        );
+        const bar = artMesh(sweeperGeo(ctx.halfSize * 0.92, 1.6, 2.2));
         bar.castShadow = true;
         ctx.scene.add(bar);
         this.gears.push(bar);

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { artMesh, mashTargetGeo, robotGeo } from '../art/objects';
 import type { GameModule, MatchContext } from '../context';
 import { HITBOX_RADIUS } from '../player';
 import { setupRoster, localMove, botMove, collidePlayers, tickRoster, localJump, rankBy } from '../freeroam';
@@ -48,38 +49,11 @@ export class MashGame implements GameModule {
     const gold = Math.random() < 0.2;
     let m: THREE.Mesh;
     if (this.robots) {
-      m = new THREE.Mesh(
-        new THREE.BoxGeometry(gold ? 3 : 2.4, gold ? 3 : 2.4, gold ? 3 : 2.4),
-        new THREE.MeshStandardMaterial({
-          color: gold ? 0xffd23f : 0x8a929e,
-          roughness: 0.4,
-          metalness: 0.7,
-          emissive: gold ? 0xffd23f : 0x2ef2ff,
-          emissiveIntensity: gold ? 0.4 : 0.25,
-        }),
-      );
-      const eye = new THREE.Mesh(
-        new THREE.SphereGeometry(0.5, 8, 8),
-        new THREE.MeshBasicMaterial({ color: 0xff3040 }),
-      );
-      eye.position.set(0, 0.5, 1.3);
-      m.add(eye);
+      // Little repair robot (same size as the cube it replaces).
+      m = artMesh(robotGeo(gold ? 3 : 2.4, gold));
     } else {
-      m = new THREE.Mesh(
-        new THREE.SphereGeometry(gold ? 2.2 : 1.8, 12, 12),
-        new THREE.MeshStandardMaterial({
-          color: gold ? 0xffd23f : 0xe86ac8,
-          emissive: gold ? 0xffd23f : 0x000000,
-          emissiveIntensity: gold ? 0.4 : 0,
-          roughness: 0.5,
-        }),
-      );
-      const stem = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.8, 1.1, 2, 8),
-        new THREE.MeshStandardMaterial({ color: 0xeee0c0 }),
-      );
-      stem.position.y = -2;
-      m.add(stem);
+      // Pop-up target: striped dome on a post (same size as the old sphere + stem).
+      m = artMesh(mashTargetGeo(gold ? 2.2 : 1.8, gold));
     }
     m.castShadow = true;
     const x = (Math.random() - 0.5) * this.ctx.halfSize * 1.7;

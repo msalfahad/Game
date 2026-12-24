@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { artMesh, iceMaterial, iceWallGeo, powerCrateGeo } from '../art/objects';
 import type { GameModule, MatchContext } from '../context';
 import type { Player } from '../player';
 import { HITBOX_RADIUS } from '../player';
@@ -51,13 +52,8 @@ export class IcePushGame implements GameModule {
     const segLen = 2 * R * Math.sin(segArc / 2) * 1.04;
     for (let i = 0; i < SEGS; i++) {
       const a = (i + 0.5) * segArc;
-      const m = new THREE.Mesh(
-        new THREE.BoxGeometry(segLen, 3.4, 1.6),
-        new THREE.MeshStandardMaterial({
-          color: 0x9adfff, roughness: 0.15, metalness: 0.2,
-          transparent: true, opacity: 0.65, emissive: 0x1a4a7a,
-        }),
-      );
+      // Bevelled ice block with a frosted cap (same box as before).
+      const m = new THREE.Mesh(iceWallGeo(segLen, 3.4, 1.6), iceMaterial());
       m.position.set(Math.cos(a) * R, 1.7, Math.sin(a) * R);
       m.rotation.y = -a + Math.PI / 2; // tangent to the circle
       m.castShadow = true;
@@ -86,10 +82,7 @@ export class IcePushGame implements GameModule {
     }
     const R = this.ctx.halfSize;
     const grp = new THREE.Group();
-    const crate = new THREE.Mesh(
-      new THREE.BoxGeometry(2.6, 2.6, 2.6),
-      new THREE.MeshStandardMaterial({ color: 0xffd23f, emissive: 0xaa7700, emissiveIntensity: 0.5, roughness: 0.4 }),
-    );
+    const crate = artMesh(powerCrateGeo(2.6, 0xffd23f));
     crate.castShadow = true;
     grp.add(crate);
     const bolt = new THREE.Mesh(new THREE.ConeGeometry(0.8, 2.2, 4), new THREE.MeshBasicMaterial({ color: 0xfff7aa }));

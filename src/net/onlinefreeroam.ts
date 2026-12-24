@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { artMesh, crusherGeo, iceMaterial, iceWallGeo, powerCrateGeo, bombGeo, boulderGeo, cannonballGeo, coinGeo, crateGeo, floorTileMaterial, gemGeo, logGeo, mashTargetGeo, robotGeo, snowballGeo, tileGeo } from '../game/art/objects';
 import type { Engine } from '../core/engine';
 import type { Input } from '../core/input';
 import { SFX } from '../core/audio';
@@ -248,14 +249,17 @@ export class OnlineFreeRoam {
       const n = mech === 'paint' ? PAINT_N : BREAK_N;
       const step = (this.half * 2) / n;
       this.world.floorMesh.visible = false;
+      // Same bevelled tiles as the offline games (art/objects.ts): paint tiles
+      // are plain glass, break tiles carry the family's floor picture.
+      const tile = tileGeo(step * 0.94, mech === 'paint' ? 0.6 : 1.2, step * 0.94);
+      const floorMap = mech === 'paint' ? null : (this.world.floorMesh.material as THREE.MeshStandardMaterial).map ?? null;
       for (let gy = 0; gy < n; gy++) {
         for (let gx = 0; gx < n; gx++) {
           const m = new THREE.Mesh(
-            new THREE.BoxGeometry(step * 0.94, mech === 'paint' ? 0.6 : 1.2, step * 0.94),
-            new THREE.MeshStandardMaterial({
-              color: mech === 'paint' ? 0x333a5c : 0x556080 + ((gx + gy) % 2) * 0x0a0a14,
-              roughness: 0.8,
-            }),
+            tile,
+            mech === 'paint'
+              ? new THREE.MeshStandardMaterial({ color: 0x333a5c, roughness: 0.7, vertexColors: true })
+              : floorTileMaterial(floorMap, { color: floorMap ? ((gx + gy) % 2 ? 0xd8d2cc : 0xbcb6b0) : 0x556080 + ((gx + gy) % 2) * 0x0a0a14, roughness: 0.8, emissiveIntensity: 1 }),
           );
           m.position.set(-this.half + step * (gx + 0.5), mech === 'paint' ? 0.3 : -0.6, -this.half + step * (gy + 0.5));
           m.receiveShadow = true;
@@ -306,13 +310,7 @@ export class OnlineFreeRoam {
       const segLen = 2 * R * Math.sin(segArc / 2) * 1.04;
       for (let i = 0; i < 16; i++) {
         const a = (i + 0.5) * segArc;
-        const m = new THREE.Mesh(
-          new THREE.BoxGeometry(segLen, 3.4, 1.6),
-          new THREE.MeshStandardMaterial({
-            color: 0x9adfff, roughness: 0.15, metalness: 0.2,
-            transparent: true, opacity: 0.65, emissive: 0x1a4a7a,
-          }),
-        );
+        const m = new THREE.Mesh(iceWallGeo(segLen, 3.4, 1.6), iceMaterial());
         m.position.set(Math.cos(a) * R, 1.7, Math.sin(a) * R);
         m.rotation.y = -a + Math.PI / 2;
         this.engine.scene.add(m);
@@ -327,10 +325,7 @@ export class OnlineFreeRoam {
       this.engine.scene.add(line);
     } else if (mech === 'dodge' && this.game.mods?.hz === 'conveyor') {
       for (const sx of [-1, 1]) {
-        const wall = new THREE.Mesh(
-          new THREE.BoxGeometry(2.5, 6, this.half * 2),
-          new THREE.MeshStandardMaterial({ color: 0x8a2020, roughness: 0.6, emissive: 0x501010 }),
-        );
+        const wall = artMesh(crusherGeo(2.5, 6, this.half * 2));
         wall.position.set(sx * (this.half - 1.2), 3, 0);
         this.engine.scene.add(wall);
       }
@@ -367,14 +362,7 @@ export class OnlineFreeRoam {
       // Power boxes: 2 = freeze (climb), 3 = thunder (icepush).
       const freeze = extra === 2;
       const grp = new THREE.Group();
-      const crate = new THREE.Mesh(
-        new THREE.BoxGeometry(2.5, 2.5, 2.5),
-        new THREE.MeshStandardMaterial({
-          color: freeze ? 0x9adfff : 0xffd23f,
-          emissive: freeze ? 0x2a6a9a : 0xaa7700,
-          emissiveIntensity: 0.55, roughness: 0.35,
-        }),
-      );
+      const crate = artMesh(powerCrateGeo(2.5, freeze ? 0x9adfff : 0xffd23f));
       grp.add(crate);
       if (!freeze) {
         const bolt = new THREE.Mesh(new THREE.ConeGeometry(0.8, 2.2, 4), new THREE.MeshBasicMaterial({ color: 0xfff7aa }));
@@ -384,12 +372,9 @@ export class OnlineFreeRoam {
       return grp;
     }
     if (type === ET.LOG && this.game.mechanic === 'climb') {
-      return new THREE.Mesh(
-        new THREE.DodecahedronGeometry(2.3),
-        this.game.mods?.volcano
-          ? new THREE.MeshStandardMaterial({ color: 0x35180c, emissive: 0xb03a10, emissiveIntensity: 0.55, roughness: 0.85 })
-          : new THREE.MeshStandardMaterial({ color: 0x9db8cc, roughness: 0.8 }),
-      );
+      return this.game.mods?.volcano
+        ? artMesh(boulderGeo(2.3, 0x5a3a34, 0x24161a, 2, 0.9))
+        : artMesh(boulderGeo(2.3, 0xa8c4d8, 0x5a7a9a, 2));
     }
     if (type === ET.MISSILE && this.game.mechanic === 'climb') {
       // Guardian fireball; extra&4 = the BIG one (1.5x).
@@ -404,42 +389,20 @@ export class OnlineFreeRoam {
     }
     if (type === ET.LOOT) {
       if (extra === 1) {
-        const m = new THREE.Mesh(
-          new THREE.CylinderGeometry(1.3, 1.3, 0.4, 14),
-          new THREE.MeshStandardMaterial({ color: 0xffd23f, emissive: 0x8a6a10, roughness: 0.3, metalness: 0.8 }),
-        );
+        const m = artMesh(coinGeo(1.3, 0.4), true);
         m.rotation.x = Math.PI / 2;
         return m;
       }
       const cols = [0x2ef2ff, 0xffd23f, 0xff3d9e, 0xb6ff2e];
       const col = cols[extra % 4] ?? cols[0];
-      return new THREE.Mesh(
-        new THREE.OctahedronGeometry(1.4),
-        new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.5, roughness: 0.2, metalness: 0.6 }),
-      );
+      return artMesh(gemGeo(1.4, col), true);
     }
     if (type === ET.TARGET) {
       const gold = extra === 1;
       if (this.game.mods?.robots) {
-        const m = new THREE.Mesh(
-          new THREE.BoxGeometry(gold ? 3 : 2.4, gold ? 3 : 2.4, gold ? 3 : 2.4),
-          new THREE.MeshStandardMaterial({
-            color: gold ? 0xffd23f : 0x8a929e, roughness: 0.4, metalness: 0.7,
-            emissive: gold ? 0xffd23f : 0x2ef2ff, emissiveIntensity: gold ? 0.4 : 0.25,
-          }),
-        );
-        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.5, 8, 8), new THREE.MeshBasicMaterial({ color: 0xff3040 }));
-        eye.position.set(0, 0.5, 1.3);
-        m.add(eye);
-        return m;
+        return artMesh(robotGeo(gold ? 3 : 2.4, gold));
       }
-      return new THREE.Mesh(
-        new THREE.SphereGeometry(gold ? 2.2 : 1.8, 12, 12),
-        new THREE.MeshStandardMaterial({
-          color: gold ? 0xffd23f : 0xe86ac8, emissive: gold ? 0xffd23f : 0x000000,
-          emissiveIntensity: gold ? 0.4 : 0, roughness: 0.5,
-        }),
-      );
+      return artMesh(mashTargetGeo(gold ? 2.2 : 1.8, gold));
     }
     if (type === ET.ITEM || type === ET.MISSILE) {
       const m = this.makeProjMesh(extra & 3);
@@ -447,10 +410,7 @@ export class OnlineFreeRoam {
       return m;
     }
     if (type === ET.LOG) {
-      const m = new THREE.Mesh(
-        new THREE.CylinderGeometry(1.6, 1.6, this.half * 1.1, 10),
-        new THREE.MeshStandardMaterial({ color: 0x5a3a22, roughness: 1 }),
-      );
+      const m = artMesh(logGeo(1.6, this.half * 1.1));
       m.rotation.z = extra === 0 ? 0 : Math.PI / 2;
       m.rotation.x = extra === 0 ? Math.PI / 2 : 0;
       return m;
@@ -459,20 +419,11 @@ export class OnlineFreeRoam {
   }
 
   private makeProjMesh(kind: number): THREE.Mesh {
-    if (kind === 3) {
-      return new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.6, 2.6),
-        new THREE.MeshStandardMaterial({ color: 0xc98a3f, roughness: 0.9 }));
-    }
-    if (kind === 1) {
-      return new THREE.Mesh(new THREE.SphereGeometry(1.5, 12, 12),
-        new THREE.MeshStandardMaterial({ color: 0x2a2a34, roughness: 0.4, metalness: 0.5, emissive: 0xff5e2e, emissiveIntensity: 0.4 }));
-    }
-    if (kind === 2) {
-      return new THREE.Mesh(new THREE.SphereGeometry(1.4, 12, 12),
-        new THREE.MeshStandardMaterial({ color: 0x1a1a22, roughness: 0.35, metalness: 0.75 }));
-    }
-    return new THREE.Mesh(new THREE.SphereGeometry(1.4, 12, 12),
-      new THREE.MeshStandardMaterial({ color: 0xf0f8ff, roughness: 0.9 }));
+    // Same art objects as the offline Throw Fight (art/objects.ts).
+    if (kind === 3) return artMesh(crateGeo(2.6));
+    if (kind === 1) return artMesh(bombGeo(1.5, true));
+    if (kind === 2) return artMesh(cannonballGeo(1.4), true);
+    return artMesh(snowballGeo(1.4));
   }
 
   // --- state ---------------------------------------------------------------------
