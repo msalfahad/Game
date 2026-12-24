@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 
@@ -71,13 +70,27 @@ export const FAMILY_GRADE: Record<string, { tint: number; tintAmt: number; bloom
   lab: { tint: 0xc8d0ff, tintAmt: 0.1, bloom: 0.4, exposure: 1.0 },
 };
 
+/** What each quality tier costs in the post chain (resolution is the engine's job). */
+const TIER_POST: Record<PostTier, { bloom: boolean; bloomScale: number; grain: number }> = {
+  off: { bloom: false, bloomScale: 1, grain: 0 },
+  // Low: no bloom at all — the bloom mip chain is ~11 extra full-screen passes,
+  // by far the most expensive part of the stack on a phone GPU. The grade
+  // (tint / contrast / vignette) stays, so the world keeps its mood.
+  low: { bloom: false, bloomScale: 1, grain: 0 },
+  // Medium: bloom from a half-size source (a quarter of the pixels).
+  medium: { bloom: true, bloomScale: 0.5, grain: 0.035 },
+  high: { bloom: true, bloomScale: 1, grain: 0.035 },
+  ultra: { bloom: true, bloomScale: 1, grain: 0.05 },
+};
+
 export class PostFX {
   private composer: EffectComposer;
   private renderPass: RenderPass;
   private bloom: UnrealBloomPass;
-  private gtao: GTAOPass | null = null;
   private grade: ShaderPass;
   private output: OutputPass;
+  private tier: PostTier = 'high';
+  private bufSize = new THREE.Vector2();
   enabled = true;
 
   constructor(
@@ -85,21 +98,16 @@ export class PostFX {
     private scene: THREE.Scene,
     private camera: THREE.Camera,
   ) {
+    // The composer follows the renderer's pixel ratio (it used to be pinned
+    // at min(dpr, 2), so "Low" still shaded 4x the pixels of the canvas).
     this.composer = new EffectComposer(renderer);
-    this.composer.setSize(innerWidth, innerHeight);
-    this.composer.setPixelRatio(Math.min(devicePixelRatio, 2));
 
     this.renderPass = new RenderPass(scene, camera);
     this.composer.addPass(this.renderPass);
 
-    // Ambient occlusion. DISABLED: GTAOPass renders a hard black rectangular
-    // artifact at the centre of the arena floor (the "black square in the
-    // middle of the map") on some GPUs. The 3D heroes are grounded by the
-    // directional-light shadows instead, so the scene reads fine without it.
-    this.gtao = new GTAOPass(scene, camera, innerWidth, innerHeight);
-    (this.gtao as any).output = (GTAOPass as any).OUTPUT?.Default ?? 0;
-    this.gtao.enabled = false;
-    this.composer.addPass(this.gtao);
+    // (Ambient occlusion was tried here and removed: GTAOPass drew a hard black
+    // rectangle on the arena floor on some GPUs, and even disabled it kept its
+    // render targets allocated. Heroes are grounded by the sun shadow instead.)
 
     // Bloom — lava glow, ice sparkle, neon, ability FX.
     this.bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.5, 0.85, 0.82);
@@ -131,23 +139,35 @@ export class PostFX {
 
   setCamera(camera: THREE.Camera) {
     this.renderPass.camera = camera;
-    if (this.gtao) (this.gtao as any).camera = camera;
   }
 
   setTier(tier: PostTier) {
+    this.tier = tier;
+    const t = TIER_POST[tier];
     this.enabled = tier !== 'off';
-    if (this.gtao) this.gtao.enabled = false; // GTAO disabled (center-square artifact)
-    this.bloom.enabled = tier !== 'off';
-    // Cheaper bloom resolution on low.
-    this.bloom.strength = tier === 'low' ? 0.35 : this.bloom.strength;
-    const grain = this.grade.uniforms.uGrain;
-    grain.value = tier === 'ultra' ? 0.05 : tier === 'off' ? 0 : 0.035;
+    this.bloom.enabled = t.bloom;
+    this.grade.uniforms.uGrain.value = t.grain;
+    this.setSize();
   }
 
+  /** Match the render targets to the renderer's drawing buffer (CSS size x pixel ratio, whole pixels). */
   setSize() {
-    this.composer.setSize(innerWidth, innerHeight);
-    this.bloom.setSize(innerWidth, innerHeight);
-    if (this.gtao) this.gtao.setSize(innerWidth, innerHeight);
+    const buf = this.renderer.getDrawingBufferSize(this.bufSize);
+    const c = this.composer as unknown as { _pixelRatio: number; _width: number; _height: number };
+    if (c._pixelRatio !== 1 || c._width !== buf.x || c._height !== buf.y) {
+      c._pixelRatio = 1; // sizes below are already in device pixels
+      this.composer.setSize(buf.x, buf.y);
+    }
+    // Bloom works from CSS-pixel size (it is a blur — device pixels add cost,
+    // not quality), scaled down further on Medium.
+    const k = TIER_POST[this.tier].bloomScale;
+    this.bloom.setSize(Math.max(2, Math.round(innerWidth * k)), Math.max(2, Math.round(innerHeight * k)));
+  }
+
+  /** Size of the scene render target in device pixels (diagnostics / tests). */
+  get targetSize(): [number, number] {
+    const rt = this.composer.renderTarget1;
+    return [rt.width, rt.height];
   }
 
   render(dt: number) {
