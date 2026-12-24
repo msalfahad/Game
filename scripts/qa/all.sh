@@ -13,7 +13,7 @@ for s in "${steps[@]}"; do
   echo "=== $s"
   if node "scripts/qa/$s.mjs" > "$QA_OUT/$s.log" 2>&1; then r=PASS; else r=FAIL; fail=1; fi
   grep -E "^FAIL" "$QA_OUT/$s.log" | head -20
-  echo "$r  $(tail -n 3 "$QA_OUT/$s.log" | grep -E "passed|reachable|dist/" | tail -n 1)"
+  echo "$r  $(tail -n 3 "$QA_OUT/$s.log" | grep -E "passed|dist/" | tail -n 1 | sed -E 's/^(PASS|FAIL) +//')"
 done
 echo
 [ $fail = 0 ] && echo "ALL QA SCRIPTS PASSED (logs + screenshots in $QA_OUT)" || echo "SOME QA SCRIPTS FAILED (logs in $QA_OUT)"
