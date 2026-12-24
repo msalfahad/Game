@@ -18,7 +18,7 @@ const isMobile = () => matchMedia('(pointer: coarse)').matches || innerWidth < 8
 function tierSpec(tier: Tier): { pixelRatio: number; shadowMap: number } {
   const mobile = isMobile();
   const cap = mobile
-    ? { low: 1, medium: 1.25, high: 1.4, ultra: 1.75 }[tier]
+    ? { low: 1.25, medium: 1.75, high: 2.25, ultra: 3 }[tier] // phones are 3x screens: 1.25x looked pixelated on a real iPhone
     : { low: 1, medium: 1.5, high: 2, ultra: Math.min(devicePixelRatio, 3) }[tier];
   const shadowMap = { low: 1024, medium: mobile ? 1024 : 2048, high: 2048, ultra: 2048 }[tier];
   return { pixelRatio: Math.min(devicePixelRatio, cap), shadowMap };

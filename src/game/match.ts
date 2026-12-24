@@ -189,7 +189,7 @@ export class Match {
 
     // Floor Is Lava is wall-to-wall glowing lava: tame the family bloom/exposure.
     this.engine.post.setGrade(game.mechanic === 'lavafloor'
-      ? { ...FAMILY_GRADE[family.id], bloom: 0.35, exposure: 0.92 }
+      ? { ...FAMILY_GRADE[family.id], bloom: 0.2, exposure: 0.92 }
       : FAMILY_GRADE[family.id] ?? {});
     // Game-name call first, so a role banner from init() replaces it (it used to
     // be the other way round: "YOU ARE THE GUARD!" was overwritten at once).

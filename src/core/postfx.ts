@@ -61,16 +61,19 @@ export type PostTier = 'off' | 'low' | 'medium' | 'high' | 'ultra';
 
 // Per-family cinematic grade — a warm/cool tint, bloom strength and exposure
 // that give each world its own mood. Keyed by family id (maps.ts).
+// Bloom is deliberately LOW and only catches real glow (lava, neon, effects):
+// on a real phone the old strengths (0.45-0.85 at threshold 0.82) bloomed every
+// bright floor and sky into a milky haze that washed out the heroes.
 export const FAMILY_GRADE: Record<string, { tint: number; tintAmt: number; bloom: number; exposure: number }> = {
-  frost: { tint: 0xbfe0ff, tintAmt: 0.18, bloom: 0.55, exposure: 1.08 },
-  inferno: { tint: 0xffb070, tintAmt: 0.24, bloom: 0.85, exposure: 1.12 },
-  dune: { tint: 0xffe0a0, tintAmt: 0.2, bloom: 0.45, exposure: 1.14 },
-  wildwood: { tint: 0xcfeeb0, tintAmt: 0.16, bloom: 0.5, exposure: 1.06 },
-  sky: { tint: 0xe0f0ff, tintAmt: 0.14, bloom: 0.6, exposure: 1.12 },
-  mech: { tint: 0x9fd6ff, tintAmt: 0.2, bloom: 0.7, exposure: 1.0 },
-  pirate: { tint: 0xbfe4ff, tintAmt: 0.16, bloom: 0.5, exposure: 1.08 },
-  classic: { tint: 0xc8b0ff, tintAmt: 0.22, bloom: 0.75, exposure: 1.04 },
-  lab: { tint: 0xc8d0ff, tintAmt: 0.1, bloom: 0.4, exposure: 1.0 },
+  frost: { tint: 0xbfe0ff, tintAmt: 0.18, bloom: 0.18, exposure: 1.08 },
+  inferno: { tint: 0xffb070, tintAmt: 0.24, bloom: 0.4, exposure: 1.12 },
+  dune: { tint: 0xffe0a0, tintAmt: 0.2, bloom: 0.15, exposure: 1.14 },
+  wildwood: { tint: 0xcfeeb0, tintAmt: 0.16, bloom: 0.16, exposure: 1.06 },
+  sky: { tint: 0xe0f0ff, tintAmt: 0.14, bloom: 0.16, exposure: 1.12 },
+  mech: { tint: 0x9fd6ff, tintAmt: 0.2, bloom: 0.34, exposure: 1.0 },
+  pirate: { tint: 0xbfe4ff, tintAmt: 0.16, bloom: 0.18, exposure: 1.08 },
+  classic: { tint: 0xc8b0ff, tintAmt: 0.22, bloom: 0.38, exposure: 1.04 },
+  lab: { tint: 0xc8d0ff, tintAmt: 0.1, bloom: 0.2, exposure: 1.0 },
 };
 
 /** What each quality tier costs in the post chain (resolution is the engine's job). */
@@ -113,7 +116,7 @@ export class PostFX {
     // render targets allocated. Heroes are grounded by the sun shadow instead.)
 
     // Bloom — lava glow, ice sparkle, neon, ability FX.
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.5, 0.85, 0.82);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.2, 0.6, 1.3);
     this.composer.addPass(this.bloom);
 
     // Final grade.
