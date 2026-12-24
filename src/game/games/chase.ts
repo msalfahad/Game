@@ -40,6 +40,7 @@ const RUNNER_PACE = 0.6;
 const RUNNER_PACE_CAP = 0.4;
 const SHOES_SPEED = 1.62; // escaper speed while shod (still beats the guard)
 const CATCH_R = HITBOX_RADIUS * 2 + 3.2; // stick reach
+const HIDE_SAFE = 20; // a bot runner stays on its hideout while the guard is farther than this
 
 // --- pickup item models: each looks like the power it grants ----------------
 function makeShoe(): THREE.Group {
@@ -97,6 +98,7 @@ export class ChaseGame implements GameModule {
   private nav: NavNode[] = [];
   private navEdges: number[][] = [];
   private fleeGoalIdx: number[] = []; // per-escaper hideout nav node they're running to
+  private hiding: boolean[] = []; // per-escaper: standing on their hideout, guard far away
 
   init(ctx: MatchContext) {
     this.ctx = ctx;
@@ -113,6 +115,7 @@ export class ChaseGame implements GameModule {
     this.guardTarget = null;
     this.guardTargetT = 0;
     this.fleeGoalIdx = [];
+    this.hiding = [];
 
     setupRoster(ctx, '', 0.7);
     this.guardIdx = Math.floor(Math.random() * ctx.players.length);
@@ -408,7 +411,8 @@ export class ChaseGame implements GameModule {
       const box = this.nearestBox(p);
       let tx: number, tz: number;
       // Grab a nearby pickup when the guard isn't breathing down your neck.
-      if (box && gd > 16 && Math.hypot(box.x - p.x, box.z - p.z) < 24) {
+      const box0 = !!(box && gd > 16 && Math.hypot(box.x - p.x, box.z - p.z) < 24);
+      if (box && box0) {
         tx = box.x; tz = box.z;
       } else {
         // RUN to the safest open hideout — the corridor spot FARTHEST from the
@@ -422,7 +426,23 @@ export class ChaseGame implements GameModule {
       }
       const [nx, nz] = this.navTo(p, tx, tz);
       p.tx = nx; p.tz = nz;
+      // HIDING: standing on a hideout with the guard far away. Runners used to
+      // leave a hideout the moment they reached it, so against a guard who
+      // stood still they shuttled between two spots for the whole match.
+      const cur = this.fleeGoalIdx[p.index];
+      this.hiding[p.index] = !box0 && cur != null && cur >= 0 && gd > HIDE_SAFE
+        && Math.hypot(p.x - this.nav[cur].x, p.z - this.nav[cur].z) < 4;
     }
+    if (this.hiding[p.index]) {
+      // Stop on the spot (no stick: a bot steering at a point it already
+      // stands on jitters across it) and keep an eye on the guard.
+      const k = Math.pow(0.002, dt);
+      p.vx *= k; p.vz *= k;
+      p.x += p.vx * dt; p.z += p.vz * dt;
+      p.standFacing = Math.atan2(guard.x - p.x, guard.z - p.z);
+      return;
+    }
+    p.standFacing = null;
     // Bot runners run at RUNNER_PACE + cap x RUNNER_PACE_CAP of a player's
     // sprint (80 / 87 / 93 / 98 %). Through the generic bot stick they managed
     // 65-82 %, slower than even a bot guard, so each was run down in seconds.
@@ -444,7 +464,9 @@ export class ChaseGame implements GameModule {
       const w = this.nav[cur];
       const gToGoal = Math.hypot(guard.x - w.x, guard.z - w.z);
       const pToGoal = Math.hypot(p.x - w.x, p.z - w.z);
-      if (gToGoal > 16 && pToGoal > 4) return cur; // still a safe hideout we're mid-run to
+      const gToP = Math.hypot(guard.x - p.x, guard.z - p.z);
+      // Mid-run to a safe hideout, or already on it with the guard far away: keep it.
+      if (gToGoal > 16 && (pToGoal > 4 || gToP > HIDE_SAFE)) return cur;
     }
     let best = cand[0], bs = -Infinity;
     for (const i of cand) {
@@ -570,6 +592,7 @@ export class ChaseGame implements GameModule {
   }
 
   private catchEscaper(p: Player) {
+    p.standFacing = null;
     p.dead = true;
     (p as any)._outAt = ++this.caughtOrder;
     markDead(p);

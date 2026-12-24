@@ -31,6 +31,9 @@ export interface MoveOpts {
   speedMul?: number; // per-game pace scale (e.g. the slow mountain climb)
 }
 
+/** Per-hero phase of the sand wobble (see moveFreeRoam). */
+const sandPhase = new WeakMap<Player, number>();
+
 /**
  * Apply one movement step to a free-roam player on a given surface.
  * Reads p.vx/vz/x/z/y/vy and the intent axes (ax, ay). Mutates in place.
@@ -61,10 +64,19 @@ export function moveFreeRoam(
     p.vx += surf.push.x * dt * 4;
     p.vz += surf.push.z * dt * 4;
   }
-  // Random drift (sand).
-  if (surf.drift) {
-    p.vx += (Math.random() - 0.5) * surf.drift;
-    p.vz += (Math.random() - 0.5) * surf.drift;
+  // Loose footing (sand): a slow sideways wobble WHILE RUNNING, scaled by how
+  // hard the stick is pushed. It used to be a random kick on every frame,
+  // whatever the input: a hero nobody was steering shivered and wandered about
+  // on its own (worse the higher the frame rate), and its facing twitched.
+  // Standing still on sand now means standing still.
+  const stick = Math.hypot(ax, ay);
+  if (surf.drift && stick > 0.05 && p.freezeT <= 0) {
+    const ph = (sandPhase.get(p) ?? p.index * 1.7) + dt * 2.3;
+    sandPhase.set(p, ph);
+    const wobble = Math.sin(ph) * 0.6 + Math.sin(ph * 2.7 + 1) * 0.4; // -1..1, smooth
+    const side = wobble * surf.drift * 1.8 * Math.min(1, stick) * dt;
+    p.vx += (-ay / stick) * side;
+    p.vz += (ax / stick) * side;
   }
 
   // Grip: retention of momentum. grip^dt keeps more velocity when slippery.
