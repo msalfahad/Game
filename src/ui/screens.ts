@@ -88,8 +88,8 @@ export function buildScreens(hooks: Hooks) {
     ${titleBackdropHtml()}
     ${titleCastHtml()}
     <h1 class="logo" aria-label="Bash Arena">${logoHtml()}</h1>
-    <p class="tag"><b>${countGames()} party games</b> in <b>${FAMILIES.length} worlds</b>. Play with friends or bots — every game shows you how to play before it starts.</p>
-    <button class="big play" id="quickBtn">⚡ QUICK PLAY</button>
+    <p class="tag">${countGames()} party games in ${FAMILIES.length} worlds. Play with friends or bots — every game shows you how to play before it starts.</p>
+    <button class="big" id="quickBtn">⚡ QUICK PLAY</button>
     <button class="big" data-go="scrChar">🎮 PICK A GAME</button>
     <button class="daily" id="dailyBtn"></button>
     <button class="alt big" id="onlineBtn">🌐 PLAY ONLINE</button>
