@@ -2,7 +2,12 @@ import * as THREE from 'three';
 import type { Hero } from '../data/characters';
 import { heroImg } from '../data/characters';
 import { applyHeroLook, hasCharModel, heroLook, makeCharInstance, type HeroFx } from './char3d';
-import { poseRig, type Rig, type AnimState } from './charanim';
+import { poseRigBlended, type Rig, type AnimState } from './charanim';
+import { keepAlive } from '../core/gpu';
+import {
+  fxAttach, fxRegister, fxActors, fxImpact, fxDust, fxLand, fxStreaks, fxTrail, fxKO, fxSparkle, fxPower, fxBeam,
+  fxPulse, fxFrost, fxConfetti, fxPin, K_STAR, K_GLINT, PINS_PER_ACTOR, type FxActor,
+} from './fx/kit';
 
 // Identical hitboxes for every hero (SPEC section 3) — the disc radius does NOT
 // scale with stats. Stats only change feel (speed/knockback), never reach.
@@ -119,13 +124,85 @@ function loadPuppet(hero: Hero, onReady: (p: PuppetTex) => void) {
   };
 }
 
+// --- hero "juice" assets (shared by every rider, built once) -----------------
+// Blob contact shadow: one 64 px radial gradient on a flat quad. It stays on
+// the floor while the hero jumps (and shrinks with height), so jump height and
+// the landing spot read even on the Low tier's small shadow map.
+let blobGeo: THREE.PlaneGeometry | null = null;
+let blobMat: THREE.MeshBasicMaterial | null = null;
+function blobAssets() {
+  if (!blobGeo) {
+    blobGeo = keepAlive(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2));
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const x = c.getContext('2d')!;
+    const g = x.createRadialGradient(32, 32, 2, 32, 32, 31);
+    g.addColorStop(0, 'rgba(0,0,0,0.85)');
+    g.addColorStop(0.55, 'rgba(0,0,0,0.5)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = g;
+    x.fillRect(0, 0, 64, 64);
+    blobMat = keepAlive(new THREE.MeshBasicMaterial({
+      map: new THREE.CanvasTexture(c), transparent: true, opacity: 0.55, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    }));
+  }
+  return { geo: blobGeo, mat: blobMat! };
+}
+
+// Status shells: a faceted ice block (frozen) and a soft bubble (shield). One
+// tiny fresnel shader, two shared materials, created the first time a hero
+// needs one.
+let iceGeo: THREE.BufferGeometry | null = null;
+let bubbleGeo: THREE.BufferGeometry | null = null;
+let iceMat: THREE.ShaderMaterial | null = null;
+let bubbleMat: THREE.ShaderMaterial | null = null;
+function shellMaterial(col: number, pow: number, facet: number, base: number, rim: number) {
+  return keepAlive(new THREE.ShaderMaterial({
+    uniforms: { uCol: { value: new THREE.Color(col) }, uPow: { value: pow }, uFacet: { value: facet }, uBase: { value: base }, uRim: { value: rim } },
+    transparent: true, depthWrite: false,
+    vertexShader: /* glsl */ `
+      varying vec3 vN; varying vec3 vV;
+      void main() {
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vN = normalize(normalMatrix * normal);
+        vV = normalize(-mv.xyz);
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uCol; uniform float uPow, uFacet, uBase, uRim;
+      varying vec3 vN; varying vec3 vV;
+      void main() {
+        vec3 n = normalize(vN);
+        float f = pow(1.0 - abs(dot(n, normalize(vV))), uPow);
+        float facet = 0.5 + 0.5 * dot(n, normalize(vec3(0.3, 0.8, 0.5)));
+        gl_FragColor = vec4(mix(uCol, vec3(1.0), clamp(f * 0.7 + facet * uFacet, 0.0, 1.0)), uBase + f * uRim);
+      }`,
+  }));
+}
+function shellAssets(kind: 1 | 2) {
+  if (kind === 1) {
+    iceGeo ??= keepAlive(new THREE.IcosahedronGeometry(1, 0));
+    iceMat ??= shellMaterial(0x8fdcff, 1.4, 0.4, 0.34, 0.55);
+    return { geo: iceGeo, mat: iceMat };
+  }
+  bubbleGeo ??= keepAlive(new THREE.SphereGeometry(1, 18, 12));
+  bubbleMat ??= shellMaterial(0x9fe6ff, 2.2, 0, 0.06, 0.8);
+  return { geo: bubbleGeo, mat: bubbleMat };
+}
+
+const GOLD_R = 1, GOLD_G = 0.64, GOLD_B = 0.05; // #FFD23F in linear RGB
+const SQ_K = 380, SQ_D = 13; // squash spring: ~3.1 Hz, two visible bounces
+const LEAN_K = 150, LEAN_D = 15;
+const CAST_LEN = 0.42;
+
 export type Team = 0 | 1;
 
 // A hero riding a hover disc. The character is the player's OWN ART, animated
 // as a 2D puppet: the image is split into torso, legs and arms; legs scissor
 // and arms swing while running, the torso leans into turns, everything tucks
 // on jumps. Feet stay anchored to the disc so nothing jitters at the bottom.
-export class Player {
+export class Player implements FxActor {
   hero: Hero;
   you: boolean;
   team: Team;
@@ -217,13 +294,59 @@ export class Player {
   private rig3d: Rig | null = null;
   private use3d = false;
   private heroFx: HeroFx | null = null; // tint/flash uniforms of the 3D hero material
-  private fxClock = 0;
   private faceAngle = 0; // smoothed Y rotation of the 3D model
   private bobPhase = 0;
   private stridePhase = 0; // locomotion phase for the skeletal walk/run cycle
   private animAmt = 0; // eased 0..1 blend so motion starts/stops smoothly
   /** Force a one-shot animation (celebration dance / wave) regardless of movement. */
   celebrate = false;
+  /** Parade pose for everyone who did not win: polite clap, or the last-place slump. */
+  podium: '' | 'clap' | 'lose' = '';
+
+  // --- juice: squash & stretch, lean, hit reaction, status reads ---------------
+  // Purely visual and on REAL time (driven once per rendered frame by the fx
+  // kit), so none of it can change where a hero is or when anything happens.
+  private col3 = new THREE.Color();
+  private blob: THREE.Mesh | null = null;
+  private shell: THREE.Mesh | null = null;
+  private shellKind = 0;
+  private sqY = 1; // squash spring: charGroup scale.y (x/z keep the volume)
+  private sqV = 0;
+  private sqRest = 1; // where the spring settles (stretched while rising/falling)
+  private poseSq = 1; // extra bounce written by the pose (idle hop, stride)
+  private popS = 0; // uniform "pop" on a hit
+  private leanX = 0; // world-space tilt of the body (radians), a damped spring
+  private leanZ = 0;
+  private leanVX = 0;
+  private leanVZ = 0;
+  private hitHold = 0; // visual hit-stop: the pose is held this long
+  private hitPoseT = 0;
+  private hitClock = 0;
+  private flashT = 0;
+  private castT = -1; // ability pose progress in seconds (-1 = off)
+  private iceOn = false;
+  private dashT = 0;
+  private armedGlow = false;
+  private readyPulse = 0;
+  private hitCd = 0;
+  private sparkleCd = 0;
+  private trailAcc = 0;
+  private confettiAcc = 0;
+  private skidCd = 0;
+  private runArmed = true;
+  private fallV = 0;
+  private evx = 0; // smoothed velocity estimate
+  private evz = 0;
+  private lastBob = 0;
+  private jInit = false;
+  // Last frame's state, for edge detection.
+  private qx = 0; private qz = 0; private qy = 0;
+  private qvx = 0; private qvz = 0;
+  private qAir = false;
+  private qDead = false; private qLives = 0; private qScore = 0; private qPts = 0; private qHp = 0;
+  private qFlinch = 0; private qFreeze = 0; private qInvuln = 0; private qShield = 0;
+  private qSpeedT = 0; private qShoes = 0; private qGiant = 0; private qCd = 0; private qDash = 0; private qDive = 0;
+  private qCelebrate = false; private qScoreAt = 0;
 
   scoreEl: HTMLElement | null = null;
   headEl: HTMLElement | null = null;
@@ -257,6 +380,18 @@ export class Player {
     this.glow.rotation.x = -Math.PI / 2;
     this.glow.position.y = 0.08;
     grp.add(this.glow);
+
+    // Blob contact shadow (see blobAssets): cheap grounding on every tier.
+    const ba = blobAssets();
+    this.blob = new THREE.Mesh(ba.geo, ba.mat);
+    this.blob.scale.setScalar(r * 2.5);
+    this.blob.position.y = 0.13;
+    this.blob.renderOrder = 1;
+    grp.add(this.blob);
+    this.col3.set(this.hero.col);
+    this.shell = null;
+    this.shellKind = 0;
+    this.jInit = false;
 
     // Start as the plain full-art sprite; swap to the puppet when slices load.
     // Visual height only (the hitbox stays HITBOX_RADIUS): the world picks the
@@ -303,6 +438,10 @@ export class Player {
 
     this.group = grp;
     scene.add(grp);
+    // Effects kit: make sure its pools are in this scene and tick this rider's
+    // juice once per rendered frame.
+    fxAttach(scene);
+    fxRegister(this);
     (globalThis as any).__gfx?.players.push(this); // capture hook (see world.ts)
   }
 
@@ -383,6 +522,10 @@ export class Player {
     const dist = Math.hypot(dx, dz);
     const speed = Math.min(1, (dist * 60) / 16);
     const airborne = this.y > 0.4;
+    // Real seconds since the last pose (callers pass a running clock).
+    const bdt = Math.max(0, Math.min(0.05, elapsed - this.lastBob));
+    this.lastBob = elapsed;
+    this.poseSq = 1;
 
     // --- REAL 3D model (GLB): rotate to face heading / opponent + procedural
     // liveliness (breathe, run-lean, jump). The mesh already stands feet-on-
@@ -423,36 +566,69 @@ export class Player {
       this.landSquash = Math.max(0, this.landSquash - 0.08);
 
       // --- skeletal animation --------------------------------------------------
-      if (this.rig3d && this.fallen) {
+      const rig = this.rig3d;
+      const pt = elapsed + seed;
+      if (rig && this.fallen) {
         // Knocked flat: sprawl pose + tip the whole model onto its back, lowered
         // to the ground so it clearly reads as "fell down".
-        poseRig(this.rig3d, 'fall', 0, elapsed + seed, 1);
+        poseRigBlended(rig, 'fall', 0, pt, 1, bdt);
         this.charGroup.position.y += (0 - this.charGroup.position.y) * 0.2;
         this.model3d.rotation.x += (-Math.PI / 2 - this.model3d.rotation.x) * 0.25;
         this.model3d.rotation.z += (0 - this.model3d.rotation.z) * 0.2;
         return;
       }
-      if (this.rig3d && this.sitting) {
+      if (rig && this.sitting) {
         // Seated: hold the sit pose (or a hands-only cheer when celebrating in a
         // kart), no bounce/lean.
-        poseRig(this.rig3d, this.celebrate ? 'sitcheer' : 'sit', 0, elapsed + seed, 1);
+        poseRigBlended(rig, this.celebrate ? 'sitcheer' : 'sit', 0, pt, 1, bdt);
         this.charGroup.position.y += (0 - this.charGroup.position.y) * 0.2;
         this.model3d.rotation.x += (0 - this.model3d.rotation.x) * 0.2;
         this.model3d.rotation.z += (0 - this.model3d.rotation.z) * 0.2;
         return;
       }
-      if (this.rig3d) {
+      if (rig) {
+        const stunned = this.zapped && this.freezeT > 0;
+        const frozen = this.freezeT > 0 && !stunned && this.iceOn;
         const moving = !airborne && speed > 0.06 && !this.celebrate;
         this.animAmt += ((moving ? 1 : 0) - this.animAmt) * 0.2;
         let state: AnimState;
-        if (this.celebrate) state = 'dance';
+        let hop = 0;
+        let amt = 1;
+        let ph = this.stridePhase;
+        let tt = pt;
+        if (frozen) state = 'frozen';
+        else if (this.hitHold > 0 || this.hitPoseT > 0) {
+          // Impact frame: snap into the recoil and HOLD it (visual hit-stop),
+          // then let it shudder for a moment before blending back.
+          state = 'hit';
+          tt = this.hitClock;
+        }
+        else if (stunned) state = 'dizzy';
+        else if (this.celebrate) state = 'dance';
+        else if (this.podium === 'lose') state = 'defeat';
+        else if (this.podium === 'clap') state = 'clap';
+        else if (this.castT >= 0) { state = 'cast'; amt = Math.min(1, this.castT / CAST_LEN); }
         else if (airborne) state = 'jump';
         else if (this.riding) state = moving ? 'sidewalk' : 'idle';
         else state = speed > 0.45 ? 'run' : moving ? 'walk' : 'idle';
         const loco = state === 'walk' || state === 'run' || state === 'sidewalk';
-        if (loco) this.stridePhase += dist * (state === 'run' ? 0.55 : 0.95) + 0.015;
-        poseRig(this.rig3d, state, this.stridePhase, elapsed + seed, loco ? this.animAmt : 1);
-        this.charGroup.position.y += (0 - this.charGroup.position.y) * 0.2;
+        if (loco) {
+          this.stridePhase += dist * (state === 'run' ? 0.55 : 0.95) + 0.015;
+          ph = this.stridePhase;
+          amt = this.animAmt;
+          // Footfall bounce: the body compresses as each foot lands.
+          this.poseSq = 1 - 0.045 * this.animAmt * Math.abs(Math.cos(ph));
+        } else if (state === 'idle') {
+          // Bouncy idle: a light boxer's hop on the spot, squashing on each
+          // touchdown — heroes never stand dead still.
+          const b = Math.abs(Math.sin(pt * 4.4));
+          hop = b * 0.3;
+          this.poseSq = 0.95 + 0.085 * b;
+        } else if (state === 'defeat') {
+          this.poseSq = 0.95;
+        }
+        poseRigBlended(rig, state, ph, tt, amt, bdt, state === 'hit' ? 0.04 : 0.14);
+        this.charGroup.position.y += (hop - this.charGroup.position.y) * 0.35;
         this.model3d.rotation.x += (0 - this.model3d.rotation.x) * 0.2;
       } else {
         // No rig (unexpected): fall back to a whole-body bob + lean.
@@ -640,7 +816,7 @@ export class Player {
   }
 
   setArmedGlow(on: boolean) {
-    if (this.glow) (this.glow.material as THREE.MeshBasicMaterial).opacity = on ? 0.7 : 0.3;
+    this.armedGlow = on; // the halo itself is animated in fxFrame()
   }
 
   /** Tick down status-effect timers and reflect them on the art. */
@@ -677,24 +853,313 @@ export class Player {
       m.color.setHex(tint);
       m.opacity = opacity;
     }
-    // 3D heroes: the same states through the hero material (multiply tint +
-    // additive flash, linear RGB). A hit pops white for a few frames, then
-    // stays red while the stagger lasts; invulnerable heroes shimmer instead
-    // of going transparent (alpha on a skinned double-sided mesh sorts badly).
+    // 3D heroes are tinted in fxFrame() (real time, every game loop).
+  }
+
+  // ---------------------------------------------------------------------------
+  // Juice. Called by the fx kit once per rendered frame with REAL dt, for every
+  // rider in the scene (alive or not), from every game loop. It only READS the
+  // gameplay state (position, velocity, timers, lives ...) and turns changes in
+  // it into squash, lean, flashes and pooled effects.
+  // ---------------------------------------------------------------------------
+
+  /** Big readable hit reaction. `s` 0..1 = how hard; (dx, dz) = knock direction (may be 0). */
+  private hitReact(s: number, dx: number, dz: number) {
+    if (this.hitCd > 0) return;
+    s = Math.max(0.2, Math.min(1, s));
+    this.hitCd = 0.22;
+    this.flashT = 0.08 + 0.06 * s; // white pop
+    this.hitHold = 0.05 + 0.07 * s; // pose held: a hit-stop you can see, gameplay keeps running
+    this.hitPoseT = 0.2 + 0.22 * s;
+    this.hitClock = 0;
+    this.popS = 0.14 + 0.2 * s;
+    this.sqV -= 2.5 + 4.5 * s;
+    if (dx === 0 && dz === 0) { dx = -Math.sin(this.faceAngle); dz = -Math.cos(this.faceAngle); }
+    this.leanVX += dx * (3 + 5 * s);
+    this.leanVZ += dz * (3 + 5 * s);
+    const g = this.group.position;
+    fxImpact(g.x, g.y + this.baseH * 0.6, g.z, this.col3, s, dx, dz);
+  }
+
+  private setShell(kind: 0 | 1 | 2) {
+    if (kind === this.shellKind) return;
+    this.shellKind = kind;
+    if (!kind) { if (this.shell) this.shell.visible = false; return; }
+    const a = shellAssets(kind);
+    if (!this.shell) {
+      this.shell = new THREE.Mesh(a.geo, a.mat);
+      this.shell.renderOrder = 3;
+      this.group.add(this.shell);
+    }
+    this.shell.geometry = a.geo;
+    this.shell.material = a.mat;
+    const h = this.baseH;
+    if (kind === 1) { this.shell.scale.set(h * 0.4, h * 0.62, h * 0.4); this.shell.rotation.set(0.12, this.index * 1.3, 0.1); }
+    else { this.shell.scale.setScalar(h * 0.62); this.shell.rotation.set(0, 0, 0); }
+    this.shell.position.y = h * 0.52;
+    this.shell.visible = true;
+  }
+
+  private snapshot(air: boolean) {
+    const g = this.group.position;
+    this.qx = this.x; this.qz = this.z; this.qy = g.y;
+    this.qvx = this.vx; this.qvz = this.vz;
+    this.qAir = air;
+    this.qDead = this.dead; this.qLives = this.lives; this.qScore = this.score; this.qPts = this.pts; this.qHp = this.hp;
+    this.qFlinch = this.flinchT; this.qFreeze = this.freezeT; this.qInvuln = this.invulnT; this.qShield = this.shieldT;
+    this.qSpeedT = this.speedT; this.qShoes = this.shoesT; this.qGiant = this.giantT; this.qCd = this.cd;
+    this.qDash = this.dashCd; this.qDive = this.diveT; this.qCelebrate = this.celebrate;
+  }
+
+  fxFrame(dt: number, now: number) {
+    const g = this.group.position;
+    const c = this.col3;
+    const H = this.baseH;
+    const shown = this.group.visible && !this.dead;
+    const seated = this.sitting;
+    const air = !seated && g.y > 0.4;
+    if (!this.jInit) { this.jInit = true; this.snapshot(air); return; }
+
+    // --- velocity estimate ---------------------------------------------------
+    const mx = this.x - this.qx, mz = this.z - this.qz;
+    const teleport = mx * mx + mz * mz > 49; // respawn, blink, line-up
+    const usesVel = Math.abs(this.vx) + Math.abs(this.vz) > 0.01;
+    const rvx = teleport ? 0 : usesVel ? this.vx : mx / dt;
+    const rvz = teleport ? 0 : usesVel ? this.vz : mz / dt;
+    const kf = Math.min(1, dt * 14);
+    const pvx = this.evx, pvz = this.evz;
+    this.evx += (rvx - this.evx) * kf;
+    this.evz += (rvz - this.evz) * kf;
+    const sp = Math.hypot(this.evx, this.evz);
+    const ax = (this.evx - pvx) / dt, az = (this.evz - pvz) / dt;
+
+    this.hitCd = Math.max(0, this.hitCd - dt);
+    this.sparkleCd = Math.max(0, this.sparkleCd - dt);
+    this.skidCd = Math.max(0, this.skidCd - dt);
+
+    // --- edges: knock-out / respawn -----------------------------------------
+    const lostLife = this.lives < this.qLives;
+    // Back in play: revived, or put back on the arena after losing a life.
+    const respawned = (this.qDead && !this.dead) || ((lostLife || this.invulnT > this.qInvuln + 0.3) && mx * mx + mz * mz > 6);
+    if ((this.dead && !this.qDead) || lostLife) fxKO(this.qx, this.qz, c);
+    if (respawned && this.group.visible) {
+      fxBeam(this.x, this.z, c);
+      this.sqY = 1.35; this.sqV = 0; // drops in stretched, lands with a bounce
+    }
+
+    if (shown) {
+      // --- edges: hits ---------------------------------------------------------
+      const dvx = this.vx - this.qvx, dvz = this.vz - this.qvz;
+      const dv = Math.hypot(dvx, dvz);
+      const dashed = this.dashCd > this.qDash + 0.2 || this.diveT > this.qDive + 0.2;
+      const fired = this.qCd <= 0 && this.cd > 0.5;
+      if (this.flinchT > this.qFlinch + 0.1) this.hitReact(0.7, 0, 0);
+      else if (this.freezeT > this.qFreeze + 0.2 && this.zapped) this.hitReact(1, 0, 0);
+      else if (this.hp < this.qHp - 0.5) this.hitReact((this.qHp - this.hp) / 30, 0, 0);
+      else if (this.pts < this.qPts) this.hitReact(0.6, 0, 0); // hockey: let one in
+      else if (dv > 9 && !dashed && !fired && !teleport && !respawned && !seated && !this.riding && this.standFacing == null && this.invulnT <= 0) {
+        const before = Math.hypot(this.qvx, this.qvz), after = Math.hypot(this.vx, this.vz);
+        if (after >= before * 0.6) {
+          // A real shove needs someone to have done it: a rival in contact, or
+          // (shockwave ultimates) a hard launch with a rival nearby.
+          const reach = dv > 22 ? 14 : HITBOX_RADIUS * 3.2;
+          const all = fxActors();
+          for (let i = 0; i < all.length; i++) {
+            const o = all[i] as unknown as Player;
+            if (o === this || !(o instanceof Player) || o.dead) continue;
+            const ox = o.x - this.x, oz = o.z - this.z;
+            if (ox * ox + oz * oz < reach * reach) { this.hitReact(dv / 40, dvx / dv, dvz / dv); break; }
+          }
+        } else if (dv > 13 && before > 12) {
+          // Ran into a wall: a puff and a small squash, no stars.
+          fxDust(this.x, this.z, 3, 4, dvx / dv * 0.4, dvz / dv * 0.4);
+          this.sqV -= 2.5;
+        }
+      }
+      // Frozen solid (long freezes that are not a stun) gets the ice block.
+      if (this.freezeT > this.qFreeze + 0.2) {
+        this.iceOn = this.freezeT >= 0.6 && !this.zapped && this.flinchT <= 0;
+        if (this.iceOn) fxFrost(g.x, g.y + H * 0.6, g.z);
+      }
+
+      // --- edges: jump / land ---------------------------------------------------
+      if (!seated) {
+        const vy = (g.y - this.qy) / dt;
+        if (air) {
+          if (!this.qAir) { this.sqV += 5.5; this.fallV = 0; if (!this.celebrate) fxDust(this.x, this.z, 2, 3, 0, 0, 1.8); }
+          if (-vy > this.fallV) this.fallV = -vy;
+          this.sqRest = 1 + Math.min(0.14, Math.abs(vy) * 0.006); // stretched along the motion
+        } else {
+          this.sqRest = 1;
+          if (this.qAir && g.y > -0.5) {
+            const impact = Math.max(0.35, Math.min(1.3, this.fallV / 22));
+            this.sqY = Math.min(this.sqY, 1 - 0.24 * impact);
+            this.sqV -= 3.5 * impact;
+            if (!this.celebrate) fxLand(this.x, this.z, impact);
+          }
+        }
+      }
+
+      // --- edges: run-start dust, skids ----------------------------------------
+      if (!seated && !air && !this.riding) {
+        if (sp < 3.5) this.runArmed = true;
+        else if (sp > 9 && this.runArmed) {
+          this.runArmed = false;
+          fxDust(this.x, this.z, 3, 4, -this.evx / sp * 0.7, -this.evz / sp * 0.7, 2.2);
+        }
+        if (sp > 9 && this.skidCd <= 0 && (ax * this.evx + az * this.evz) / sp < -55) {
+          this.skidCd = 0.16;
+          fxDust(this.x, this.z, 1, 2, this.evx / sp * 0.5, this.evz / sp * 0.5, 2);
+        }
+      }
+
+      // --- edges: dash / boost ---------------------------------------------------
+      if (dashed) {
+        this.dashT = 0.32;
+        const dl = Math.hypot(this.vx, this.vz) || 1;
+        fxStreaks(g.x, g.y + H * 0.5, g.z, this.vx / dl, this.vz / dl, c, 7);
+        if (!seated) fxDust(this.x, this.z, 3, 5, -this.vx / dl, -this.vz / dl);
+        this.sqV += 4; // stretch into the dash
+      }
+      this.dashT = Math.max(0, this.dashT - dt);
+      const boosted = this.speedT > 0 || this.shoesT > 0 || this.dashT > 0 || this.diveT > 0;
+      if (boosted && sp > 8) {
+        this.trailAcc += dt;
+        if (this.trailAcc > 0.05) {
+          this.trailAcc = 0;
+          fxTrail(g.x, g.y + H * 0.45, g.z, c);
+          if (Math.random() < 0.4) fxStreaks(g.x, g.y + H * 0.5, g.z, this.evx / sp, this.evz / sp, c, 1);
+        }
+      }
+
+      // --- edges: power-ups, pickups, ability -------------------------------------
+      if (this.shieldT > this.qShield + 0.5 || this.speedT > this.qSpeedT + 0.5 || this.shoesT > this.qShoes + 1 || this.giantT > this.qGiant + 0.5 || this.hp > this.qHp + 5) {
+        fxPower(g.x, g.y + H * 0.5, g.z, c);
+        this.sqV += 3.5;
+      }
+      if (this.score > this.qScore) {
+        // Discrete pickups only: a score that ticks up every frame is a meter.
+        if (now - this.qScoreAt > 0.12 && this.sparkleCd <= 0) {
+          this.sparkleCd = 0.3;
+          fxSparkle(g.x, g.y + H * 0.7, g.z, c, 5);
+          this.sqV += 2.2;
+        }
+        this.qScoreAt = now;
+      }
+      if (fired) {
+        // Ability: anticipation crouch, then the release (the spring overshoots into a stretch).
+        this.castT = 0;
+        this.sqV -= 6;
+        fxPulse(this.x, this.z, c, true);
+      } else if (this.qCd > 0 && this.cd <= 0) {
+        this.readyPulse = 1;
+        fxPulse(this.x, this.z, c, false);
+        fxSparkle(g.x, g.y + H * 0.9, g.z, c, 3, 2);
+      }
+      if (this.celebrate) {
+        this.confettiAcc -= dt;
+        if (!this.qCelebrate || this.confettiAcc <= 0) {
+          this.confettiAcc = 0.55;
+          fxConfetti(g.x, g.y + H * 0.9, g.z, c, this.qCelebrate ? 9 : 22);
+        }
+      }
+    }
+
+    // --- timers -------------------------------------------------------------------
+    if (this.hitHold > 0) this.hitHold = Math.max(0, this.hitHold - dt);
+    else if (this.hitPoseT > 0) { this.hitPoseT = Math.max(0, this.hitPoseT - dt); this.hitClock += dt; }
+    this.flashT = Math.max(0, this.flashT - dt);
+    if (this.castT >= 0) { this.castT += dt; if (this.castT > CAST_LEN) this.castT = -1; }
+    this.readyPulse = Math.max(0, this.readyPulse - dt * 2.2);
+    this.popS = Math.max(0, this.popS - dt * (this.hitHold > 0 ? 0 : 2.4));
+    if (this.freezeT <= 0) this.iceOn = false;
+
+    // --- squash & stretch spring -----------------------------------------------------
+    if (this.hitHold <= 0) {
+      this.sqV += (-(this.sqY - this.sqRest) * SQ_K - this.sqV * SQ_D) * dt;
+      this.sqY = Math.max(0.6, Math.min(1.45, this.sqY + this.sqV * dt));
+    }
+    const sy = this.sqY * this.poseSq;
+    const sxz = 1 / Math.sqrt(Math.max(0.4, sy));
+    const pop = 1 + this.popS;
+    this.charGroup.scale.set(sxz * pop, sy * pop, sxz * pop);
+
+    // --- lean into movement and turns (3D heroes) ---------------------------------------
+    if (this.use3d) {
+      // Tilt toward the acceleration: forward when setting off, back when
+      // braking, into the turn when cornering. Feet stay planted (pivot = floor).
+      let tx = 0, tz = 0;
+      if (shown && !seated && !this.fallen && !this.riding && !teleport && this.freezeT <= 0) {
+        tx = Math.max(-0.22, Math.min(0.22, ax * 0.0065));
+        tz = Math.max(-0.22, Math.min(0.22, az * 0.0065));
+      }
+      this.leanVX += ((tx - this.leanX) * LEAN_K - this.leanVX * LEAN_D) * dt;
+      this.leanVZ += ((tz - this.leanZ) * LEAN_K - this.leanVZ * LEAN_D) * dt;
+      this.leanX = Math.max(-0.4, Math.min(0.4, this.leanX + this.leanVX * dt));
+      this.leanZ = Math.max(-0.4, Math.min(0.4, this.leanZ + this.leanVZ * dt));
+      this.charGroup.rotation.x = this.leanZ;
+      this.charGroup.rotation.z = -this.leanX;
+    }
+
+    // --- floor markers: ring, halo and blob shadow stay on the ground in a jump -----------
+    const sc = this.group.scale.y || 1;
+    const lift = air ? g.y / sc : 0;
+    this.ring.position.y = 0.22 - lift;
+    this.glow.position.y = 0.08 - lift;
+    if (this.blob) {
+      this.blob.visible = !seated;
+      this.blob.position.y = 0.13 - lift;
+      this.blob.scale.setScalar(HITBOX_RADIUS * 2.5 * (1 - Math.min(0.45, lift * 0.05)));
+    }
+    // Ability halo: breathes while the power is ready, flares when it comes back.
+    const gm = this.glow.material as THREE.MeshBasicMaterial;
+    gm.opacity = this.armedGlow ? 0.7 + 0.15 * Math.sin(now * 12)
+      : (this.cd <= 0 ? 0.3 + 0.1 * Math.sin(now * 4 + this.index) : 0.14) + this.readyPulse * 0.5;
+    this.glow.scale.setScalar(1 + this.readyPulse * 0.35);
+
+    // --- status reads: dizzy stars, ice block, bubble, tint -------------------------------
+    const stunned = shown && ((this.zapped && this.freezeT > 0) || this.fallen);
+    const frozen = shown && this.freezeT > 0 && !stunned && this.iceOn;
+    this.setShell(frozen ? 1 : shown && this.shieldT > 0 ? 2 : 0);
+    const slot = (this.index & 7) * PINS_PER_ACTOR;
+    const top = g.y + (this.fallen ? 2.6 : H * 1.04);
+    for (let i = 0; i < 3; i++) {
+      if (stunned) {
+        // Three stars circling the head: the universal "seeing stars".
+        const a = now * 5.5 + i * 2.094;
+        fxPin(slot + i, g.x + Math.cos(a) * 2.5, top + Math.sin(now * 9 + i) * 0.25, g.z + Math.sin(a) * 2.5, 2.5, K_STAR, GOLD_R, GOLD_G, GOLD_B, a);
+      } else if (frozen) {
+        const tw = 0.5 + 0.5 * Math.sin(now * 7 + i * 2.1 + this.index);
+        fxPin(slot + i, g.x + Math.cos(i * 2.3 + this.index) * H * 0.34, g.y + H * (0.3 + i * 0.3), g.z + Math.sin(i * 2.3 + this.index) * H * 0.34 + 0.6, 1 + 2.4 * tw, K_GLINT, 0.75, 0.93, 1);
+      } else fxPin(slot + i, 0, 0, 0, 0, K_STAR, 0, 0, 0);
+    }
     const fx = this.heroFx;
     if (fx) {
-      this.fxClock += dt;
-      if (this.zapped && this.freezeT > 0) { fx.tint.setRGB(0.1, 0.1, 0.12); fx.flash.setRGB(0, 0, 0); }
-      else if (this.flinchT > 0.4) { fx.tint.setRGB(1, 1, 1); fx.flash.setRGB(0.6, 0.6, 0.6); }
-      else if (this.flinchT > 0) { fx.tint.setRGB(1, 0.5, 0.45); fx.flash.setRGB(0.28, 0.02, 0.01); }
+      // Multiply tint + additive flash (linear RGB) through the hero material.
+      // Invulnerable heroes shimmer instead of going transparent (alpha on a
+      // skinned double-sided mesh sorts badly).
+      if (this.flashT > 0) { fx.tint.setRGB(1, 1, 1); fx.flash.setRGB(0.42, 0.42, 0.4); }
+      else if (this.zapped && this.freezeT > 0) {
+        // Stunned: washed out with an electric flicker (it used to go near-black,
+        // which just made the hero disappear on dark floors).
+        const z = Math.sin(now * 31) > 0.55 ? 0.14 : 0;
+        fx.tint.setRGB(0.5, 0.5, 0.58); fx.flash.setRGB(0.05 + z, 0.05 + z, 0.02);
+      }
+      else if (this.flinchT > 0 || this.hitPoseT > 0) { fx.tint.setRGB(1, 0.5, 0.45); fx.flash.setRGB(0.28, 0.02, 0.01); }
       else if (this.freezeT > 0) { fx.tint.setRGB(0.5, 0.8, 1); fx.flash.setRGB(0.03, 0.12, 0.26); }
       else if (this.shieldT > 0) { fx.tint.setRGB(0.8, 0.93, 1); fx.flash.setRGB(0.03, 0.09, 0.14); }
       else { fx.tint.setRGB(1, 1, 1); fx.flash.setRGB(0, 0, 0); }
       if (this.invulnT > 0) {
-        const k = 0.22 * (0.5 + 0.5 * Math.sin(this.fxClock * 38));
+        const k = 0.22 * (0.5 + 0.5 * Math.sin(now * 38));
         fx.flash.r += k; fx.flash.g += k; fx.flash.b += k;
       }
+      if (this.readyPulse > 0) {
+        const k = this.readyPulse * 0.25;
+        fx.flash.r += c.r * k; fx.flash.g += c.g * k; fx.flash.b += c.b * k;
+      }
     }
+
+    this.snapshot(air);
   }
 }
 
