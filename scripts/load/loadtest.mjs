@@ -12,6 +12,8 @@
 //   --ramp S         seconds over which rooms are opened (default 10)
 //   --drain S        after the run, close every client and watch memory for S seconds (default 20)
 //   --humans K       humans per room, 1-4; the rest are server bots (default 4)
+//   --gc-cmd CMD     shell command run 10 s into the drain to make the server collect
+//                    garbage (see gc-on-signal.mjs), e.g. "docker kill -s USR2 game"
 //   --out FILE       write the full report as JSON
 //   --label TEXT     name shown in the report
 //
@@ -23,6 +25,7 @@
 //     phone, errors and disconnects.
 // Exit code 0 when there were no errors, no stalls and no unexpected disconnects.
 
+import { execSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { Bot, getJson, mean, pct, r1, r2, sleep, startServer } from './lib.mjs';
@@ -37,6 +40,7 @@ const RAMP_S = Number(arg('ramp', 10));
 const DRAIN_S = Number(arg('drain', 20));
 const HUMANS = Math.max(1, Math.min(4, Number(arg('humans', 4))));
 const OUT = arg('out', '');
+const GC_CMD = arg('gc-cmd', '');
 const LABEL = arg('label', `${CLIENTS} clients`);
 
 let srv = null;
@@ -125,6 +129,7 @@ for (const b of bots) b.close();
 const drain = [];
 for (let s = 0; s < DRAIN_S; s += 5) {
   await sleep(5000);
+  if (GC_CMD && s === 5) { try { execSync(GC_CMD, { stdio: 'ignore' }); } catch (e) { console.error('gc-cmd failed:', e.message); } }
   const h = await health();
   if (h) drain.push({ t: s + 5, sockets: h.sockets, players: h.players, series: h.series, games: h.games, rss: h.memory.rssMb, heap: h.memory.heapMb });
 }

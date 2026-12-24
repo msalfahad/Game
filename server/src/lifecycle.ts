@@ -39,6 +39,7 @@ export function socketOptions(): Partial<ServerOptions> {
 export function installGate(io: Server) {
   startMetrics();
   const perIp = new Map<string, { n: number; rate: Bucket; seen: number }>();
+  let accepted = 0; // sockets currently let in
   // Whole mobile networks share one address (carrier NAT), so the per-address
   // limits are generous: they stop one machine from opening thousands of
   // sockets, not a family or a school.
@@ -60,16 +61,19 @@ export function installGate(io: Server) {
     if (!originAllowed(headers.origin, headers)) {
       return refuse('origin_not_allowed', 'refusedOrigin', { origin: headers.origin, hint: 'add this site to ALLOWED_ORIGINS' });
     }
-    if (io.engine.clientsCount > config.maxConnections) return refuse('server_full', 'refusedFull', { sockets: io.engine.clientsCount });
+    // Count sockets this gate let in — the engine's own count already includes
+    // the ones still waiting here, so a burst of arrivals would refuse them all.
+    if (accepted >= config.maxConnections) return refuse('server_full', 'refusedFull', { sockets: accepted });
     const ip = clientIp(headers, socket.handshake.address);
     let e = perIp.get(ip);
     if (!e) perIp.set(ip, (e = { n: 0, rate: new Bucket(...NEW_PER_IP), seen: 0 }));
     e.seen = Date.now();
     if (e.n >= config.maxConnPerIp || !e.rate.take()) return refuse('too_many_connections', 'refusedFull', { ip, open: e.n });
     e.n++;
+    accepted++;
     counters.connections++;
     const entry = e;
-    socket.on('disconnect', () => { entry.n--; entry.seen = Date.now(); });
+    socket.on('disconnect', () => { accepted--; entry.n--; entry.seen = Date.now(); });
     next();
   });
 

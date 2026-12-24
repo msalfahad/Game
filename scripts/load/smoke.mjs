@@ -84,6 +84,18 @@ try {
     c.close();
   }
 
+  if (!external) {
+    // Connection limits: a full instance says so instead of slowing everyone down.
+    const small = await startServer({ env: { MAX_CONNECTIONS: '3', SHUTDOWN_GRACE_MS: '0' } });
+    const crowd = [1, 2, 3, 4].map((i) => new Bot(small.url, 'Crowd' + i)); bots.push(...crowd);
+    const got = await Promise.all(crowd.map((x) => x.ready.then(() => 'ok', (e) => e.message)));
+    check('2.6 MAX_CONNECTIONS=3 and four phones arrive together: three get in, one is told "server_full"',
+      got.filter((r) => r === 'ok').length === 3 && got.filter((r) => r === 'server_full').length === 1, got.join(','));
+    for (const x of crowd) x.close();
+    small.child.kill('SIGTERM');
+    await small.exited;
+  }
+
   // ===== 3. a quick-play match really runs ==========================================
   const p = new Bot(URL_, 'SmokeTest', { origin: PAGES }); bots.push(p);
   await p.ready;
