@@ -561,9 +561,6 @@ export class DodgeBrawlGame implements GameModule {
       const won = this.teamOf(p) === winTeam;
       (p as any)._res = won ? `🏆 ${this.hits[p.index]} hits` : (p.dead ? 'OUT' : `${this.hits[p.index]} hits`);
     });
-    // Inside a team the order follows the HITS shown on the result card, then
-    // lives left. (Lives came first, so a teammate who stood at the back and
-    // never threw finished above the one who won the match.)
-    ctx.finish(rankBy(ctx, (p) => (this.teamOf(p) === winTeam ? 1e6 : 0) + this.hits[p.index] * 1000 + Math.max(0, p.lives)), sub);
+    ctx.finish(rankBy(ctx, (p) => (this.teamOf(p) === winTeam ? 1e6 : 0) + Math.max(0, p.lives) * 1000 + this.hits[p.index]), sub);
   }
 }
