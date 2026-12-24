@@ -20,6 +20,21 @@
 </head>
 <body>
   <div id="loading">LOADING ARENA…</div>
+  <script>
+    // If the game script cannot start (blocked, failed download, old browser),
+    // never leave the player on a dead loading screen: offer a reload.
+    // main.ts sets window.__booted once the title screen is up.
+    window.addEventListener('error', function (e) {
+      if (window.__booted) return;
+      var t = e.target;
+      if (t !== window && !(t && t.tagName === 'SCRIPT')) return;
+      var l = document.getElementById('loading');
+      if (!l) return;
+      l.textContent = 'COULD NOT START THE GAME — TAP TO RELOAD';
+      l.style.cssText += ';padding:0 24px;text-align:center;cursor:pointer';
+      l.onclick = function () { location.reload(); };
+    }, true);
+  </script>
 
   <!-- In-match HUD -->
   <div id="hudHeads" class="hidden"></div>

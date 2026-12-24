@@ -13,11 +13,16 @@ import { OnlineFreeRoam } from './net/onlinefreeroam';
 import { net } from './net/client';
 import { gameById, familyById } from './data/maps';
 import { startFpsMeter } from './ui/fps';
+import { store, DEBUG } from './core/storage';
 
 // Boot: engine + input + match controller, screen flow, tuning, title.
 
-loadTuning();
-startFpsMeter();
+// Developer tools (saved balance sliders, FPS badge) only exist with ?debug=1,
+// so a normal player always gets the shipped balance and a clean screen.
+if (DEBUG) {
+  loadTuning();
+  startFpsMeter();
+}
 
 const engine = new Engine();
 const input = new Input();
@@ -98,12 +103,12 @@ addEventListener('popstate', () => { if (inMatch) quitToMenu(); });
 // In-game speaker button = master (all sound) mute. Persists + syncs the title
 // toggles so the two never disagree.
 const muteBtn = document.getElementById('mute')!;
-SFX.muted = localStorage.getItem('muteAll') === '1';
+SFX.muted = store.get('muteAll') === '1';
 muteBtn.textContent = SFX.muted ? '🔇' : '🔊';
 muteBtn.addEventListener('pointerdown', (e) => {
   e.stopPropagation();
   SFX.muted = !SFX.muted;
-  localStorage.setItem('muteAll', SFX.muted ? '1' : '0');
+  store.set('muteAll', SFX.muted ? '1' : '0');
   muteBtn.textContent = SFX.muted ? '🔇' : '🔊';
   (globalThis as any).__refreshAudioUI?.();
 });
@@ -117,3 +122,7 @@ show('scrTitle');
 
 offerInviteJoin();
 setupInstall();
+(globalThis as Record<string, unknown>).__booted = true; // see the boot-failure fallback in index.html
+
+// Test/debug handle for the QA harness (scripts/qa) — only with ?debug=1.
+if (DEBUG) (globalThis as Record<string, unknown>).__ba = { engine, input, match };

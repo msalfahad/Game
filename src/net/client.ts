@@ -3,6 +3,7 @@ import type {
   InputMsg, MatchEndMsg, MatchStartMsg, QueueUpdateMsg, ReactionShowMsg, RematchUpdateMsg,
   RoomUpdateMsg, SeriesEndMsg, SeriesNextMsg, StateMsg, WelcomeMsg,
 } from './protocol';
+import { store } from '../core/storage';
 
 // Connection manager: resolves the server URL, signs in with the stored
 // device token (creating the account on first run), and exposes the lobby +
@@ -13,7 +14,7 @@ const NAME_KEY = 'ba-name';
 const SERVER_KEY = 'ba-server';
 
 export function savedName(): string | null {
-  return localStorage.getItem(NAME_KEY);
+  return store.get(NAME_KEY);
 }
 
 /**
@@ -24,21 +25,21 @@ export function savedName(): string | null {
 export function resolveServerUrl(): string | null {
   const qs = new URLSearchParams(location.search).get('server');
   if (qs) {
-    localStorage.setItem(SERVER_KEY, qs);
+    store.set(SERVER_KEY, qs);
     return qs;
   }
   // A server baked into the build wins over a remembered one, so players with
   // a stale saved URL (e.g. a retired host) move over automatically.
   const baked = import.meta.env.VITE_SERVER_URL;
   if (baked) return baked.replace(/\/$/, '');
-  const saved = localStorage.getItem(SERVER_KEY);
+  const saved = store.get(SERVER_KEY);
   if (saved) return saved;
   if (location.protocol === 'file:' || location.hostname.endsWith('github.io')) return null;
   return location.origin;
 }
 
 export function rememberServerUrl(url: string) {
-  localStorage.setItem(SERVER_KEY, url.trim().replace(/\/$/, ''));
+  store.set(SERVER_KEY, url.trim().replace(/\/$/, ''));
 }
 
 export interface NetCallbacks {
@@ -91,12 +92,12 @@ export class Net {
       this.cancelConnect = () => fail('cancelled');
       const timer = setTimeout(() => fail('Could not reach the server.'), 75000);
       socket.on('connect', () => {
-        socket.emit('hello', { token: localStorage.getItem(TOKEN_KEY) ?? undefined, name }, (w: WelcomeMsg) => {
+        socket.emit('hello', { token: store.get(TOKEN_KEY) ?? undefined, name }, (w: WelcomeMsg) => {
           clearTimeout(timer);
           this.cancelConnect = null;
           this.me = w;
-          localStorage.setItem(TOKEN_KEY, w.token);
-          localStorage.setItem(NAME_KEY, w.name);
+          store.set(TOKEN_KEY, w.token);
+          store.set(NAME_KEY, w.name);
           resolve(w);
         });
       });

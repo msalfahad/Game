@@ -6,6 +6,7 @@ import { FAMILIES, familyGames, gameById, type GameDef } from '../data/maps';
 import { dailyChallenge } from '../data/daily';
 import type { Player } from '../game/player';
 import { TUNING, saveTuning, resetTuning } from '../core/tuning';
+import { store, DEBUG } from '../core/storage';
 
 // Screen flow (SPEC section 8): title -> hero select -> FAMILY picker ->
 // game picker (4 per family) -> versus -> results, plus a live tuning drawer
@@ -153,8 +154,8 @@ export function buildScreens(hooks: Hooks) {
   // the choice, and keep the in-game speaker button (#mute) in sync.
   const musicBtn = document.getElementById('musicToggle')!;
   const soundBtn = document.getElementById('soundToggle')!;
-  SFX.musicMuted = localStorage.getItem('muteMusic') === '1';
-  SFX.muted = localStorage.getItem('muteAll') === '1';
+  SFX.musicMuted = store.get('muteMusic') === '1';
+  SFX.muted = store.get('muteAll') === '1';
   const refreshAudioUI = () => {
     musicBtn.textContent = SFX.musicMuted ? '🔇 OFF' : '🎵 ON';
     soundBtn.textContent = SFX.muted ? '🔇 OFF' : '🔊 ON';
@@ -164,12 +165,12 @@ export function buildScreens(hooks: Hooks) {
   (globalThis as any).__refreshAudioUI = refreshAudioUI;
   musicBtn.addEventListener('click', () => {
     SFX.musicMuted = !SFX.musicMuted;
-    localStorage.setItem('muteMusic', SFX.musicMuted ? '1' : '0');
+    store.set('muteMusic', SFX.musicMuted ? '1' : '0');
     refreshAudioUI();
   });
   soundBtn.addEventListener('click', () => {
     SFX.muted = !SFX.muted;
-    localStorage.setItem('muteAll', SFX.muted ? '1' : '0');
+    store.set('muteAll', SFX.muted ? '1' : '0');
     refreshAudioUI();
   });
   refreshAudioUI();
@@ -262,6 +263,8 @@ function buildTuning() {
       const k = input.dataset.k as keyof typeof TUNING;
       input.value = String(Math.round((TUNING[k] as number) * 100));
       (row.querySelector('em') as HTMLElement).textContent = input.value + '%';
+  // Balance sliders are a developer tool: players only see them with ?debug=1.
+  if (!DEBUG) document.getElementById('tuneBtn')!.style.display = 'none';
     }
   };
   for (const row of rows) {
