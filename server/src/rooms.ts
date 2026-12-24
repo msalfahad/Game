@@ -9,7 +9,7 @@ import {
   MAX_PLAYERS, SERIES_GAMES, SERIES_WIN,
   type MatchEndMsg, type MatchMode, type MatchPlayerInfo, type MatchStartMsg,
   type QueueUpdateMsg, type RematchUpdateMsg, type RoomUpdateMsg,
-  type SeriesEndMsg, type SeriesNextMsg,
+  type SeriesEndMsg, type SeriesNextMsg, type StateMsg, type TvJoinAck,
 } from './protocol.js';
 
 // Party rooms (4-letter codes) + the quick-play queue. Both feed a best-of-5
@@ -19,6 +19,7 @@ import {
 
 const QUEUE_BOT_FILL_SEC = 5; // a lone player is in a match within seconds — an empty-feeling lobby kills a party game
 const INTRO_SEC = 5; // countdown shown before each game (and result gap between)
+const MAX_SCREENS = 2; // TV-mode viewers per room (big screens, never seated)
 
 interface SeriesState {
   seats: MatchSeat[];
@@ -30,6 +31,9 @@ interface SeriesState {
   phase: 'countdown' | 'playing' | 'ended';
   timer: ReturnType<typeof setTimeout> | null;
   rematch: Set<number>;        // slots that voted to rematch
+  // TV mode: big screens watching this series. They hold no seat, send no
+  // input, never vote, and never keep a series alive on their own.
+  spectators: Set<string>;
 }
 
 interface Session {
@@ -41,6 +45,7 @@ interface Session {
   inQueue: boolean;
   match: GameSim | null;
   series: SeriesState | null;
+  spectator: boolean; // TV-mode screen: can watch rooms, can never be seated
 }
 
 interface Room {
@@ -50,6 +55,7 @@ interface Room {
   mode: MatchMode;
   gameId: string; // 'random' or a catalog id
   started: boolean;
+  spectators: string[]; // TV-mode screens attached to this room (not members)
 }
 
 export class Lobby {
@@ -61,7 +67,7 @@ export class Lobby {
 
   constructor() {}
 
-  addSession(socket: Socket, account: Account) {
+  addSession(socket: Socket, account: Account, spectator = false) {
     this.sessions.set(socket.id, {
       socket,
       account,
@@ -71,6 +77,7 @@ export class Lobby {
       inQueue: false,
       match: null,
       series: null,
+      spectator,
     });
   }
 
@@ -94,7 +101,7 @@ export class Lobby {
   // --- quick play -----------------------------------------------------------
   joinQueue(socketId: string) {
     const s = this.sessions.get(socketId);
-    if (!s || s.inQueue || s.match) return;
+    if (!s || s.inQueue || s.match || s.spectator) return;
     this.leaveRoom(socketId);
     s.inQueue = true;
     this.queue.push(socketId);
@@ -137,28 +144,71 @@ export class Lobby {
   // --- party rooms ----------------------------------------------------------
   createRoom(socketId: string): string | null {
     const s = this.sessions.get(socketId);
-    if (!s || s.match) return null;
+    if (!s || s.match || s.spectator) return null;
     this.leaveQueue(socketId);
     this.leaveRoom(socketId);
-    let code = '';
-    do {
-      code = Array.from({ length: 4 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ'[Math.floor(Math.random() * 24)]).join('');
-    } while (this.rooms.has(code));
-    this.rooms.set(code, { code, hostId: socketId, members: [socketId], mode: 'ffa', gameId: 'random', started: false });
+    const code = this.newRoomCode();
+    this.rooms.set(code, { code, hostId: socketId, members: [socketId], mode: 'ffa', gameId: 'random', started: false, spectators: [] });
     s.roomCode = code;
     s.team = 0;
     this.broadcastRoom(code);
     return code;
   }
 
+  private newRoomCode(): string {
+    let code = '';
+    do {
+      code = Array.from({ length: 4 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ'[Math.floor(Math.random() * 24)]).join('');
+    } while (this.rooms.has(code));
+    return code;
+  }
+
+  // --- TV mode (big-screen viewers) -------------------------------------------
+  /** A TV opens an empty room and watches it. The first phone to join becomes the host. */
+  createTvRoom(socketId: string): string | null {
+    const s = this.sessions.get(socketId);
+    if (!s || !s.spectator) return null;
+    this.leaveRoom(socketId);
+    if (s.series) this.detachFromSeries(socketId, s.series);
+    const code = this.newRoomCode();
+    this.rooms.set(code, { code, hostId: '', members: [], mode: 'ffa', gameId: 'random', started: false, spectators: [socketId] });
+    s.roomCode = code;
+    this.broadcastRoom(code);
+    return code;
+  }
+
+  /** A TV attaches to a party room that is still in its lobby (phone-first, or a TV reconnect). */
+  watchRoom(socketId: string, codeRaw: unknown): TvJoinAck {
+    const s = this.sessions.get(socketId);
+    const code = String(codeRaw ?? '').toUpperCase().trim().slice(0, 8);
+    const room = this.rooms.get(code);
+    if (!s || !s.spectator) return { ok: false, reason: 'not_found' };
+    if (!room || room.started) return { ok: false, reason: 'not_found' };
+    if (room.spectators.includes(socketId)) return { ok: true, code };
+    if (room.spectators.length >= MAX_SCREENS) return { ok: false, reason: 'full' };
+    this.leaveRoom(socketId);
+    if (s.series) this.detachFromSeries(socketId, s.series);
+    room.spectators.push(socketId);
+    s.roomCode = code;
+    this.broadcastRoom(code);
+    return { ok: true, code };
+  }
+
   joinRoom(socketId: string, codeRaw: string): string | null {
     const s = this.sessions.get(socketId);
     const code = (codeRaw || '').toUpperCase().trim();
     const room = this.rooms.get(code);
-    if (!s || !room || room.started || room.members.length >= MAX_PLAYERS || s.match) return null;
+    if (!s || !room || room.started || room.members.length >= MAX_PLAYERS || s.match || s.spectator) return null;
+    if (room.members.includes(socketId)) return code; // already in: never seat the same phone twice
     this.leaveQueue(socketId);
     this.leaveRoom(socketId);
+    // Invite-link joiners never see the hero picker, so they all arrive as the
+    // default hero. Give a joiner whose hero is already taken a free one.
+    const taken = new Set(room.members.map((id) => this.sessions.get(id)?.heroKey));
+    if (taken.has(s.heroKey)) s.heroKey = HEROES.find((h) => !taken.has(h.key))?.key ?? s.heroKey;
     room.members.push(socketId);
+    // A TV-made room starts with no members: the first phone in is the host.
+    if (!room.members.includes(room.hostId)) room.hostId = socketId;
     s.roomCode = code;
     // Alternate default teams so a fresh 2v2 lobby is already balanced.
     s.team = (room.members.length - 1) % 2;
@@ -195,7 +245,7 @@ export class Lobby {
     const s = this.sessions.get(socketId);
     if (!s || !s.roomCode) return;
     const room = this.rooms.get(s.roomCode);
-    if (!room || room.started) return;
+    if (!room || room.started || s.spectator) return;
     const target = s.team === 0 ? 1 : 0;
     const onTarget = room.members.filter((id) => this.sessions.get(id)?.team === target).length;
     if (onTarget >= 2) return; // team is full
@@ -210,11 +260,14 @@ export class Lobby {
     s.roomCode = null;
     if (!room) return;
     room.members = room.members.filter((id) => id !== socketId);
-    if (room.members.length === 0) {
+    // A TV leaving changes nothing for the players: the room simply carries on
+    // as a normal party room. A room only closes when nobody at all is left.
+    room.spectators = room.spectators.filter((id) => id !== socketId);
+    if (room.members.length === 0 && room.spectators.length === 0) {
       this.rooms.delete(room.code);
       return;
     }
-    if (room.hostId === socketId) room.hostId = room.members[0];
+    if (room.hostId === socketId) room.hostId = room.members[0] ?? '';
     this.broadcastRoom(room.code);
   }
 
@@ -222,28 +275,33 @@ export class Lobby {
     const s = this.sessions.get(socketId);
     if (!s || !s.roomCode) return;
     const room = this.rooms.get(s.roomCode);
-    if (!room || room.hostId !== socketId || room.started) return;
+    // The host starts — or a TV watching the room (Enter on its keyboard), once
+    // at least one player is seated.
+    const byScreen = !!room && s.spectator && room.spectators.includes(socketId) && room.members.length >= 1;
+    if (!room || (room.hostId !== socketId && !byScreen) || room.started) return;
     room.started = true;
     const members = [...room.members];
+    const screens = [...room.spectators];
     const mode = room.mode;
     const gameChoice = room.gameId;
     // The room is consumed; players return to a fresh lobby after the match.
-    for (const id of members) {
+    for (const id of [...members, ...screens]) {
       const m = this.sessions.get(id);
       if (m) m.roomCode = null;
     }
     this.rooms.delete(room.code);
-    this.startSeries(members, mode, gameChoice);
+    this.startSeries(members, mode, gameChoice, screens);
   }
 
   private broadcastRoom(code: string) {
     const room = this.rooms.get(code);
     if (!room) return;
-    for (const viewerId of room.members) {
+    for (const viewerId of [...room.members, ...room.spectators]) {
       const msg: RoomUpdateMsg = {
         code,
         mode: room.mode,
         gameId: room.gameId,
+        tv: room.spectators.length,
         players: room.members.map((id) => {
           const m = this.sessions.get(id)!;
           return {
@@ -261,7 +319,7 @@ export class Lobby {
   }
 
   // --- series lifecycle -------------------------------------------------------
-  private startSeries(socketIds: string[], mode: MatchMode = 'ffa', gameChoice = 'random') {
+  private startSeries(socketIds: string[], mode: MatchMode = 'ffa', gameChoice = 'random', screens: string[] = []) {
     const humans = socketIds
       .map((id) => this.sessions.get(id))
       .filter((s): s is Session => !!s);
@@ -273,12 +331,14 @@ export class Lobby {
       seats, mode, gameIds: this.pickSeriesGames(mode, gameChoice), index: 0,
       score: mode === '2v2' ? [0, 0] : [0, 0, 0, 0],
       sim: null, phase: 'countdown', timer: null, rematch: new Set(),
+      spectators: new Set(screens.filter((id) => this.sessions.get(id)?.spectator)),
     };
     for (const seat of seats) {
       if (!seat.socketId) continue;
       const sess = this.sessions.get(seat.socketId);
       if (sess) { sess.series = state; sess.match = null; }
     }
+    for (const id of state.spectators) { const sess = this.sessions.get(id); if (sess) { sess.series = state; sess.match = null; sess.roomCode = null; } }
     this.beginIntermission(state, INTRO_SEC, null);
   }
 
@@ -321,6 +381,7 @@ export class Lobby {
   }
   private seriesEmit(state: SeriesState, event: string, msg: unknown) {
     for (const seat of state.seats) if (seat.socketId) this.sessions.get(seat.socketId)?.socket.emit(event, msg);
+    for (const id of state.spectators) this.sessions.get(id)?.socket.emit(event, msg);
   }
   private humanSlots(state: SeriesState): number[] {
     return state.seats.map((s, i) => (s.socketId ? i : -1)).filter((i) => i >= 0);
@@ -350,7 +411,17 @@ export class Lobby {
     const gameId = process.env.FORCE_GAME ?? state.gameIds[state.index];
     const def = onlineGame(gameId) ?? pool[0];
     const seats = state.seats, mode = state.mode;
-    const sendState = (socketId: string, m: any) => this.sessions.get(socketId)?.socket.emit('state', m);
+    // Each sim calls this once per seated human per tick. Screens get one copy of
+    // every tick (ack 0: a viewer has no input to reconcile) — no sim changes needed.
+    let screenTick = -1;
+    const sendState = (socketId: string, m: StateMsg) => {
+      this.sessions.get(socketId)?.socket.emit('state', m);
+      if (state.spectators.size > 0 && m.tick !== screenTick) {
+        screenTick = m.tick;
+        const sm: StateMsg = { ...m, ack: 0 };
+        for (const id of state.spectators) this.sessions.get(id)?.socket.emit('state', sm);
+      }
+    };
     const endMatch = (endMsg: MatchEndMsg) => this.onGameEnd(state, endMsg);
     const sim: GameSim = def.mechanic === 'goal' ? new HockeySim(seats, mode, sendState, endMatch)
       : def.mechanic === 'pushout' ? new MatchSim(seats, mode, sendState, endMatch)
@@ -362,6 +433,10 @@ export class Lobby {
       const msg: MatchStartMsg = { gameId, mode, youSlot: slot, duration: def.duration, players: this.playersInfo(state) };
       this.sessions.get(seat.socketId)?.socket.emit('match:start', msg);
     });
+    if (state.spectators.size > 0) {
+      const msg: MatchStartMsg = { gameId, mode, youSlot: -1, duration: def.duration, players: this.playersInfo(state) };
+      for (const id of state.spectators) this.sessions.get(id)?.socket.emit('match:start', msg);
+    }
     sim.start();
   }
 
@@ -380,6 +455,7 @@ export class Lobby {
       const won = state.mode === '2v2' ? seat.team === endMsg.winnerTeam : state.seats.indexOf(seat) === winnerSlot;
       recordResult(sess.account.token, won);
     }
+    for (const id of state.spectators) this.sessions.get(id)?.socket.emit('match:end', endMsg);
     state.sim = null;
     const over = Math.max(...state.score) >= SERIES_WIN || state.index + 1 >= SERIES_GAMES;
     if (over) {
@@ -426,8 +502,9 @@ export class Lobby {
     if (humans.length > 0 && humans.every((sl) => state.rematch.has(sl))) {
       const humanIds = state.seats.filter((seat) => seat.socketId).map((seat) => seat.socketId!);
       const mode = state.mode;
-      this.disposeSeries(state);
-      this.startSeries(humanIds, mode);
+      const screens = [...state.spectators];
+      this.disposeSeries(state, true);
+      this.startSeries(humanIds, mode, 'random', screens);
     }
   }
 
@@ -438,6 +515,13 @@ export class Lobby {
   }
 
   private detachFromSeries(socketId: string, state: SeriesState) {
+    if (state.spectators.has(socketId)) {
+      // A TV leaving (or losing Wi-Fi) changes nothing for the players.
+      state.spectators.delete(socketId);
+      const tv = this.sessions.get(socketId);
+      if (tv && tv.series === state) { tv.series = null; tv.match = null; }
+      return;
+    }
     const seat = state.seats.find((x) => x.socketId === socketId);
     const slot = this.slotOf(state, socketId);
     if (seat) seat.socketId = null; // seat keeps playing as a bot
@@ -451,17 +535,27 @@ export class Lobby {
       if (humans.length > 0 && humans.every((sl) => state.rematch.has(sl))) {
         const humanIds = state.seats.filter((x) => x.socketId).map((x) => x.socketId!);
         const mode = state.mode;
-        this.disposeSeries(state);
-        this.startSeries(humanIds, mode);
+        const screens = [...state.spectators];
+        this.disposeSeries(state, true);
+        this.startSeries(humanIds, mode, 'random', screens);
       }
     }
   }
 
-  private disposeSeries(state: SeriesState) {
+  /** `rematch` = the same crew (and its screens) moves straight into a new series. */
+  private disposeSeries(state: SeriesState, rematch = false) {
     if (state.timer) { clearTimeout(state.timer); state.timer = null; }
     if (state.sim) { state.sim.stop(); state.sim = null; }
     state.phase = 'ended';
     for (const seat of state.seats) if (seat.socketId) { const sess = this.sessions.get(seat.socketId); if (sess && sess.series === state) { sess.series = null; sess.match = null; } }
+    for (const id of state.spectators) {
+      const sess = this.sessions.get(id);
+      if (!sess || sess.series !== state) continue;
+      sess.series = null; sess.match = null;
+      // Every player has left: tell the TV so it can open a fresh lobby.
+      if (!rematch) sess.socket.emit('tv:closed', { reason: 'empty' });
+    }
+    state.spectators.clear();
   }
 
   handleInput(socketId: string, msg: unknown) {

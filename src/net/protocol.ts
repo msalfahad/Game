@@ -5,6 +5,11 @@ export const TICK_RATE = 30;
 export const INPUT_RATE = 30;
 export const MAX_PLAYERS = 4;
 
+export interface HelloMsg {
+  token?: string;
+  name?: string;
+  tv?: boolean; // TV mode: sign in as a big-screen viewer (no account, no seat)
+}
 export interface WelcomeMsg {
   token: string;
   id: string;
@@ -12,6 +17,8 @@ export interface WelcomeMsg {
   xp: number;
   games: number;
   wins: number;
+  features?: string[]; // server capabilities, e.g. 'tv' (absent on old servers)
+  lanUrl?: string; // TV on localhost only: the server's home-network address, for the QR
 }
 
 export interface QueueUpdateMsg {
@@ -35,6 +42,7 @@ export interface RoomUpdateMsg {
   mode: MatchMode;
   gameId: string; // 'random' or a catalog id chosen by the host
   players: RoomPlayerInfo[];
+  tv?: number; // big screens watching this room (TV mode)
 }
 
 export interface MatchPlayerInfo {
@@ -48,7 +56,7 @@ export interface MatchStartMsg {
   gameId: string;
   mode: MatchMode;
   players: MatchPlayerInfo[];
-  youSlot: number;
+  youSlot: number; // -1 for a TV-mode viewer (no seat)
   duration: number;
 }
 
@@ -128,3 +136,11 @@ export interface SeriesEndMsg {
 
 export interface ReactionShowMsg { slot: number; emoji: string; }
 export interface RematchUpdateMsg { votedSlots: number[]; humanSlots: number[]; }
+
+// --- TV mode (KEEP IN SYNC, both protocol files) -------------------------------
+// A big screen signs in with hello{tv:true}, then `tv:create` (ack: room code) or
+// `tv:join` (ack: TvJoinAck). It receives room:update, series:*, match:start with
+// youSlot -1, state and match:end like a player, but never holds a seat.
+export interface TvJoinAck { ok: boolean; code?: string; reason?: 'not_found' | 'full'; }
+/** Sent to a screen when the series it was watching closed because every player left. */
+export interface TvClosedMsg { reason: 'empty'; }
