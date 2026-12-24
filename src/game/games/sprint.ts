@@ -20,7 +20,7 @@ const RACE_LEN = START_Z - FINISH_Z;         // 200 world units == 200 m
 const TRACK_HALF = 12;                        // half track width (runners roam within)
 
 // Run feel.
-const MAX_SPEED = 22;      // top running speed (units/s)
+const MAX_SPEED = 12;      // top running speed (units/s). At 22 the 200 m took 13-16 s.
 const OPT_RATE = 7;        // taps/sec that reaches top speed
 const MAX_RATE = 11;
 const MIN_TAP = 0.045;     // ignore taps closer than this (spam / corner+button dedupe)
@@ -32,7 +32,7 @@ const LATERAL_SPEED = 13;  // side-to-side steering speed
 // Abilities.
 const DASH_CD = 3.6;
 const DASH_TIME = 0.55;
-const DASH_ADD = 10;       // extra speed during a dash burst
+const DASH_ADD = 6;        // extra speed during a dash burst
 const PUNCH_CD = 1.4;
 const PUNCH_REACH = 5.5;   // z-distance to a rival you can punch
 const PUNCH_X = 6.5;       // how far to the side a punch reaches
@@ -344,8 +344,11 @@ export class SprintGame implements GameModule {
         }
       }
     }
-    // Dash to chase when trailing the leader.
-    if (p.dashCd <= 0 && (this.leaderZ() < p.z - 12) && Math.random() < 0.4 * dt) this.dash(i);
+    // Dash whenever it is ready, after a short human-like delay (about 1.4 /
+    // 1.0 / 0.8 / 0.7 s by difficulty). Bots used to dash only when 12 m behind
+    // the leader, and then rarely, so a player who simply pressed DASH on
+    // cooldown won 9 races in 10.
+    if (p.dashCd <= 0 && Math.random() < (0.2 + this.ctx.diff.cap * 1.3) * dt) this.dash(i);
   }
 
   private leaderZ() { return Math.min(...this.ctx.players.map((p) => p.z)); }

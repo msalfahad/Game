@@ -25,11 +25,11 @@ interface Wall { x: number; z: number; hw: number; hd: number; }
 const POLICE_SPEED = 1.5;
 const CATCH_R = HITBOX_RADIUS * 2 + 1.5;
 const EXPOSE_LIMIT = 6;          // cop blinded after 6s of NET torchlight
-const EXPOSE_DECAY = 0.7;        // exposure bleeds off while the cop is in the dark
+const EXPOSE_DECAY = 0.12;       // exposure bleeds off while the cop is in the dark
 // Meter gained per second PER BEAM on the cop. At 1.0 two bot torches blinded
 // him in 3 s and every match was over 4-6 s after lights-out. At 0.6 two
 // robbers must hold him for 5 s (one alone needs 10, all three 3.3).
-const EXPOSE_GAIN = 0.6;
+const EXPOSE_GAIN = 0.45;
 const STUN_TIME = 2;             // the cop's tag stuns a robber for 2s (not out)
 const COP_VISION = 13;           // the cop hunts by a small night-vision radius
 const BATTERY_MAX = 9;           // 3 bars x 3s
