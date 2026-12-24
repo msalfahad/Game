@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { GameModule, MatchContext } from '../context';
 import type { Player } from '../player';
 import { HITBOX_RADIUS } from '../player';
-import { setupRoster, localMove, botMove, tickRoster, rankBy } from '../freeroam';
+import { setupRoster, localMove, botMove, tickRoster, rankBy, botStick } from '../freeroam';
 import { matchTime } from '../../core/tuning';
 import { SFX } from '../../core/audio';
 import { markDead, setScore, setObjective } from '../../ui/hud';
@@ -378,7 +378,10 @@ export class ChaseGame implements GameModule {
       const [nx, nz] = this.navTo(p, t.x + t.vx * 0.5, t.z + t.vz * 0.5);
       p.tx = nx; p.tz = nz;
     }
-    botMove(this.ctx, p, p.tx, p.tz, dt, { noClamp: true, speedMul: this.speedMul(p) });
+    // Bots walk faster since round 1 (botStick); the guard keeps its old pace
+    // so the escape is not harder than before — only the bot runners sped up.
+    const pace = Math.min(1, this.ctx.diff.cap / botStick(this.ctx));
+    botMove(this.ctx, p, p.tx, p.tz, dt, { noClamp: true, speedMul: this.speedMul(p) * pace });
   }
 
   private moveBotEscaper(p: Player, dt: number) {

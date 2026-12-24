@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import type { GameModule, MatchContext } from '../context';
 import type { Player } from '../player';
-import { setupRoster, localMove, botMove, collidePlayers, tickRoster, localJump, rankBy } from '../freeroam';
+import { setupRoster, localMove, botMove, botStick, collidePlayers, tickRoster, localJump, rankBy } from '../freeroam';
+import { tryJump } from '../physics';
 import { fireUltimate, botMaybeUltimate, tickDecoys } from '../ultimates';
 import { Powerups } from '../powerups';
 import { matchTime } from '../../core/tuning';
@@ -15,6 +16,12 @@ import { setScore, markDead } from '../../ui/hud';
 // later resurface ('respawn' — shifting sands). 3 lives; last basher standing.
 
 const N = 11;
+// A stepped-on deck tile holds this long before it drops. At 0.8 s a normal bot
+// (and most first-time players) could not even cross one tile in time and every
+// match was over in 5-8 s of a 90 s clock. Four players also eat the 121 tiles
+// at about one per second each, so the hold time is what sets the match length.
+const CRACK_TIME = 2.0;
+const RESPAWN_INVULN = 1.6; // outlasts the crack timer so a respawn is a real second chance
 
 interface Tile {
   m: THREE.Mesh;
@@ -111,27 +118,9 @@ export class BreakTilesGame implements GameModule {
     if (this.timeLeft <= 0) return this.doFinish();
 
     localMove(ctx, dt);
-    // Bots: run toward the safest (most-alive-neighbors) tile near the center,
-    // re-picked on the difficulty lapse.
     for (const p of ctx.players.slice(1)) {
       if (p.dead) continue;
-      p.retarget -= dt;
-      if (p.retarget <= 0) {
-        p.retarget = ctx.diff.lapse * 2 + Math.random() * ctx.diff.lapse;
-        let best: Tile | null = null, bs = -1;
-        for (let i = 0; i < 14; i++) {
-          const t = this.tiles[Math.floor(Math.random() * this.tiles.length)];
-          if (!t.alive || t.crack >= 0) continue;
-          const cx = t.m.position.x, cz = t.m.position.z;
-          const centerBias = 1 - Math.hypot(cx, cz) / (ctx.halfSize * 1.5);
-          const near = 1 - Math.hypot(cx - p.x, cz - p.z) / (ctx.halfSize * 2);
-          const s = centerBias + near + Math.random() * ctx.diff.err * 2;
-          if (s > bs) { bs = s; best = t; }
-        }
-        p.tx = best ? best.m.position.x : 0;
-        p.tz = best ? best.m.position.z : 0;
-      }
-      botMove(ctx, p, p.tx, p.tz, dt);
+      this.moveBot(p, dt);
       botMaybeUltimate(ctx, p, dt);
     }
     collidePlayers(ctx);
@@ -139,6 +128,80 @@ export class BreakTilesGame implements GameModule {
     this.tickTiles(dt, prog);
     this.checkFalls();
     tickRoster(ctx, dt, elapsed);
+  }
+
+  private freshNeighbors(t: Tile): number {
+    let n = 0;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+      const gx = t.gx + dx, gy = t.gy + dy;
+      if (gx < 0 || gy < 0 || gx >= N || gy >= N) continue;
+      const q = this.tiles[gy * N + gx];
+      if (q.alive && q.crack < 0) n++;
+    }
+    return n;
+  }
+
+  /**
+   * Bot: play the deck like a person does — stand on a plank until it is about
+   * to give way, then step to a fresh one next door (the one with the most
+   * fresh planks around it), hopping a one-plank hole when there is no other
+   * way. Difficulty sets how early the bot moves off (reaction) and how often
+   * it misjudges the next plank (aim error).
+   */
+  private moveBot(p: Player, dt: number) {
+    const ctx = this.ctx;
+    const cur = this.tileAt(p.x, p.z);
+    // Getting off a plank from a standstill takes about 0.75 s at a normal
+    // bot's pace (it has to accelerate first); add the bot's reaction delay.
+    const leaveAt = 6.4 / (14 * botStick(ctx) * 0.66) + ctx.diff.lapse * 0.6;
+    const curOk = !!cur && cur.alive && (cur.crack < 0 || cur.crack > leaveAt);
+    const tgt = this.tileAt(p.tx, p.tz);
+    const tgtOk = !!tgt && tgt.alive && tgt !== cur && (tgt.crack < 0 || tgt.crack > 0.5);
+    p.retarget -= dt;
+    if (curOk) {
+      // Waiting it out on a sound plank: drift to its middle.
+      p.tx = cur!.m.position.x; p.tz = cur!.m.position.z;
+    } else if (!tgtOk || p.retarget <= 0) {
+      p.retarget = 0.25 + ctx.diff.lapse * 0.5 + Math.random() * 0.3;
+      let best: Tile | null = null, bs = -Infinity;
+      for (const t of this.tiles) {
+        if (!t.alive || t.crack >= 0 || t === cur) continue;
+        const cx = t.m.position.x, cz = t.m.position.z;
+        const d = Math.hypot(cx - p.x, cz - p.z);
+        if (d > this.step * 3.2) continue;
+        // A plank already claimed by someone closer is a bad bet.
+        let crowd = 0;
+        for (const q of ctx.players) if (q !== p && !q.dead && Math.hypot(q.x - cx, q.z - cz) < this.step * 0.8) crowd++;
+        // Cutting a corner clips (and cracks) the planks on either side of it.
+        const diagonal = !!cur && t.gx !== cur.gx && t.gy !== cur.gy;
+        const s = this.freshNeighbors(t) * 0.7
+          - (d / this.step) * 1.4
+          - (diagonal ? 1.2 : 0)
+          - (Math.hypot(cx, cz) / ctx.halfSize) * 0.8
+          - crowd * 1.5
+          + Math.random() * (0.3 + ctx.diff.err * 3);
+        if (s > bs) { bs = s; best = t; }
+      }
+      if (best) { p.tx = best.m.position.x; p.tz = best.m.position.z; }
+      else if (curOk) { p.tx = cur!.m.position.x; p.tz = cur!.m.position.z; }
+      else {
+        // Nothing fresh within reach: head for the nearest plank that still exists.
+        let near: Tile | null = null, nd = Infinity;
+        for (const t of this.tiles) {
+          if (!t.alive || t === cur) continue;
+          const d = Math.hypot(t.m.position.x - p.x, t.m.position.z - p.z);
+          if (d < nd) { nd = d; near = t; }
+        }
+        p.tx = near ? near.m.position.x : 0; p.tz = near ? near.m.position.z : 0;
+      }
+    }
+    botMove(ctx, p, p.tx, p.tz, dt);
+    // Hop a hole (or a plank about to go) that lies between the bot and its target.
+    const dx = p.tx - p.x, dz = p.tz - p.z, L = Math.hypot(dx, dz);
+    if (p.grounded && L > this.step * 0.7) {
+      const ahead = this.tileAt(p.x + (dx / L) * this.step * 0.55, p.z + (dz / L) * this.step * 0.55);
+      if ((!ahead || !ahead.alive || (ahead.crack >= 0 && ahead.crack < 0.25)) && Math.random() < dt * (3 + ctx.diff.cap * 9)) tryJump(p);
+    }
   }
 
   private tickTiles(dt: number, prog: number) {
@@ -150,7 +213,7 @@ export class BreakTilesGame implements GameModule {
       if (p.dead || p.y > 0.5) continue;
       const t = this.tileAt(p.x, p.z);
       if (t && t.alive && t.crack < 0) {
-        t.crack = respawnMode ? 0.55 : 0.8;
+        t.crack = respawnMode ? 0.55 : CRACK_TIME;
         SFX.crack();
       }
     }
@@ -239,7 +302,8 @@ export class BreakTilesGame implements GameModule {
         p.x = spot ? spot.m.position.x : 0;
         p.z = spot ? spot.m.position.z : 0;
         p.vx = 0; p.vz = 0;
-        p.invulnT = 1;
+        p.invulnT = RESPAWN_INVULN;
+        p.tx = p.x; p.tz = p.z; p.retarget = 0.3;
       }
     }
   }

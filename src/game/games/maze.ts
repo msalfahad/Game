@@ -26,6 +26,10 @@ const POLICE_SPEED = 1.5;
 const CATCH_R = HITBOX_RADIUS * 2 + 1.5;
 const EXPOSE_LIMIT = 6;          // cop blinded after 6s of NET torchlight
 const EXPOSE_DECAY = 0.7;        // exposure bleeds off while the cop is in the dark
+// Meter gained per second PER BEAM on the cop. At 1.0 two bot torches blinded
+// him in 3 s and every match was over 4-6 s after lights-out. At 0.6 two
+// robbers must hold him for 5 s (one alone needs 10, all three 3.3).
+const EXPOSE_GAIN = 0.6;
 const STUN_TIME = 2;             // the cop's tag stuns a robber for 2s (not out)
 const COP_VISION = 13;           // the cop hunts by a small night-vision radius
 const BATTERY_MAX = 9;           // 3 bars x 3s
@@ -47,6 +51,9 @@ export class MazeGame implements GameModule {
   private finished = false;
   private exposure = 0;
   private startGrace = 2;
+  private litSec: number[] = [];      // seconds each robber has held a beam on the cop
+  private aimErr: number[] = [];      // bot robbers' current aiming error (rad)
+  private copFleeT = 0;               // bot cop: time left ducking out of the light
 
   private battery: number[] = [];
   private lightOn: boolean[] = [];
@@ -95,6 +102,9 @@ export class MazeGame implements GameModule {
     this.buildMaze();
 
     this.battery = ctx.players.map(() => BATTERY_MAX);
+    this.litSec = ctx.players.map(() => 0);
+    this.aimErr = ctx.players.map(() => 0);
+    this.copFleeT = 0;
     this.lightOn = ctx.players.map(() => false);
     this.faceAng = ctx.players.map(() => 0);
     this.spot = ctx.players.map(() => null);
@@ -311,7 +321,7 @@ export class MazeGame implements GameModule {
     for (const p of ctx.players) {
       if (p.dead) continue;
       if (p.index !== 0 && p.index !== this.policeIdx && this.emitting(p.index)) {
-        this.faceAng[p.index] = Math.atan2(police.x - p.x, police.z - p.z);
+        this.faceAng[p.index] = Math.atan2(police.x - p.x, police.z - p.z) + this.aimErr[p.index];
       } else if (Math.hypot(p.vx, p.vz) > 1.5) {
         this.faceAng[p.index] = Math.atan2(p.vx, p.vz);
       }
@@ -335,10 +345,11 @@ export class MazeGame implements GameModule {
       if ((dx / d) * fx + (dz / d) * fz < Math.cos(CONE_BY_BARS[b])) continue;
       if (!this.segClear(p.x, p.z, police.x, police.z)) continue;
       beams++;
+      if (this.startGrace <= 0) this.litSec[p.index] += dt;
     }
     if (this.startGrace <= 0) {
       if (beams > 0) {
-        this.exposure = Math.min(EXPOSE_LIMIT, this.exposure + dt * beams);
+        this.exposure = Math.min(EXPOSE_LIMIT, this.exposure + dt * beams * EXPOSE_GAIN);
         if (Math.random() < dt * 4) this.ctx.fx.burst(police.x, police.z, '#fff6c0', 4);
       } else {
         this.exposure = Math.max(0, this.exposure - dt * EXPOSE_DECAY);
@@ -415,22 +426,54 @@ export class MazeGame implements GameModule {
   }
 
   // --- bot AI -----------------------------------------------------------------
+  /** Is the cop standing in at least one robber's beam range with a clear line? */
+  private torchersOn(px: number, pz: number): Player[] {
+    return this.robbers().filter((q) => q.freezeT <= 0 && this.emitting(q.index)
+      && Math.hypot(q.x - px, q.z - pz) < RANGE_BY_BARS[this.bars(q.index)] + 2
+      && this.segClear(q.x, q.z, px, pz));
+  }
+
   private moveBotPolice(p: Player, dt: number) {
     p.retarget -= dt;
+    this.copFleeT = Math.max(0, this.copFleeT - dt);
     const prey = this.robbers().filter((q) => q.freezeT <= 0); // ignore already-stunned
     if (!prey.length) return;
     if (p.retarget <= 0) {
       p.retarget = 0.3;
-      // Go after whoever is TORCHING him first (shut down the blinding), else the
-      // nearest robber — aiming for the spot just BEHIND them to land the stun.
-      let t = prey[0], best = Infinity;
-      for (const q of prey) {
-        let d = Math.hypot(q.x - p.x, q.z - p.z);
-        if (this.emitting(q.index)) d -= 22; // strong pull toward active torchers
-        if (d < best) { best = d; t = q; }
+      const lit = this.torchersOn(p.x, p.z);
+      // The meter is filling: a cop who keeps walking into the torches is
+      // blinded in seconds. Past a nerve threshold (worse bots hold on longer)
+      // he ducks behind a wall until it has bled off.
+      const nerve = 1.2 + this.ctx.diff.lapse * 4; // easy 3.6 · normal 2.7 · hard 1.9 · expert 1.5
+      if (lit.length >= 2 || (lit.length && this.exposure > nerve)) this.copFleeT = 1.6;
+      if (this.copFleeT > 0 && lit.length) {
+        // Pick the nearby spot that breaks the most lines of sight, far from the torches.
+        let bx = p.x, bz = p.z, bs = -Infinity;
+        const H = this.ctx.halfSize - 3;
+        for (let k = 0; k < 14; k++) {
+          const a = Math.random() * Math.PI * 2, r = 9 + Math.random() * 12;
+          const x = Math.max(-H, Math.min(H, p.x + Math.cos(a) * r)), z = Math.max(-H, Math.min(H, p.z + Math.sin(a) * r));
+          if (!this.segClear(p.x, p.z, x, z)) continue; // must be able to run straight there
+          let sc = 0;
+          for (const q of lit) {
+            if (!this.segClear(q.x, q.z, x, z)) sc += 3;
+            sc += Math.min(1.5, Math.hypot(q.x - x, q.z - z) / 20);
+          }
+          if (sc > bs) { bs = sc; bx = x; bz = z; }
+        }
+        p.tx = bx; p.tz = bz;
+      } else {
+        // Go after whoever is TORCHING him first (shut down the blinding), else the
+        // nearest robber — aiming for the spot just BEHIND them to land the stun.
+        let t = prey[0], best = Infinity;
+        for (const q of prey) {
+          let d = Math.hypot(q.x - p.x, q.z - p.z);
+          if (this.emitting(q.index)) d -= this.copFleeT > 0 ? -30 : 22; // hunt torchers, unless ducking them
+          if (d < best) { best = d; t = q; }
+        }
+        const fx = Math.sin(this.faceAng[t.index]), fz = Math.cos(this.faceAng[t.index]);
+        p.tx = t.x - fx * 4; p.tz = t.z - fz * 4;
       }
-      const fx = Math.sin(this.faceAng[t.index]), fz = Math.cos(this.faceAng[t.index]);
-      p.tx = t.x - fx * 4; p.tz = t.z - fz * 4;
     }
     botMove(this.ctx, p, p.tx, p.tz, dt, { noClamp: true, speedMul: POLICE_SPEED });
   }
@@ -439,12 +482,17 @@ export class MazeGame implements GameModule {
     const i = p.index, police = this.police();
     const gd = Math.hypot(police.x - p.x, police.z - p.z);
     const los = this.segClear(p.x, p.z, police.x, police.z);
-    // Shine the torch whenever the cop is in beam range with clear line of sight
-    // and there's battery; it auto-aims at him (see the facing block in tick).
-    this.lightOn[i] = gd < 20 && los && this.battery[i] > 0.6;
+    // Shine the torch when the cop is in beam range with a clear line of sight.
+    // A bot only switches ON with at least one full bar and then holds the beam
+    // until the battery is nearly flat (it used to flicker on at any charge and
+    // never ran dry). It auto-aims at him (see the facing block in tick) with a
+    // wobble that grows on easier difficulties.
+    const inBeam = gd < 20 && los;
+    this.lightOn[i] = inBeam && (this.lightOn[i] ? this.battery[i] > 0.6 : this.battery[i] >= BAR_SEC);
     p.retarget -= dt;
     if (p.retarget <= 0) {
       p.retarget = 0.28 + Math.random() * 0.22;
+      this.aimErr[i] = (Math.random() - 0.5) * 2 * this.ctx.diff.err * 1.4; // ±0.42 easy · ±0.25 normal · ±0.11 hard
       if (!los || gd > 16) {
         // Hunt the cop — close in until he's in torch range (and in sight).
         p.tx = police.x; p.tz = police.z;
@@ -579,8 +627,11 @@ export class MazeGame implements GameModule {
       else (p as any)._res = policeWon ? 'OUTLASTED' : '🔦 BLINDED THE COP';
     });
     // The whole robber crew shares the outcome (co-op vs the cop).
+    // ...except a robber who never put a beam on the cop: they rank behind the
+    // crew-mates who did (an idle player no longer "wins" a heist they sat out).
+    const helped = (p: Player) => (this.litSec[p.index] >= 0.5 ? 1 : 0);
     ctx.finish(rankBy(ctx, (p) =>
-      p.index === this.policeIdx ? (policeWon ? 1e6 : -1) : (policeWon ? 0 : 1e5),
+      p.index === this.policeIdx ? (policeWon ? 1e6 : -1) : (policeWon ? 0 : 1e5) + helped(p),
     ), subtitle);
   }
 }

@@ -12,7 +12,7 @@ import { setScore } from '../../ui/hud';
 // COLLECT — pickups rain in; grab the most before time runs out (Gem Grab,
 // Treasure Scramble). The magnet power-up vacuums nearby loot toward you.
 
-interface Loot { m: THREE.Mesh; x: number; z: number; y: number; vy: number; col: number; }
+interface Loot { m: THREE.Mesh; x: number; z: number; y: number; vy: number; col: number; taken?: boolean; }
 
 export class CollectGame implements GameModule {
   readonly stickMode = 'float' as const;
@@ -100,18 +100,34 @@ export class CollectGame implements GameModule {
     }
 
     localMove(ctx, dt);
+    // Bots used to wait for loot to land, kept walking to a spot a rival had
+    // already emptied, and all chased the same piece — a player who simply
+    // walked to the nearest gem out-collected the best bot 2.5 to 1. They now
+    // spot falling loot (sooner on higher difficulty), re-pick as soon as their
+    // piece is taken, and leave a piece a rival will clearly reach first.
+    const seeY = 3 + 37 * ctx.diff.cap; // loot above this height is not noticed yet
     for (const p of ctx.players.slice(1)) {
       p.retarget -= dt;
+      const cur = (p as any)._loot as Loot | undefined;
+      if (cur && cur.taken) {
+        (p as any)._loot = undefined;
+        p.retarget = Math.min(p.retarget, ctx.diff.lapse * 0.4 * Math.random());
+      }
       if (p.retarget <= 0) {
         p.retarget = ctx.diff.lapse + Math.random() * ctx.diff.lapse;
         let best: Loot | null = null, bd = 1e9;
         for (const g of this.loot) {
-          if (g.y > 3) continue;
-          const d = Math.hypot(g.x - p.x, g.z - p.z);
+          if (g.y > seeY) continue;
+          let d = Math.hypot(g.x - p.x, g.z - p.z);
+          for (const q of ctx.players) {
+            if (q !== p && !q.dead && Math.hypot(g.x - q.x, g.z - q.z) < d * 0.6) { d *= 1.8; break; }
+          }
+          d += (Math.random() - 0.5) * ctx.diff.err * 20;
           if (d < bd) { bd = d; best = g; }
         }
-        p.tx = best ? best.x : 0;
-        p.tz = best ? best.z : 0;
+        (p as any)._loot = best ?? undefined;
+        p.tx = best ? best.x : p.x * 0.5;
+        p.tz = best ? best.z : p.z * 0.5;
       }
       botMove(ctx, p, p.tx, p.tz, dt);
       botMaybeUltimate(ctx, p, dt);
@@ -136,6 +152,7 @@ export class CollectGame implements GameModule {
       for (const p of ctx.players) {
         if (g.y < 4 && Math.hypot(g.x - p.x, g.z - p.z) < HITBOX_RADIUS + 2) {
           p.score++;
+          g.taken = true;
           setScore(p, p.score);
           SFX.gem();
           ctx.fx.burst(g.x, g.z, '#' + g.col.toString(16).padStart(6, '0'), 10);

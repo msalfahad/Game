@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { GameModule, MatchContext } from '../context';
 import type { Player } from '../player';
-import { setupRoster, localMove, botMove, collidePlayers, tickRoster, rankBy } from '../freeroam';
+import { setupRoster, localMove, botMove, botStick, collidePlayers, tickRoster, rankBy } from '../freeroam';
 import { tryJump } from '../physics';
 import { matchTime } from '../../core/tuning';
 import { SFX } from '../../core/audio';
@@ -13,7 +13,7 @@ import { markDead } from '../../ui/hud';
 // clear the growing gaps. Fall in the lava and you're out — last one standing
 // wins. Speed pickups appear on the tiles at random (max 2 out at once).
 
-const N = 9;                 // grid size
+const N = 11;                // grid size (121 tiles: 81 were eaten in ~15 s by four players)
 const BREAK_TIME = 1.0;      // tile drops 1s after it's stepped on
 const LEAP_TIME = 0.42;      // double-jump forward-leap duration
 const TILE_TOP = 0;          // tile surface height
@@ -220,29 +220,54 @@ export class LavaFloorGame implements GameModule {
     return n;
   }
 
+  /**
+   * Bot: wait on a tile until it is about to drop, then step to the fresh
+   * neighbour with the most escape routes; hop a one-tile hole and commit the
+   * double-jump leap when the only fresh stone left is further away.
+   * Difficulty sets how early it moves off (reaction), how often it misjudges
+   * the next tile (aim error) and how reliably it times a hop.
+   */
   private moveBot(p: Player, dt: number) {
+    const ctx = this.ctx;
     const cur = this.tileAt(p.x, p.z);
-    const curBad = !cur || cur.state !== 'solid';
-    const reached = Math.hypot(p.tx - p.x, p.tz - p.z) < this.step * 0.35;
+    // Time to walk off this tile + the bot's reaction delay.
+    const leaveAt = (this.step * 0.6) / (14 * botStick(ctx) * 0.66) + ctx.diff.lapse * 0.5;
+    const curOk = !!cur && (cur.state === 'solid' || (cur.state === 'breaking' && cur.t > leaveAt));
+    const tgt = this.tileAt(p.tx, p.tz);
+    const tgtFresh = !!tgt && tgt !== cur && tgt.state === 'solid';
     p.retarget -= dt;
-    // Re-pick when the timer lapses, we've arrived, or we're on a crumbling tile.
-    if (p.retarget <= 0 || reached || curBad) {
-      p.retarget = 0.25 + Math.random() * 0.2;
+    if (curOk && !tgtFresh) {
+      p.tx = cur!.x; p.tz = cur!.z; // wait it out in the middle of the tile
+    } else if (!tgtFresh || p.retarget <= 0) {
+      p.retarget = 0.15 + ctx.diff.lapse * 0.4 + Math.random() * 0.2;
       let best: Tile | null = null, bs = -Infinity;
       for (const t of this.tiles) {
         if (t.state !== 'solid' || t === cur) continue;
         const d = Math.hypot(t.x - p.x, t.z - p.z);
-        if (d > this.step * 1.9 || d < this.step * 0.5) continue; // one confident step away
-        const s = this.solidNeighbors(t) * 1.2         // prefer tiles with escape routes
-          + (1 - Math.hypot(t.x, t.z) / (this.ctx.halfSize * 1.7)) * 0.6 // slight centre bias
-          - d / this.step + Math.random() * 0.5;
+        if (d > this.step * 3.7) continue;
+        let crowd = 0;
+        for (const q of ctx.players) if (q !== p && !q.dead && Math.hypot(q.x - t.x, q.z - t.z) < this.step * 0.8) crowd++;
+        const s = this.solidNeighbors(t) * 2.0          // prefer tiles with escape routes
+          + (1 - Math.hypot(t.x, t.z) / (ctx.halfSize * 1.7)) * 0.6 // slight centre bias
+          - (d / this.step) * (d > this.step * 1.5 ? 2.4 : 1) // a jump is a last resort
+          - crowd * 2
+          + Math.random() * (0.5 + ctx.diff.err * 6);
         if (s > bs) { bs = s; best = t; }
       }
       if (best) { p.tx = best.x; p.tz = best.z; }
     }
-    botMove(this.ctx, p, p.tx, p.tz, dt);
-    // Hop to clear a wide gap toward the target.
-    if (p.grounded && Math.hypot(p.tx - p.x, p.tz - p.z) > this.step * 1.4 && Math.random() < dt * 4) this.doJump(p);
+    botMove(ctx, p, p.tx, p.tz, dt);
+    const dx = p.tx - p.x, dz = p.tz - p.z, L = Math.hypot(dx, dz);
+    if (L < this.step * 0.7) return;
+    if (p.grounded) {
+      // Hop when the stone just ahead on the way to the target is gone.
+      const ahead = this.tileAt(p.x + (dx / L) * this.step * 0.6, p.z + (dz / L) * this.step * 0.6);
+      if ((!ahead || ahead.state === 'gone') && Math.random() < dt * (2 + ctx.diff.cap * 6)) this.doJump(p);
+    } else if (p.airJumps > 0 && p.vy < 0 && L > this.step * 1.6 && this.leapT[p.index] <= 0) {
+      // Still a long way to the target at the top of the hop: leap, lined up on it.
+      p.face = { x: dx / L, z: dz / L };
+      this.doJump(p);
+    }
   }
 
   private tickTiles(dt: number) {

@@ -24,6 +24,15 @@ const ICE_SEGS = 16;
 const CLIMB_W = 12; // Avalanche Run corridor half-width
 const CLIMB_L = 62; // Avalanche Run slope half-length (keep in sync with client)
 const CLIMB_PACE = 0.7;
+// --- bot + pacing constants mirrored from the client (src/game/freeroam.ts,
+// games/breaktiles.ts, games/dodge.ts). Online bots play at the client's
+// "normal" difficulty: cap 0.66, lapse 0.38, err 0.18.
+const BOT_STICK = 0.85;        // was 0.66: bots walked at 57% of a human's pace
+const BOT_LAPSE = 0.38;
+const BOT_ERR = 0.18;
+const BREAK_CRACK = 2.0;       // Sinking Ship plank hold time (was 0.8 → matches over in ~4 s)
+const BREAK_INVULN = 1.6;      // respawn protection on the deck
+const LASER_HOP_SKILL = 0.55 + 0.66 * 0.4; // chance a bot commits to hopping a beam pass
 // Snowball Smash "SLIPPERY" sign cover (bottom middle). KEEP IN SYNC with client.
 const SIGN_Z = HALF * 0.55;
 const SIGN_HW = 4.6;
@@ -47,6 +56,8 @@ interface FPlayer {
   input: InputMsg;
   ackSeq: number;
   retarget: number; tx: number; tz: number;
+  outSeq: number; // knock-out order this match (0 = still in); splits ties at the end
+  hopDec: (boolean | undefined)[]; // laser bots: committed hop call per beam pass
 }
 
 interface Ent {
@@ -58,6 +69,7 @@ interface Ent {
   life: number; // <=0 handled per type; Infinity = persistent
   owner: number; // missiles
   rise: number; // targets
+  hitMask: number; // climb boulders: bit per player slot already knocked by this boulder
 }
 
 const PROJ = [
@@ -88,6 +100,7 @@ export class FreeSim {
   private decayT = 0;
   private beltT = 8;
   private ended = false;
+  private outCount = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
   private mech: OnlineGameDef['mechanic'];
   private mods: OnlineGameDef['mods'];
@@ -124,6 +137,7 @@ export class FreeSim {
       input: { seq: 0, ax: 0, ay: 0 },
       ackSeq: 0,
       retarget: 0, tx: 0, tz: 0,
+      outSeq: 0, hopDec: [],
     }));
     this.initMechanic();
   }
@@ -199,7 +213,7 @@ export class FreeSim {
 
   // --- helpers ----------------------------------------------------------------
   private addEnt(type: number, x: number, z: number, y: number, extra = 0): Ent {
-    const e: Ent = { id: this.nextId++, type, x, z, y, vx: 0, vz: 0, vy: 0, extra, life: Infinity, owner: -1, rise: 0 };
+    const e: Ent = { id: this.nextId++, type, x, z, y, vx: 0, vz: 0, vy: 0, extra, life: Infinity, owner: -1, rise: 0, hitMask: 0 };
     this.ents.set(e.id, e);
     return e;
   }
@@ -286,6 +300,7 @@ export class FreeSim {
 
     if (this.mech !== 'race') this.collide();
     this.tickMechanic(dt, prog);
+    for (const p of this.players) if (p.dead && !p.outSeq) p.outSeq = ++this.outCount;
     this.sendState();
     this.events = [];
 
@@ -552,8 +567,11 @@ export class FreeSim {
     // Boulders tumble down the slope; hits knock climbers back down.
     this.decayT -= dt;
     if (this.decayT <= 0) {
-      this.decayT = Math.max(volcano ? 1.0 : 0.55, (volcano ? 1.8 : 1.3) - prog * 0.6);
-      const e = this.addEnt(ET.LOG, (Math.random() - 0.5) * (CLIMB_W - 2) * 2, -(CLIMB_L + 4), 2, 2);
+      this.decayT = Math.max(volcano ? 0.8 : 0.45, (volcano ? 1.4 : 1.0) - prog * 0.5);
+      // Spread wider than the corridor and clamp, so the wall lanes get as many
+      // boulders as the middle (hugging a wall used to halve your hits).
+      const rx = Math.max(-(CLIMB_W - 1.5), Math.min(CLIMB_W - 1.5, (Math.random() - 0.5) * (CLIMB_W + 3) * 2));
+      const e = this.addEnt(ET.LOG, rx, -(CLIMB_L + 4), 2, 2);
       e.vz = 13 + prog * 7 + Math.random() * 5;
       // Volcano rocks tumble DIAGONALLY, bouncing between the walls.
       if (volcano) e.vx = (Math.random() < 0.5 ? -1 : 1) * (4 + Math.random() * 6);
@@ -566,11 +584,14 @@ export class FreeSim {
       if (e.x < -rw) { e.x = -rw; e.vx = Math.abs(e.vx); }
       if (e.x > rw) { e.x = rw; e.vx = -Math.abs(e.vx); }
       for (const p of this.players) {
-        if (p.dead || p.hitCd > 0) continue;
+        // One knock per boulder per climber (a slow boulder used to ride down
+        // with the climber it had just hit and knock them again every 0.7 s).
+        if (p.dead || p.hitCd > 0 || (e.hitMask & (1 << p.slot))) continue;
         if (Math.hypot(p.x - e.x, p.z - e.z) < HITBOX + 2.2) {
+          e.hitMask |= 1 << p.slot;
           p.hitCd = 0.7;
           p.vz += 30;
-          p.freezeT = Math.max(p.freezeT, 0.35);
+          p.freezeT = Math.max(p.freezeT, 0.55); // dazed long enough that dodging matters (was 0.35)
           this.events.push({ t: 'hit', slot: p.slot });
         }
       }
@@ -581,11 +602,11 @@ export class FreeSim {
     if (volcano) {
       this.throwT -= dt;
       if (this.throwT <= 0) {
-        this.throwT = 2.3 + Math.random() * 1.6;
+        this.throwT = 1.8 + Math.random() * 1.2;
         const alive = this.players.filter((p) => !p.dead);
         if (alive.length) {
           const closest = [...alive].sort((a, b) => a.z - b.z)[0];
-          const target = Math.random() < 0.5 ? closest : alive[Math.floor(Math.random() * alive.length)];
+          const target = Math.random() < 0.7 ? closest : alive[Math.floor(Math.random() * alive.length)];
           const big = Math.random() < 0.3;
           const r = big ? 4.5 : 3;
           const sx = Math.sin(Date.now() / 2000) * (CLIMB_W - 5);
@@ -747,7 +768,7 @@ export class FreeSim {
       const idx = this.tileIdx(n, p.x, p.z);
       if (idx >= 0 && this.tiles[idx] === 1) {
         this.tiles[idx] = 2;
-        this.crackT[idx] = respawnMode ? 0.55 : 0.8;
+        this.crackT[idx] = respawnMode ? 0.55 : BREAK_CRACK;
       }
     }
     // Ambient decay.
@@ -798,10 +819,12 @@ export class FreeSim {
       });
       const spot = safe[Math.floor(Math.random() * Math.min(8, safe.length))];
       this.loseLife(p, false);
+      if (!p.dead) p.invulnT = BREAK_INVULN;
       if (!p.dead && spot !== undefined) {
         const c = this.tileCenter(n, spot);
         p.x = c.x;
         p.z = c.z;
+        p.tx = c.x; p.tz = c.z; p.retarget = 0.3;
       }
     }
   }
@@ -999,19 +1022,34 @@ export class FreeSim {
     } else if (hz === 'lasers') {
       this.beams[0] += dt * (0.7 + prog * 0.8);
       this.beams[1] -= dt * (0.56 + prog * 0.64);
-      this.beams.forEach((angle) => {
+      const rates = [0.7 + prog * 0.8, -(0.56 + prog * 0.64)]; // beam turn rates (rad/s)
+      this.beams.forEach((angle, i) => {
         for (const p of this.players) {
-          if (p.dead || p.invulnT > 0 || p.y > 2.4 || p.hitCd > 0) continue;
+          if (p.dead) continue;
           const r = Math.hypot(p.x, p.z);
           if (r > HALF || r < 1) continue;
           let diff = Math.atan2(p.z, p.x) - -angle;
           while (diff > Math.PI) diff -= Math.PI * 2;
           while (diff < -Math.PI) diff += Math.PI * 2;
+          // Bots hop the beam (mirrors client dodge.ts): one committed call per
+          // pass, then a jump timed so the beam goes by underneath.
+          if (p.socketId === null && p.freezeT <= 0) {
+            const halfWidth = Math.asin(Math.min(1, 1.8 / r));
+            const eta = (-diff * Math.sign(rates[i]) - halfWidth) / Math.abs(rates[i]);
+            if (eta > 0.8 || eta < -0.3) p.hopDec[i] = undefined;
+            else {
+              if (p.hopDec[i] === undefined) p.hopDec[i] = Math.random() < LASER_HOP_SKILL;
+              if (p.hopDec[i] && p.y <= 0 && p.vy === 0 && eta < 0.24) p.vy = JUMP_V;
+            }
+          }
+          if (p.invulnT > 0 || p.y > 2.4 || p.hitCd > 0) continue;
           if (Math.abs(diff) > Math.PI / 2) continue;
           if (Math.abs(Math.sin(diff)) * r < 1.5) {
             p.hitCd = 0.8;
             if (p.shieldT > 0) { p.shieldT = 0; continue; }
-            this.loseLife(p);
+            // A zap costs a life where you stand (as offline). It used to
+            // teleport the player to the hub, where the beams cannot be hopped.
+            this.loseLife(p, false);
           }
         }
       });
@@ -1051,13 +1089,72 @@ export class FreeSim {
   }
 
   // --- bots -----------------------------------------------------------------
+  /**
+   * Sinking Ship bot (mirrors client breaktiles.ts moveBot): stand on a plank
+   * until it is about to give way, then step to the fresh neighbour with the
+   * most fresh planks around it, hopping a one-plank hole when needed.
+   */
+  private botBreak(p: FPlayer, dt: number) {
+    if (!this.tiles || !this.crackT) return;
+    const n = BREAK_N, step = (HALF * 2) / n, tiles = this.tiles;
+    p.retarget -= dt;
+    if (p.cd <= 0 && Math.random() < dt * 0.25) p.input.ult = true;
+    const fresh = (gx: number, gy: number) => gx >= 0 && gy >= 0 && gx < n && gy < n && tiles[gy * n + gx] === 1;
+    const cur = this.tileIdx(n, p.x, p.z);
+    // ~0.8 s to get off a plank from a standstill + the bot's reaction delay.
+    const leaveAt = 6.4 / (BASE_SPEED * BOT_STICK * 0.665) + BOT_LAPSE * 0.6;
+    const curOk = cur >= 0 && (tiles[cur] === 1 || (tiles[cur] === 2 && this.crackT[cur] > leaveAt));
+    if (curOk) {
+      const c = this.tileCenter(n, cur);
+      p.tx = c.x; p.tz = c.z;
+    } else {
+      const tgt = this.tileIdx(n, p.tx, p.tz);
+      const tgtOk = tgt >= 0 && tgt !== cur && (tiles[tgt] === 1 || (tiles[tgt] === 2 && this.crackT[tgt] > 0.5));
+      if (!tgtOk || p.retarget <= 0) {
+        p.retarget = 0.25 + BOT_LAPSE * 0.5 + Math.random() * 0.3;
+        let best = -1, bs = -Infinity, near = -1, nd = Infinity;
+        for (let i = 0; i < tiles.length; i++) {
+          if (i === cur || tiles[i] === 0) continue;
+          const c = this.tileCenter(n, i);
+          const d = Math.hypot(c.x - p.x, c.z - p.z);
+          if (d < nd) { nd = d; near = i; }
+          if (tiles[i] !== 1 || d > step * 3.2) continue;
+          const gx = i % n, gy = Math.floor(i / n);
+          let nb = 0;
+          if (fresh(gx + 1, gy)) nb++;
+          if (fresh(gx - 1, gy)) nb++;
+          if (fresh(gx, gy + 1)) nb++;
+          if (fresh(gx, gy - 1)) nb++;
+          let crowd = 0;
+          for (const q of this.players) if (q !== p && !q.dead && Math.hypot(q.x - c.x, q.z - c.z) < step * 0.8) crowd++;
+          const diagonal = cur >= 0 && gx !== cur % n && gy !== Math.floor(cur / n);
+          const sc = nb * 0.7 - (d / step) * 1.4 - (diagonal ? 1.2 : 0) - (Math.hypot(c.x, c.z) / HALF) * 0.8
+            - crowd * 1.5 + Math.random() * (0.3 + BOT_ERR * 3);
+          if (sc > bs) { bs = sc; best = i; }
+        }
+        const pick = best >= 0 ? best : near;
+        if (pick >= 0) { const c = this.tileCenter(n, pick); p.tx = c.x; p.tz = c.z; }
+      }
+    }
+    this.steer(p);
+    // Hop a hole (or a plank about to go) between the bot and its target.
+    const dx = p.tx - p.x, dz = p.tz - p.z, L = Math.hypot(dx, dz);
+    if (p.y <= 0 && p.vy === 0 && p.freezeT <= 0 && L > step * 0.7) {
+      const ahead = this.tileIdx(n, p.x + (dx / L) * step * 0.55, p.z + (dz / L) * step * 0.55);
+      const gone = ahead < 0 || tiles[ahead] === 0 || (tiles[ahead] === 2 && this.crackT[ahead] < 0.25);
+      if (gone && Math.random() < dt * 9) p.vy = JUMP_V;
+    }
+  }
+
   private botThink(p: FPlayer, dt: number) {
+    if (this.mech === 'breaktiles') return this.botBreak(p, dt);
     p.retarget -= dt;
     if (p.retarget > 0) {
       this.steer(p);
       return;
     }
-    p.retarget = 0.4 + Math.random() * 0.4;
+    // Climb bots re-read the boulders at the client's normal-bot rate (lapse..2x lapse).
+    p.retarget = this.mech === 'climb' ? BOT_LAPSE * (1 + Math.random()) : 0.4 + Math.random() * 0.4;
     if (p.cd <= 0 && Math.random() < 0.15) p.input.ult = true;
 
     if (this.mech === 'collect') {
@@ -1081,22 +1178,6 @@ export class FreeSim {
     } else if (this.mech === 'paint') {
       p.tx = (Math.random() - 0.5) * HALF * 1.8;
       p.tz = (Math.random() - 0.5) * HALF * 1.8;
-    } else if (this.mech === 'breaktiles') {
-      if (this.tiles) {
-        let best = -1, bs = -1;
-        for (let t = 0; t < 14; t++) {
-          const i = Math.floor(Math.random() * this.tiles.length);
-          if (this.tiles[i] !== 1) continue;
-          const c = this.tileCenter(BREAK_N, i);
-          const s = 1 - Math.hypot(c.x, c.z) / (HALF * 1.5) + (1 - Math.hypot(c.x - p.x, c.z - p.z) / (HALF * 2));
-          if (s > bs) { bs = s; best = i; }
-        }
-        if (best >= 0) {
-          const c = this.tileCenter(BREAK_N, best);
-          p.tx = c.x;
-          p.tz = c.z;
-        }
-      }
     } else if (this.mech === 'throwfight') {
       if (!p.held) {
         let best: Ent | null = null, bd = 1e9;
@@ -1145,16 +1226,55 @@ export class FreeSim {
         p.tz = t ? t.z : 0;
       }
     } else if (this.mech === 'climb') {
-      let dodge = 0;
+      // Climb straight up; sidestep only the soonest boulder or guardian
+      // fireball that is on a collision course and can still be cleared in
+      // time (mirrors client climb.ts).
+      const reachRate = this.mods.volcano ? 9 : 5; // sideways ground covered per second
+      const rw = CLIMB_W - 1.5;
+      let dodge = 0, soonest = Infinity;
+      const consider = (x: number, z: number, vx: number, vz: number, rad: number, t0: number) => {
+        const dz = p.z - 6 * t0 - z; // t0 = s until it lands (fireballs in the air)
+        if (dz < -rad || dz > 30) return;
+        const t = t0 + Math.max(0, dz) / (vz + 6);
+        if (t >= soonest) return;
+        let rx = x + vx * (t - t0);
+        if (rx > rw) rx = 2 * rw - rx; else if (rx < -rw) rx = -2 * rw - rx;
+        const gap = p.x - rx;
+        const need = rad - Math.abs(gap);
+        if (need <= 0) return;
+        soonest = t;
+        dodge = 0;
+        if (need < reachRate * t) {
+          const side = gap >= 0 ? 1 : -1;
+          dodge = side * (need + 2);
+          if (Math.abs(p.x + dodge) > CLIMB_W - 2) dodge = -side * (rad + Math.abs(gap) + 2);
+          if (Math.abs(dodge) > reachRate * t + 2) dodge = 0;
+        }
+      };
       for (const e of this.ents.values()) {
-        if (e.type !== ET.LOG) continue;
-        if (e.z < p.z && p.z - e.z < 14 && Math.abs(e.x - p.x) < 5) {
-          dodge = e.x > p.x ? -7 : 7;
-          break;
+        if (e.type === ET.LOG) consider(e.x, e.z, e.vx, e.vz, HITBOX + 2.8, 0);
+        else if (e.type === ET.MISSILE) {
+          const big = (e.extra & 4) !== 0;
+          const r = big ? 4.5 : 3, ground = r * 0.7, rad = HITBOX + r * 0.8 + 0.8;
+          if (e.y > ground + 0.05) {
+            const tl = (e.vy + Math.sqrt(e.vy * e.vy + 60 * (e.y - ground))) / 30;
+            consider(e.x + e.vx * tl, e.z + e.vz * tl, 0, 9 + (big ? 3 : 0), rad, tl);
+          } else consider(e.x, e.z, e.vx, e.vz, rad, 0);
         }
       }
-      p.tx = Math.max(-CLIMB_W + 3, Math.min(CLIMB_W - 3, p.x + dodge + (Math.random() - 0.5) * 3));
+      p.tx = Math.max(-CLIMB_W + 2, Math.min(CLIMB_W - 2, p.x + dodge * 1.6 + (Math.random() - 0.5) * BOT_ERR * 8));
       p.tz = p.z - 12;
+      if (dodge !== 0) {
+        p.tz = p.z - 4; // commit to the sidestep and look again soon
+        p.retarget = Math.min(p.retarget, 0.12 + BOT_LAPSE * 0.5);
+      }
+    } else if (this.mods.hz === 'lasers') {
+      // Laser Dodge: hold a ring in the outer half (a beam crawls near the hub
+      // and a hop cannot outlast it there) and shuffle along it.
+      const a = Math.atan2(p.z, p.x) + (Math.random() - 0.5) * 1.2;
+      const r = HALF * (0.55 + Math.random() * 0.25);
+      p.tx = Math.cos(a) * r;
+      p.tz = Math.sin(a) * r;
     } else {
       // dodge: drift near center
       p.tx = (Math.random() - 0.5) * HALF * 0.5;
@@ -1166,8 +1286,12 @@ export class FreeSim {
   private steer(p: FPlayer) {
     const dx = p.tx - p.x, dz = p.tz - p.z;
     const L = Math.hypot(dx, dz) || 1;
-    p.input.ax = (dx / L) * 0.66;
-    p.input.ay = (dz / L) * 0.66;
+    // On the spot already: stand still instead of jittering across it.
+    // The climb is a foot race: bots there run at a human's full pace (they still lose
+    // height to every sidestep, so a player who only holds UP wins about half the time).
+    const k = L < 0.6 ? 0 : this.mech === 'climb' ? 1 : BOT_STICK;
+    p.input.ax = (dx / L) * k;
+    p.input.ay = (dz / L) * k;
   }
 
   // --- state / end -------------------------------------------------------------
@@ -1239,9 +1363,12 @@ export class FreeSim {
     const label = this.snow ? 'hits' : this.mech === 'throwfight' ? 'HP' : this.mech === 'climb' ? 'm' : scoreBased ? 'pts' : 'lives';
     const shown = (p: FPlayer) =>
       this.mech === 'race' ? p.lap * WPS + p.wp : scoreBased ? Math.round(p.score) : Math.max(Math.round(p.lives), 0);
-    const tie = tieOrder(this.players.length); // exact ties: random, not lowest seat
+    // Equal scores are split by who was knocked out LATER; an exact tie after
+    // that is random, never the lowest seat.
+    const tie = tieOrder(this.players.length);
+    const outOrder = (p: FPlayer) => (p.dead ? p.outSeq : 1e9);
     const ranking = [...this.players]
-      .sort((a, b) => value(b) - value(a) || tie[a.slot] - tie[b.slot])
+      .sort((a, b) => value(b) - value(a) || outOrder(b) - outOrder(a) || tie[a.slot] - tie[b.slot])
       .map((p) => ({
         slot: p.slot,
         name: p.name,

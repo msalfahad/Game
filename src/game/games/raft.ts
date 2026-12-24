@@ -629,7 +629,10 @@ export class RaftGame implements GameModule {
     if (won) { SFX.win(); this.ctx.fx.banner('🏁 YOU MADE IT!', '#7CF07C'); }
     else { SFX.fall(); this.ctx.fx.banner('🚣 WIPEOUT!', '#FF4D4D'); }
     const ctx = this.ctx;
-    const ranked = rankBy(ctx, (p) => this.strokes[p.index] + (p.you ? (won ? 1e7 : 0) : 0));
+    // The raft is co-op: reach the flag and the paddler tops the board; wipe
+    // out and they do not (a failed run used to show "YOU WIN" because the
+    // human always has the most strokes).
+    const ranked = rankBy(ctx, (p) => this.strokes[p.index] + (p.you ? (won ? 1e7 : -1e7) : 0));
     ctx.players.forEach((p) => { (p as any)._res = won ? '🏁 Made it' : 'Wiped out'; });
     ctx.finish(ranked, sub);
   }

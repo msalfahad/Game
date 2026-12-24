@@ -360,11 +360,12 @@ export class DodgeBrawlGame implements GameModule {
     // that team can grab it and throw back) — whether it's a whiffed grace-hit or
     // a real one.
     const home = this.sign(this.teamOf(p));
+    const thrower = b.thrower; // capture BEFORE clearing (the hit used to be credited to slot -1)
     b.state = 'loose'; b.holder = -1; b.thrower = -1; b.power = false;
     b.x = p.x + home * 1.4; b.z = p.z + (Math.random() - 0.5) * 2;
     b.vx = home * (7 + Math.random() * 4); b.vz = (Math.random() - 0.5) * 7; // bounce into our half
     if (p.invulnT > 0 || this.startGrace > 0) return; // no life lost during grace / i-frames
-    this.hits[b.thrower] = (this.hits[b.thrower] ?? 0) + 1;
+    if (thrower >= 0) this.hits[thrower] = (this.hits[thrower] ?? 0) + 1;
     p.vx += (ix / L) * 6; p.vz += (iz / L) * 6; // knocked back along the throw
     this.loseLife(p, false);
   }
@@ -419,10 +420,13 @@ export class DodgeBrawlGame implements GameModule {
       if (this.botAct[i] <= 0) {
         this.botAct[i] = 0.6 + Math.random() * 0.9;
         // Better bots throw power more and aim truer (handled by lead in doThrow).
-        this.doThrow(p, Math.random() < 0.35 + this.ctx.diff.cap * 0.4);
+        this.doThrow(p, Math.random() < 0.15 + this.ctx.diff.cap * 0.4);
       }
-    } else if (threat && Math.random() < 0.02 + this.ctx.diff.cap * 0.05) {
-      // Occasionally attempt a catch.
+    } else if (threat && Math.random() < dt * (0.25 + (this.ctx.diff.cap - 0.5) * 2.2) * (threat.power ? 0.5 : 1)) {
+      // Occasionally attempt a catch. The roll is per SECOND (it was per frame:
+      // ~78% of throws were caught at 60 fps, 53% at 30 fps, and every catch
+      // costs the thrower a life). Now about 10 / 22 / 33 / 41 % by difficulty,
+      // half that against a power throw.
       this.doCatch(p);
       p.tx = p.x; p.tz = p.z;
     } else if (threat) {

@@ -27,6 +27,15 @@ import { SprintGame } from './sprint';
 // Mechanic factory: every entry in the catalog resolves to one of these
 // modules, flavored by the game's family theme + mods.
 export function makeGame(def: GameDef): GameModule {
+  const g = build(def);
+  // Balance-harness hook: lets the headless match driver read live game state
+  // (tiles, beams, players) so scripted players can actually play. Only set in
+  // builds made with VITE_BALANCE_HOOK=1; inert in every normal build.
+  if (import.meta.env.VITE_BALANCE_HOOK) (globalThis as any).__baGame = g;
+  return g;
+}
+
+function build(def: GameDef): GameModule {
   switch (def.mechanic) {
     case 'goal': return new HockeyGame();
     case 'icepush': return new IcePushGame();
