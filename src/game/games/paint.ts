@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { tileGeo } from '../art/objects';
 import type { GameModule, MatchContext } from '../context';
 import { setupRoster, localMove, botMove, collidePlayers, tickRoster, localJump, rankBy } from '../freeroam';
 import { matchTime } from '../../core/tuning';
@@ -33,9 +34,11 @@ export class PaintGame implements GameModule {
     ctx.world.floorMesh.visible = false;
     for (let gy = 0; gy < PN; gy++) {
       for (let gx = 0; gx < PN; gx++) {
+        // Bevelled glass tile (same footprint and height as the old box); the
+        // vertex shading multiplies whatever colour a player paints it.
         const m = new THREE.Mesh(
-          new THREE.BoxGeometry(step * 0.94, 0.6, step * 0.94),
-          new THREE.MeshStandardMaterial({ color: 0x333a5c, roughness: 0.8 }),
+          tileGeo(step * 0.94, 0.6, step * 0.94),
+          new THREE.MeshStandardMaterial({ color: (gx + gy) % 2 ? 0x333a5c : 0x2a3152, roughness: 0.7, vertexColors: true }),
         );
         m.position.set(-half + step * (gx + 0.5), 0.3, -half + step * (gy + 0.5));
         m.receiveShadow = true;

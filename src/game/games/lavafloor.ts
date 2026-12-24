@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { floorTileMaterial, tileGeo } from '../art/objects';
 import type { GameModule, MatchContext } from '../context';
 import type { Player } from '../player';
 import { setupRoster, localMove, botMove, botStick, collidePlayers, tickRoster, rankBy } from '../freeroam';
@@ -116,13 +117,18 @@ export class LavaFloorGame implements GameModule {
   private buildTiles() {
     const scene = this.ctx.scene, half = this.ctx.halfSize;
     this.tiles = [];
-    const geo = new THREE.BoxGeometry(this.step * 0.92, 1.4, this.step * 0.92);
+    // Bevelled basalt slabs carrying the Inferno floor picture (same footprint
+    // and height as the plain boxes they replace). Lifted toward a warm
+    // mid-tone so a standing tile is unmistakable against the lava glow.
+    const geo = tileGeo(this.step * 0.92, 1.4, this.step * 0.92);
+    const floorMap = (this.ctx.world.floorMesh.material as THREE.MeshStandardMaterial).map ?? null;
     for (let gy = 0; gy < N; gy++) {
       for (let gx = 0; gx < N; gx++) {
         const shade = (gx + gy) % 2;
-        const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
-          color: shade ? 0x8c7a63 : 0x9c8a72, roughness: 0.95, emissive: 0x3a1c08, emissiveIntensity: 0.15,
+        const m = new THREE.Mesh(geo, floorTileMaterial(floorMap, {
+          color: floorMap ? 0xffffff : (shade ? 0x8c7a63 : 0x9c8a72), roughness: 0.95, emissive: 0x3a1c08, emissiveIntensity: 0.15,
         }));
+        if (floorMap) (m.material as THREE.MeshStandardMaterial).color.setRGB(shade ? 1.5 : 1.75, shade ? 1.35 : 1.55, shade ? 1.25 : 1.4);
         const x = -half + this.step * (gx + 0.5);
         const z = -half + this.step * (gy + 0.5);
         m.position.set(x, TILE_TOP - 0.7, z);
