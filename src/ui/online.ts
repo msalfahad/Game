@@ -7,6 +7,8 @@ import type {
   MatchStartMsg, ReactionShowMsg, RematchUpdateMsg, SeriesEndMsg, SeriesNextMsg,
 } from '../net/protocol';
 import { show, hideScreens } from './screens';
+import { store } from '../core/storage';
+import { SFX } from '../core/audio';
 
 // Clickable between-game reactions.
 const REACTIONS = ['GG', 'EZ', '😂', '😢', '👍'];
@@ -337,11 +339,31 @@ export function buildOnlineScreens(h: OnlineHooks) {
     stopCountdown();
     hideOnlineScreens();
     hideScreens();
+    liveMatch = true;
     hooks.onMatchStart(m);
   };
   net.cb.onDisconnect = () => {
-    setErr('Disconnected from server.');
-    showOnline('scrOnlineHome');
+    // A connect attempt that has not signed in yet retries by itself.
+    if (!net.socket || !net.me) return;
+    const wasOnline = onlineFlowActive();
+    // Drop the dead socket completely. The server has already removed this
+    // player from its queue / room / series, so there is nothing to resume —
+    // and the next PLAY ONLINE must sign in again BEFORE it may queue (a
+    // queue request sent on a half-reconnected socket was silently ignored,
+    // which left "Waiting for players…" on screen forever).
+    const dead = net.socket;
+    net.socket = null;
+    net.me = null;
+    try { dead.close(); } catch { /* already closed */ }
+    if (queueTick) { clearInterval(queueTick); queueTick = null; }
+    stopCountdown();
+    liveMatch = false;
+    // Playing offline or sitting on the title: nothing of the player's to interrupt.
+    if (!wasOnline) return;
+    hooks.stopMatch?.(); // stop the 3D match + HUD instead of leaving a zombie running
+    SFX.playMusic('menu');
+    show('scrTitle');
+    notice('📡 Connection lost — the online game was stopped. Tap PLAY ONLINE to reconnect.');
   };
 }
 
@@ -385,7 +407,7 @@ async function shareInvite(code: string) {
   } catch { /* user dismissed the sheet — fall through to copy */ }
   try {
     await navigator.clipboard.writeText(`${text} ${url}`);
-    titleBanner('📋 Invite link copied — paste it in WhatsApp / any chat!');
+    notice('📋 Invite link copied — paste it in WhatsApp / any chat!', 'ok');
   } catch {
     window.open(`https://wa.me/?text=${encodeURIComponent(`${text} ${url}`)}`, '_blank');
   }
@@ -403,6 +425,9 @@ export function offerInviteJoin() {
   d.onclick = () => { d.remove(); enterOnline(code); };
   const title = document.getElementById('scrTitle')!;
   title.insertBefore(d, title.querySelector('button'));
+  // Read (and remember) a ?server= from the link BEFORE the query is stripped,
+  // otherwise the invited friend is asked to type a server URL.
+  resolveServerUrl();
   history.replaceState(null, '', location.pathname); // don't re-offer after reload
 }
 
@@ -450,8 +475,8 @@ export async function enterOnline(joinCode?: string) {
   } catch (e) {
     show('scrTitle');
     if ((e as Error).message !== 'cancelled') {
-      localStorage.removeItem('ba-server');
-      titleBanner(
+      store.remove('ba-server');
+      notice(
         '🌐 Online is unavailable right now (the game server did not answer). ' +
         'PLAY OFFLINE works — or try online again in a minute.',
       );
@@ -463,19 +488,26 @@ export async function enterOnline(joinCode?: string) {
   }
 }
 
-/** Dismissable notice on the title screen (replaces blocking alert()s). */
-function titleBanner(text: string) {
+/**
+ * Dismissable notice (replaces blocking alert()s). It floats above whichever
+ * screen is showing — it used to be inserted into the title screen, so a
+ * notice raised on the party screen ("invite link copied") was never seen.
+ */
+function notice(text: string, kind: 'warn' | 'ok' = 'warn') {
   document.getElementById('titleBanner')?.remove();
   const d = document.createElement('div');
   d.id = 'titleBanner';
+  d.setAttribute('role', 'status');
   d.style.cssText =
-    'margin:4px auto 0;max-width:420px;background:rgba(170,40,50,.92);color:#fff;' +
-    'border-radius:12px;padding:10px 14px;font-size:13px;font-weight:700;line-height:1.35;cursor:pointer';
+    'position:fixed;left:50%;top:max(10px,env(safe-area-inset-top));transform:translateX(-50%);z-index:46;' +
+    'width:max-content;max-width:min(420px,92vw);box-sizing:border-box;color:#fff;text-align:center;' +
+    `background:${kind === 'ok' ? 'rgba(24,130,78,.96)' : 'rgba(170,40,50,.96)'};` +
+    'border-radius:12px;padding:10px 14px;font-size:13px;font-weight:700;line-height:1.35;cursor:pointer;' +
+    'box-shadow:0 6px 18px rgba(0,0,0,.45)';
   d.textContent = text;
   d.onclick = () => d.remove();
-  const title = document.getElementById('scrTitle')!;
-  title.insertBefore(d, title.children[1] ?? null);
-  setTimeout(() => d.remove(), 12000);
+  document.body.appendChild(d);
+  setTimeout(() => d.remove(), kind === 'ok' ? 5000 : 12000);
 }
 
 function refreshWho() {
