@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { clone as skeletonClone } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { buildRig, type Rig } from './charanim';
+import { keepAlive } from '../core/gpu';
 
 // Real 3D hero models (Higgsfield/Meshy rigged GLBs in public/models/<key>.glb).
 // Loaded once per hero and cloned per player (SkeletonUtils handles the rig).
@@ -58,6 +59,8 @@ function loadGltf(key: string, cb: (l: Loaded | null) => void) {
         gltf.scene.traverse((o: any) => { if (o.isMesh) { meshes++; mats.add(o.material?.type); } });
         console.log(`[char3d] ${key} loaded: meshes=${meshes} mats=${[...mats].join(',')} clips=${gltf.animations.length}`);
       }
+      // Cached master shared by every clone: must survive the per-match GPU sweep.
+      keepAlive(gltf.scene);
       done({ scene: gltf.scene as unknown as THREE.Group, clips: gltf.animations });
     },
     undefined,
@@ -94,6 +97,11 @@ function normalizeMaterials(root: THREE.Object3D) {
       s.needsUpdate = true;
     }
   });
+}
+
+/** Start downloading a hero's model now (no-op if cached or already loading). */
+export function preloadCharModel(key: string) {
+  if (hasCharModel(key)) loadGltf(key, () => {});
 }
 
 export interface CharInstance {

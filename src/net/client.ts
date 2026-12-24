@@ -1,4 +1,5 @@
 import { io, type Socket } from 'socket.io-client';
+import { preloadCharModel } from '../game/char3d';
 import type {
   InputMsg, MatchEndMsg, MatchStartMsg, QueueUpdateMsg, ReactionShowMsg, RematchUpdateMsg,
   RoomUpdateMsg, SeriesEndMsg, SeriesNextMsg, StateMsg, WelcomeMsg,
@@ -105,7 +106,12 @@ export class Net {
       socket.on('match:start', (m: MatchStartMsg) => this.cb.onMatchStart?.(m));
       socket.on('state', (m: StateMsg) => this.cb.onState?.(m));
       socket.on('match:end', (m: MatchEndMsg) => this.cb.onMatchEnd?.(m));
-      socket.on('series:next', (m: SeriesNextMsg) => this.cb.onSeriesNext?.(m));
+      socket.on('series:next', (m: SeriesNextMsg) => {
+        // The countdown before each game is free loading time: fetch the four
+        // heroes' models now instead of when the match is already running.
+        for (const p of m.players ?? []) preloadCharModel(p.heroKey);
+        this.cb.onSeriesNext?.(m);
+      });
       socket.on('series:end', (m: SeriesEndMsg) => this.cb.onSeriesEnd?.(m));
       socket.on('reaction:show', (m: ReactionShowMsg) => this.cb.onReaction?.(m));
       socket.on('rematch:update', (m: RematchUpdateMsg) => this.cb.onRematch?.(m));

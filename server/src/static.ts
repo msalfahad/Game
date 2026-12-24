@@ -1,6 +1,8 @@
 import { createReadStream, statSync, type Stats } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
-import { createGzip } from 'node:zlib';
+import { gzip } from 'node:zlib';
+import { promisify } from 'node:util';
 import type { Request, Response, NextFunction } from 'express';
 
 // Static-file helpers for the built client (no extra dependencies):
@@ -8,9 +10,10 @@ import type { Request, Response, NextFunction } from 'express';
 //    points (index.html, sw.js, manifest) are always revalidated; everything
 //    else (models, art, voices — stable names, no hash) is cached for a day.
 //  - compressedStatic: serves the `.br` / `.gz` twin that the client build
-//    writes next to each compressible file (vite.config.ts), and gzips on the
-//    fly when a build has no twins. Range requests and already-compressed
-//    media fall through to express.static.
+//    writes next to each text file (vite.config.ts). Compressible files
+//    without a twin (the hero .glb models, or a build made without the
+//    plugin) are gzipped once and kept in memory. Range requests and
+//    already-compressed media fall through to express.static.
 
 const TYPES: Record<string, string> = {
   '.js': 'text/javascript; charset=utf-8',
@@ -46,6 +49,33 @@ function stat(path: string): Stats | null {
   } catch {
     return null;
   }
+}
+
+const gzipAsync = promisify(gzip);
+// Gzipped copies of files that have no precompressed twin, keyed by path and
+// validated by size + mtime. Bounded, so it can never grow past a few MB.
+const MEMO_MAX_BYTES = 24 * 1024 * 1024;
+const memo = new Map<string, { tag: string; buf: Promise<Buffer>; bytes: number }>();
+let memoBytes = 0;
+function gzipped(file: string, st: Stats): Promise<Buffer> {
+  const tag = `${st.size}-${st.mtimeMs}`;
+  const hit = memo.get(file);
+  if (hit && hit.tag === tag) return hit.buf;
+  if (hit) { memoBytes -= hit.bytes; memo.delete(file); }
+  const entry = { tag, bytes: 0, buf: readFile(file).then((raw) => gzipAsync(raw, { level: 6 })) };
+  memo.set(file, entry);
+  entry.buf.then((b) => {
+    entry.bytes = b.length;
+    memoBytes += b.length;
+    // Evict oldest entries first (Map keeps insertion order).
+    for (const [k, v] of memo) {
+      if (memoBytes <= MEMO_MAX_BYTES) break;
+      if (v === entry) continue;
+      memoBytes -= v.bytes;
+      memo.delete(k);
+    }
+  }).catch(() => { if (memo.get(file) === entry) memo.delete(file); });
+  return entry.buf;
 }
 
 const etagOf = (st: Stats, enc: string) => `W/"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}${enc ? '-' + enc : ''}"`;
@@ -84,10 +114,19 @@ export function compressedStatic(root: string) {
       res.status(304).end();
       return;
     }
+    const clearHeaders = () => {
+      for (const h of ['Content-Encoding', 'Content-Length', 'Content-Type', 'ETag', 'Last-Modified', 'Vary']) res.removeHeader(h);
+    };
     if (enc) res.setHeader('Content-Encoding', enc);
+    if (onTheFly) {
+      gzipped(file, st).then((buf) => {
+        res.setHeader('Content-Length', buf.length);
+        res.end(req.method === 'HEAD' ? undefined : buf);
+      }).catch(() => { clearHeaders(); next(); });
+      return;
+    }
     const pre = br ?? gz;
-    if (pre) res.setHeader('Content-Length', pre.size);
-    else if (!onTheFly) res.setHeader('Content-Length', st.size);
+    res.setHeader('Content-Length', pre ? pre.size : st.size);
     if (req.method === 'HEAD') {
       res.end();
       return;
@@ -95,10 +134,9 @@ export function compressedStatic(root: string) {
     const src = createReadStream(pre ? file + (br ? '.br' : '.gz') : file);
     src.on('error', () => {
       if (res.headersSent) { res.destroy(); return; }
-      for (const h of ['Content-Encoding', 'Content-Length', 'Content-Type', 'ETag', 'Last-Modified']) res.removeHeader(h);
+      clearHeaders();
       next();
     });
-    if (onTheFly) src.pipe(createGzip({ level: 6 })).pipe(res);
-    else src.pipe(res);
+    src.pipe(res);
   };
 }
