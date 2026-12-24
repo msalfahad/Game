@@ -198,6 +198,13 @@ button.daily.done { background: linear-gradient(180deg, #3DBE6C, #25894A); box-s
 html.tv #quit, html.tv #mute, html.tv #abilityHint, html.tv #stickBase, html.tv #stickKnob { display: none !important; }
 html.tv { cursor: default; }
 
+/* Title-screen entry (#tvBtn). On wide screens it is a normal button in the
+   column. On phones the title column is already full height, so there it is a
+   small corner chip (where apps put their "cast" button) and costs no height. */
+@media (max-width: 819px), (max-height: 699px) {
+  #tvBtn { position: absolute; top: 8px; right: 8px; width: auto; max-width: none; font-size: 11px; padding: 7px 10px; border-radius: 12px; box-shadow: 0 3px 0 #0E9CB2; z-index: 1; }
+}
+
 /* In-match HUD: names on the score cards, everything ~2.3x. Clock moves to the
    top-right corner and the objective to the bottom so the arena stays clear. */
 html.tv #hudHeads { top: 2.4vh; gap: 1.2vw; }
@@ -236,7 +243,8 @@ html.tv #taunt { top: 24%; font-size: 3.2vh; max-width: 60vw; padding: 1.4vh 2.2
 .tvCardName, .tvScoreName { font-family: 'Bungee', system-ui, sans-serif; font-size: 2.7vh; line-height: 1.1; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; align-self: end; }
 .tvCardHero { font-size: 2.3vh; font-weight: 800; opacity: .85; align-self: start; }
 .tvScoreWins { font-family: 'Bungee', system-ui, sans-serif; font-size: 4.2vh; color: var(--gold); line-height: 1; align-self: start; }
-.tvScore > .tvCardHero { align-self: center; }
+.tvScore.team { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .5vh; width: 30vw; text-align: center; }
+.tvScore.team > *, .tvOverRow > .tvCardHero { align-self: center; }
 .tvNotice { font-size: 2.4vh; font-weight: 800; color: var(--gold); text-align: center; min-height: 0; }
 .tvStatus { font-family: 'Bungee', system-ui, sans-serif; font-size: 3.6vh; color: var(--aqua); text-align: center; line-height: 1.15; }
 .tvHint { font-size: 2.4vh; font-weight: 800; opacity: .85; text-align: center; max-width: 90vw; }
@@ -261,6 +269,7 @@ html.tv #taunt { top: 24%; font-size: 3.2vh; max-width: 60vw; padding: 1.4vh 2.2
 #tvGesture, #tvMuted { position: fixed; z-index: 50; pointer-events: none; font-weight: 900; font-size: 2.4vh; background: rgba(13, 16, 38, .88); border: .3vh solid var(--gold); color: var(--gold); border-radius: 1.6vh; padding: 1vh 1.8vw; }
 #tvGesture { right: 2vw; bottom: 2vh; animation: pulse 1s infinite alternate; }
 #tvMuted { left: 2vw; top: 10vh; }
+html.tvMatch #tvGesture { right: auto; bottom: auto; left: 2vw; top: 17vh; }
 #tvPops { position: fixed; inset: 0; z-index: 45; pointer-events: none; overflow: hidden; }
 .tvPop { position: absolute; bottom: 18%; font-family: 'Bungee', system-ui, sans-serif; font-size: 7vh; color: #fff; text-shadow: 0 .5vh 1vh rgba(0, 0, 0, .7); white-space: nowrap; transition: transform 2.2s ease-out, opacity 2.2s ease-out; }
 .tvPop.go { transform: translateY(-45vh); opacity: 0; }

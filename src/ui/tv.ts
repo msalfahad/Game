@@ -44,7 +44,8 @@ export function isTvMode(): boolean {
 /** True when the page address asks for TV mode (?tv=1, or ?tv=CODE to attach to a phone-made room). */
 export function tvParam(): string | null {
   const v = new URLSearchParams(location.search).get('tv');
-  return v === null ? null : v.trim().toUpperCase() || '1';
+  if (v === null || /^(0|off|false|no)$/i.test(v.trim())) return null;
+  return v.trim().toUpperCase() || '1';
 }
 
 const TEAM_NAMES = ['TEAM BLUE', 'TEAM RED'];
@@ -59,6 +60,8 @@ let wantCode = ''; // ?tv=CODE: a phone-made room to attach to
 let qrFor = '';
 let notice = ''; // one-off line above the status ("Everyone left — here is a new code")
 let inLobby = false;
+let watching = false; // a series is on screen (intermission, match or series end)
+let lostWhileWatching = false;
 let seriesPlayers: SeriesNextMsg['players'] = [];
 let countdownTimer: ReturnType<typeof setInterval> | null = null;
 let wakeLock: { release?: () => Promise<void> } | null = null;
@@ -80,6 +83,8 @@ function showTv(id: string | null) {
   hideOnlineScreens();
   for (const s of SCREENS) $(s).classList.toggle('hidden', s !== id);
   inLobby = id === 'scrTv';
+  watching = !inLobby;
+  document.documentElement.classList.toggle('tvMatch', id === null); // CSS: keep the sound hint clear of the match HUD
 }
 
 // --- entry ---------------------------------------------------------------------
@@ -104,7 +109,6 @@ export function startTv(h: TvHooks, fromGesture = false) {
   }
   build();
   showTv('scrTv');
-  setStatus('CONNECTING…', 'Waking the game server — this can take up to a minute.');
 
   // The TV owns the lobby / series events on this page (the phone UI in
   // online.ts registered its own handlers at boot; a TV never uses them).
@@ -118,6 +122,7 @@ export function startTv(h: TvHooks, fromGesture = false) {
   net.cb.onTvClosed = () => { stopGame(); notice = 'Everyone left — here is a new code for the next party.'; openLobby(true); };
   net.cb.onDisconnect = () => {
     // socket.io re-connects by itself; onReady then opens a lobby again.
+    lostWhileWatching = watching;
     stopGame();
     showTv('scrTv');
     renderPlayers([]);
@@ -137,6 +142,12 @@ export function startTv(h: TvHooks, fromGesture = false) {
 }
 
 function connect() {
+  // This page may already be signed in as a player (PLAY ONLINE, then back to the
+  // title, then WATCH ON TV): drop that connection, a screen is a viewer only.
+  net.socket?.close();
+  net.socket = null;
+  net.me = null;
+  setStatus('CONNECTING…', 'Waking the game server — this can take up to a minute.');
   const server = resolveServerUrl();
   if (!server) {
     setStatus('NO GAME SERVER SET', 'TV mode needs the online game server. Add ?tv=1&server=https://your-server to the address of this page.');
@@ -253,6 +264,12 @@ function onReady(w: WelcomeMsg) {
     setStatus('THIS GAME SERVER IS TOO OLD FOR TV MODE', 'Update the game server, then reload this page. Phones can still play online without the TV.');
     return;
   }
+  if (lostWhileWatching) {
+    // The series this screen was showing cannot be re-joined yet (round 2).
+    lostWhileWatching = false;
+    code = '';
+    notice = 'The TV lost its connection — the match carries on, on the phones. Scan this new code for the next party.';
+  }
   openLobby(false);
 }
 
@@ -362,7 +379,7 @@ function scoreRow(target: HTMLElement, mode: string, score: number[], players: S
   target.innerHTML = '';
   if (mode === '2v2') {
     for (const t of [0, 1]) {
-      const chip = el('div', 'tvScore');
+      const chip = el('div', 'tvScore team');
       chip.style.borderColor = TEAM_COLS[t];
       const who = el('div', 'tvScoreName', TEAM_NAMES[t]);
       who.style.color = TEAM_COLS[t];

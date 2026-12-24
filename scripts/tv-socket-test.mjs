@@ -8,7 +8,7 @@
 // The spawned server runs with FORCE_GAME (default pirate-2, the shortest game)
 // so a whole best-of-5 series, the rematch vote and the "everyone left" path
 // finish in about a minute. Against an external server the series part can take
-// several minutes (set TV_TEST_SERIES_MS to wait longer; default 300000).
+// up to 8 minutes (5 full-length games); TV_TEST_SERIES_MS sets the wait, default 500000.
 //
 // Exit code 0 = every check passed.
 
@@ -21,7 +21,7 @@ import { createServer } from 'node:net';
 import { io } from 'socket.io-client';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const SERIES_MS = Number(process.env.TV_TEST_SERIES_MS ?? 300000);
+const SERIES_MS = Number(process.env.TV_TEST_SERIES_MS ?? 500000);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let pass = 0, fail = 0;
