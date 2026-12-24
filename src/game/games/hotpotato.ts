@@ -312,6 +312,16 @@ export class HotPotatoGame implements GameModule {
     this.countEl.style.transform = `translateX(-50%) translate(${j}px,${j}px) scale(${danger ? 1.25 : 1})`;
   }
 
+  /**
+   * Match torn down (finished, ✕, BACK, replaced): drop the tap-a-rival listener.
+   * It lives on `document`, so without this every quit match stayed alive behind
+   * it — scene, heroes and all — and kept reacting to taps on the menus.
+   */
+  dispose() {
+    this.finished = true;
+    document.removeEventListener('pointerdown', this.onDown);
+  }
+
   private doFinish() {
     if (this.finished) return;
     this.finished = true;

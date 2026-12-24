@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { artMesh, crusherGeo, logGeo } from '../art/objects';
 import type { GameModule, MatchContext } from '../context';
+import { later } from '../context';
 import type { Player } from '../player';
 import { HITBOX_RADIUS } from '../player';
 import { setupRoster, localMove, botMove, botStick, collidePlayers, tickRoster, localJump, rankBy } from '../freeroam';
@@ -426,7 +427,7 @@ export class DodgeGame implements GameModule {
     SFX.out();
     this.ctx.fx.banner(p.you ? 'YOU ARE OUT!' : p.hero.name + ' IS OUT!', '#FF4D4D');
     const alive = this.ctx.players.filter((q) => !q.dead);
-    if (p.you || alive.length <= 1) setTimeout(() => this.doFinish('Last basher standing wins.'), 900);
+    if (p.you || alive.length <= 1) later(this.ctx, 900, () => this.doFinish('Last basher standing wins.'));
   }
 
   private checkDeaths() {

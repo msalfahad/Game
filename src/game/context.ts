@@ -57,6 +57,22 @@ export interface MatchContext {
   setScore: (p: Player, text: string | number) => void;
   setClock: (secondsLeft: number) => void;
   finish: (ranked: Player[], subtitle: string) => void;
+  /**
+   * True while this is the match on screen. The match clears it when the player
+   * quits (✕ / BACK) or another match starts, so anything a game scheduled for
+   * later (see `later`) can tell that its match is gone.
+   */
+  live: boolean;
+}
+
+/**
+ * setTimeout for game modules. A plain setTimeout outlives a quit match: its
+ * callback then runs on the menu (banner + game music on the title screen) or
+ * inside the NEXT match (a stale "finish" ended it). `later` drops the call
+ * unless `ctx` is still the live match.
+ */
+export function later(ctx: MatchContext, ms: number, fn: () => void) {
+  setTimeout(() => { if (ctx.live) fn(); }, ms);
 }
 
 // A mini-game plugs into the match via this interface.
@@ -70,4 +86,10 @@ export interface GameModule {
   tick(dt: number, elapsed: number): void;
   ability(): void; // local player's ability / ultimate
   jump?(): void;
+  /**
+   * Called once when the match is torn down for any reason (finished, quit with
+   * ✕ / BACK, replaced by another match). Release everything that lives outside
+   * the scene and the per-game overlay: listeners on document / window, timers.
+   */
+  dispose?(): void;
 }

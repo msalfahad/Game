@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { artMesh, cactusGeo, sweeperGeo } from '../art/objects';
 import type { GameModule, MatchContext } from '../context';
+import { later } from '../context';
 import type { Player } from '../player';
 import { HITBOX_RADIUS } from '../player';
 import { setupRoster, localMove, botMove, collidePlayers, tickRoster, localJump, rankBy } from '../freeroam';
@@ -226,7 +227,7 @@ export class PushoutGame implements GameModule {
         SFX.out();
         ctx.fx.banner(p.you ? 'YOU ARE OUT!' : p.hero.name + ' IS OUT!', '#FF4D4D');
         const alive = ctx.players.filter((q) => !q.dead);
-        if (p.you || alive.length <= 1) setTimeout(() => this.doFinish(), 900);
+        if (p.you || alive.length <= 1) later(ctx, 900, () => this.doFinish());
       } else {
         p.x = (Math.random() - 0.5) * this.ringR * 0.4;
         p.z = (Math.random() - 0.5) * this.ringR * 0.4;

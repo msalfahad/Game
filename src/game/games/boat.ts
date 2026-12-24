@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { GameModule, MatchContext } from '../context';
 import type { Player } from '../player';
+import { later } from '../context';
 import { setupRoster, tickRoster, rankBy } from '../freeroam';
 import { matchTime } from '../../core/tuning';
 import { SFX } from '../../core/audio';
@@ -961,7 +962,7 @@ export class BoatGame implements GameModule {
     if (p.you) { this.ctx.fx.banner('🏁 FINISH!', p.hero.col); SFX.win(); }
     else this.ctx.fx.banner(`${p.hero.name} finishes!`, p.hero.col);
     if (p.you || this.ctx.players.every((q) => this.done[q.index] || q.dead)) {
-      setTimeout(() => this.doFinish(), p.you ? 700 : 300);
+      later(this.ctx, p.you ? 700 : 300, () => this.doFinish());
     }
   }
 

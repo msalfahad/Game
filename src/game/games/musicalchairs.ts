@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { GameModule, MatchContext } from '../context';
+import { later } from '../context';
 import type { Player } from '../player';
 import { HITBOX_RADIUS } from '../player';
 import { setupRoster, tickRoster, rankBy } from '../freeroam';
@@ -475,11 +476,13 @@ export class MusicalChairsGame implements GameModule {
 
     const alive = ctx.players.filter((p) => !p.dead);
     this.phase = 'gap';
-    if (alive.length <= 1) { setTimeout(() => this.doFinish(), 1100); return; }
-    setTimeout(() => {
+    if (alive.length <= 1) { later(ctx, 1100, () => this.doFinish()); return; }
+    // (`later`: quitting in this gap used to start the next round on the title
+    // screen — its banner and the game music played over the menu.)
+    later(ctx, 1400, () => {
       for (const p of alive) { p.sitting = false; this.seatOf[p.index] = null; }
       this.startRound(false);
-    }, 1400);
+    });
   }
 
   private checkBoxPickups() {

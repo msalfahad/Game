@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { makeHockeyBall, rollHockeyBall, styleHockeyBall } from '../hockeyball';
 import type { GameModule, MatchContext } from '../context';
+import { later } from '../context';
 import type { Player } from '../player';
 import { HITBOX_RADIUS } from '../player';
 import { speedMult, strengthMult, accuracyMult } from '../../data/characters';
@@ -155,7 +156,7 @@ export class HockeyGame implements GameModule {
       sealStrip(this.deco, p.index);
       SFX.out();
       this.ctx.fx.banner(p.you ? 'YOU ARE OUT!' : p.hero.name + ' IS OUT!', '#FF4D4D');
-      if (p.you || this.ctx.players.slice(1).every((q) => q.dead)) setTimeout(() => this.doFinish(), 900);
+      if (p.you || this.ctx.players.slice(1).every((q) => q.dead)) later(this.ctx, 900, () => this.doFinish());
     }
     this.resetBall(b);
   }

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { floorTileMaterial, tileGeo } from '../art/objects';
 import type { GameModule, MatchContext } from '../context';
+import { later } from '../context';
 import type { Player } from '../player';
 import { setupRoster, localMove, botMove, botStick, collidePlayers, tickRoster, localJump, rankBy } from '../freeroam';
 import { tryJump } from '../physics';
@@ -299,7 +300,7 @@ export class BreakTilesGame implements GameModule {
         SFX.out();
         ctx.fx.banner(p.you ? 'YOU ARE OUT!' : p.hero.name + ' IS OUT!', '#FF4D4D');
         const alive = ctx.players.filter((q) => !q.dead);
-        if (p.you || alive.length <= 1) setTimeout(() => this.doFinish(), 900);
+        if (p.you || alive.length <= 1) later(ctx, 900, () => this.doFinish());
       } else {
         // Respawn on a safe tile near the center.
         const safe = this.tiles.filter((t2) => t2.alive && t2.crack < 0);
