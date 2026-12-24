@@ -2,6 +2,7 @@ import { HEROES, heroImg, type Hero } from '../data/characters';
 import { portraitImg, attachPortraitFallback } from './portrait';
 import { characterVoice } from '../core/voice-barks';
 import { GAMES, FAMILIES, gameById } from '../data/maps';
+import { howToCardHtml } from '../data/howto';
 import { net, resolveServerUrl, rememberServerUrl, savedName } from '../net/client';
 import type {
   MatchStartMsg, ReactionShowMsg, RematchUpdateMsg, SeriesEndMsg, SeriesNextMsg,
@@ -476,10 +477,9 @@ function renderIntermission(m: SeriesNextMsg) {
   seriesPlayers = m.players;
   const def = gameById(m.nextGameId);
   document.getElementById('serTitle')!.textContent = `GAME ${m.gameNum} / ${m.ofN}`;
-  document.getElementById('serGame')!.innerHTML =
-    `<div style="font-size:46px;line-height:1">${def.icon}</div>` +
-    `<div style="color:#FFD23F;font-family:Bungee,system-ui,sans-serif;font-size:20px;margin-top:4px">${def.name.toUpperCase()}</div>` +
-    `<div class="tag" style="max-width:340px;margin:6px auto 0">${def.blurb}</div>`;
+  // Same HOW TO PLAY card as the offline versus screen; the server countdown
+  // below is the reading time.
+  document.getElementById('serGame')!.innerHTML = howToCardHtml(def.id, def.icon, def.name);
   document.getElementById('serScore')!.innerHTML = seriesScoreHtml(m.mode, m.score, m.players);
   const last = document.getElementById('serLast') as HTMLElement;
   if (m.lastRanking && m.lastRanking.length) {

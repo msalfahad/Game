@@ -487,7 +487,7 @@ export class FoosballGame implements GameModule {
     ui.id = 'fbUI';
     ui.style.cssText = 'position:fixed;inset:0;z-index:8;pointer-events:none;font-family:Bungee,system-ui,sans-serif;';
     const bar = (side: string, col: string, label: string) =>
-      `<div id="fb${side}" style="position:fixed;top:66px;${side === 'Blue' ? 'left:16px' : 'right:16px'};background:${col};color:#fff;
+      `<div id="fb${side}" class="hudBand ${side === 'Blue' ? 'dockL' : 'dockR'}" style="background:${col};color:#fff;
         padding:6px 12px;border-radius:12px;font-size:14px;box-shadow:0 3px 0 rgba(0,0,0,.4);display:flex;gap:6px;align-items:center;">
         ${side === 'Blue' ? label + ' ' : ''}<span class="balls"></span>${side === 'Red' ? ' ' + label : ''}</div>`;
     ui.innerHTML = `

@@ -121,9 +121,9 @@ export class ChaseGame implements GameModule {
     this.attachStick();
 
     const youGuard = this.guardIdx === 0;
-    this.objective = youGuard ? '🥢 You are the GUARD — catch all 3!' : '🏃 RUN! Escape the guard!';
+    this.objective = youGuard ? '🥢 GUARD: touch all 3 runners!' : '🏃 RUNNER: don\'t get caught!';
     setObjective(this.objective);
-    ctx.fx.banner(youGuard ? 'YOU ARE THE GUARD! 🥢' : 'RUN! 🏃', youGuard ? '#FF4D4D' : '#7ED321');
+    ctx.fx.banner(youGuard ? 'YOU ARE THE GUARD! 🥢' : 'YOU ARE A RUNNER! 🏃', youGuard ? '#FF4D4D' : '#7ED321');
   }
 
   private guard(): Player { return this.ctx.players[this.guardIdx]; }
