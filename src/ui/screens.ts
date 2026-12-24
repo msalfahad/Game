@@ -1,7 +1,8 @@
 import { HEROES, type Hero } from '../data/characters';
 import { SFX } from '../core/audio';
-import { portraitImg, attachPortraitFallback } from './portrait';
-import { initCharSelect3d, startCharSelect3d, stopCharSelect3d, setCharSelectSelected } from './charselect3d';
+import { portraitImg, attachPortraitFallback, faceIcon, attachFaces } from './portrait';
+import { initCharSelect3d, startCharSelect3d, stopCharSelect3d, setCharSelectSelected, startPodium3d } from './charselect3d';
+import { logoHtml, titleBackdropHtml, titleCastHtml, mountTitleParallax, confetti } from './menuart';
 import { FAMILIES, familyGames, gameById, type GameDef } from '../data/maps';
 import { dailyChallenge } from '../data/daily';
 import { howTo, howToCardHtml } from '../data/howto';
@@ -71,11 +72,13 @@ export function hideScreens() {
 export function buildScreens(hooks: Hooks) {
   root.innerHTML = `
   <div id="scrTitle" class="screen hidden">
-    <h1>BASH<br>ARENA</h1>
-    <p class="tag">${countGames()} party games in ${FAMILIES.length} worlds. Play with friends or bots — every game shows you how to play before it starts.</p>
-    <button class="big" data-go="scrChar">PLAY</button>
+    ${titleBackdropHtml()}
+    ${titleCastHtml()}
+    <h1 class="logo" aria-label="Bash Arena">${logoHtml()}</h1>
+    <p class="tag"><b>${countGames()} party games</b> in <b>${FAMILIES.length} worlds</b>. Play with friends or bots — every game shows you how to play before it starts.</p>
+    <button class="big play" data-go="scrChar">PLAY</button>
     <button class="daily" id="dailyBtn"></button>
-    <button class="big" id="onlineBtn" style="background:var(--aqua);box-shadow:0 5px 0 #0E9CB2">🌐 PLAY ONLINE</button>
+    <button class="alt big" id="onlineBtn">🌐 PLAY ONLINE</button>
     <button class="alt big" id="tvBtn" title="Show the party on a big screen — phones scan a code to join">📺 WATCH ON TV</button>
     <button class="alt big" id="boardBtn">🏆 LEADERBOARD</button>
     <button class="alt big" id="tuneBtn">⚙️ TUNING</button>
@@ -91,7 +94,7 @@ export function buildScreens(hooks: Hooks) {
   </div>
 
   <div id="scrChar" class="screen hidden">
-    <h2>CHOOSE YOUR HERO</h2>
+    <h2 class="scrHead">CHOOSE YOUR HERO</h2>
     <div class="charGrid" id="charGrid"></div>
     <div id="selInfo"></div>
     <div class="diffRow">
@@ -105,13 +108,13 @@ export function buildScreens(hooks: Hooks) {
   </div>
 
   <div id="scrFamilies" class="screen hidden">
-    <h2>PICK A WORLD</h2>
+    <h2 class="scrHead">PICK A WORLD</h2>
     <div class="famGrid" id="famGrid"></div>
     <button class="alt" data-go="scrChar">◀ BACK</button>
   </div>
 
   <div id="scrGames" class="screen hidden">
-    <h2 id="famTitle">GAMES</h2>
+    <h2 id="famTitle" class="scrHead">GAMES</h2>
     <p class="tag" id="famBlurb"></p>
     <div class="gameRow" id="gameRow"></div>
     <button class="alt" data-go="scrFamilies">◀ WORLDS</button>
@@ -127,8 +130,10 @@ export function buildScreens(hooks: Hooks) {
   </div>
 
   <div id="scrOver" class="screen hidden">
+    <div class="confetti" id="overConfetti" aria-hidden="true"></div>
     <h2 id="overTitle">RESULTS</h2>
     <p class="tag" id="overSub"></p>
+    <div id="overPodium"></div>
     <div id="resList"></div>
     <p class="htTip hidden" id="overTip"></p>
     <button class="big" id="rematchBtn">REMATCH</button>
@@ -149,13 +154,9 @@ export function buildScreens(hooks: Hooks) {
     </div>
   </div>`;
 
-  // Title screen: photoreal neon-arena keyart behind a readability gradient.
-  // Set from JS with a relative URL so it survives sub-path deploys (Pages).
-  const title = document.getElementById('scrTitle')!;
-  title.style.background =
-    "linear-gradient(180deg, rgba(13,16,38,.55) 0%, rgba(13,16,38,.82) 70%, #0D1026 100%), " +
-    "url('maps/classic.webp') center / cover no-repeat, " +
-    'radial-gradient(circle at 50% 12%, #272E55 0%, #0D1026 68%)';
+  // Title screen: the neon-arena key art, the hero line-up and the logo are
+  // separate layers (see menuart.ts) that drift and shift with the pointer.
+  mountTitleParallax(document.getElementById('scrTitle')!);
 
   // Title settings.
   const shake = document.getElementById('shakeSlider') as HTMLInputElement;
@@ -196,11 +197,13 @@ export function buildScreens(hooks: Hooks) {
   HEROES.forEach((h, i) => {
     const d = document.createElement('div');
     d.className = 'cc' + (i === 0 ? ' sel' : '');
+    d.style.setProperty('--hc', h.col);
+    d.style.setProperty('--i', String(i));
     d.innerHTML = `${portraitImg(h)}<div class="n" style="color:${h.col}">${h.name.toUpperCase()}</div>`;
     d.onclick = () => {
       sel = h;
-      grid.querySelectorAll('.cc').forEach((e) => e.classList.remove('sel'));
-      d.classList.add('sel');
+      grid.querySelectorAll('.cc').forEach((e) => e.classList.remove('sel', 'pick'));
+      d.classList.add('sel', 'pick'); // `pick` replays the pop on the tile just tapped
       setCharSelectSelected(h.key); // the picked hero waves/shows off
       updInfo();
     };
@@ -223,18 +226,20 @@ export function buildScreens(hooks: Hooks) {
 
   // Family cards.
   const fam = document.getElementById('famGrid')!;
-  for (const f of FAMILIES) {
+  FAMILIES.forEach((f, i) => {
     const d = document.createElement('div');
     d.className = 'famCard';
+    d.style.setProperty('--i', String(i));
+    d.style.setProperty('--fc', '#' + f.theme.trim.toString(16).padStart(6, '0'));
     d.innerHTML = `<div class="fi">${f.icon}</div><div class="fn">${f.name.toUpperCase()}</div><div class="fd">${familyGames(f.id).length} games</div>`;
-    // Photoreal arena keyart backdrop (Higgsfield) with a dark overlay so the
-    // gold text stays readable; families without art keep the plain panel.
-    d.style.backgroundImage = `linear-gradient(rgba(10,12,24,.55), rgba(10,12,24,.8)), url('maps/${f.id}.webp')`;
+    // The world's key art at full brightness; only the bottom is darkened, where
+    // the name plate sits (it used to be dimmed 55-80 % all over).
+    d.style.backgroundImage = `linear-gradient(180deg, rgba(10,12,24,0) 30%, rgba(10,12,24,.55) 62%, rgba(10,12,24,.93) 100%), url('maps/${f.id}.webp')`;
     d.style.backgroundSize = 'cover';
     d.style.backgroundPosition = 'center';
     d.onclick = () => openFamily(f.id);
     fam.appendChild(d);
-  }
+  });
 
   // Nav buttons.
   root.querySelectorAll('[data-go]').forEach((b) =>
@@ -304,10 +309,15 @@ function updInfo() {
   const bar = (label: string, v: number) =>
     `<span class="sl">${label}</span>` +
     `<span class="sbar"><span class="sfill" style="width:${Math.max(0, Math.min(10, v)) * 10}%;background:${sel.col}"></span></span>`;
+  el.style.setProperty('--hc', sel.col);
   el.innerHTML =
-    `<div class="selName" style="color:${sel.col}">${sel.name.toUpperCase()} · ${sel.role}</div>` +
+    `<div class="selName" style="color:${sel.col}">${sel.name.toUpperCase()} <span class="selRole">${sel.role}</span></div>` +
     `<div class="stats">${bar('SPEED', sel.spd)}${bar('PUSH', sel.str)}${bar('AIM', sel.acc)}${bar('TOUGH', sel.def)}</div>` +
     `<div class="selUlt">⚡ POWER: ${sel.ultName}</div>`;
+  // Replay the card's flip-in for the newly picked hero.
+  el.classList.remove('swap');
+  void el.offsetWidth;
+  el.classList.add('swap');
 }
 
 function openFamily(familyId: string) {
@@ -316,16 +326,20 @@ function openFamily(familyId: string) {
   document.getElementById('famBlurb')!.textContent = f.blurb;
   const row = document.getElementById('gameRow')!;
   row.innerHTML = '';
-  for (const gm of familyGames(familyId)) {
+  // Absolute URL: a relative one inside a custom property would resolve against the stylesheet.
+  row.style.setProperty('--art', `url('${new URL(`maps/${f.id}.webp`, document.baseURI).href}')`);
+  row.style.setProperty('--fc', '#' + f.theme.trim.toString(16).padStart(6, '0'));
+  familyGames(familyId).forEach((gm, i) => {
     const d = document.createElement('div');
     d.className = 'gameBtn';
+    d.style.setProperty('--i', String(i));
     d.innerHTML = `<div class="ico">${gm.icon}</div><div><div class="nm">${gm.name.toUpperCase()} <span class="tier">${howTo(gm.id).type}</span></div><div class="ds">${gm.blurb}</div></div>`;
     d.addEventListener('click', () => {
       chosenGameId = gm.id;
       toVersus();
     });
     row.appendChild(d);
-  }
+  });
   show('scrGames');
 }
 
@@ -364,26 +378,55 @@ function toVersus() {
 export function showResults(ranked: Player[], subtitle: string, youWon: boolean) {
   const you = ranked.find((p) => p.you)!;
   const place = ranked.indexOf(you);
-  document.getElementById('overTitle')!.textContent = youWon
+  const title = document.getElementById('overTitle')!;
+  title.textContent = youWon
     ? '🏆 YOU WIN!'
     : place === ranked.length - 1
       ? '💀 YOU LOSE!'
       : place === 1 ? '🥈 2ND PLACE!' : '🥉 3RD PLACE!';
+  title.className = youWon ? 'win' : place === ranked.length - 1 ? 'lose' : 'mid';
   document.getElementById('overSub')!.textContent = subtitle;
   // Lost? Show this game's beginner tip so the rematch goes better.
   const tip = document.getElementById('overTip')!;
   tip.classList.toggle('hidden', youWon);
   tip.innerHTML = '<span class="htIc">💡</span><div></div>';
   tip.lastElementChild!.textContent = howTo(chosenGameId).tip;
+
+  // Podium: the winner in the middle on the tall step, 2nd left, 3rd right.
+  // Still portraits first; live posed 3D heroes take over once their models
+  // are ready (startPodium3d below).
+  const podium = document.getElementById('overPodium')!;
+  const steps = [1, 0, 2].filter((i) => i < ranked.length);
+  podium.innerHTML = steps.map((i) => {
+    const p = ranked[i];
+    return `<div class="podCol pod${i + 1}${p.you ? ' you' : ''}" style="--pc:${p.hero.col}">` +
+      (i === 0 ? '<div class="podRays"></div>' : '') +
+      `<div class="podHero">${portraitImg(p.hero)}</div>` +
+      `<div class="podStep"><b>${i + 1}</b><span style="color:${p.hero.col}">${p.hero.name.toUpperCase()}</span></div></div>`;
+  }).join('');
+  attachPortraitFallback(podium);
+
   const list = document.getElementById('resList')!;
   list.innerHTML = '';
   ranked.forEach((p, i) => {
     const d = document.createElement('div');
-    d.className = 'resRow' + (i === 0 ? ' first' : '');
+    d.className = 'resRow' + (i === 0 ? ' first' : '') + (p.you ? ' you' : '');
+    d.style.setProperty('--i', String(i));
+    d.style.setProperty('--pc', p.hero.col);
     const res = (p as any)._res ?? '';
-    d.innerHTML = `${portraitImg(p.hero)}<div class="rn" style="color:${p.hero.col}">${i + 1}. ${p.hero.name.toUpperCase()}${p.you ? ' (YOU)' : ''}</div><div class="rs">${res}</div>`;
+    d.innerHTML = `<b class="rk rk${i + 1}">${i + 1}</b>${faceIcon(p.hero)}<div class="rn" style="color:${p.hero.col}">${p.hero.name.toUpperCase()}${p.you ? ' <i class="youTag">YOU</i>' : ''}</div><div class="rs">${res}</div>`;
     list.appendChild(d);
   });
-  attachPortraitFallback(list);
+  attachFaces(list);
   show('scrOver');
+  document.getElementById('scrOver')!.scrollTop = 0;
+  // After show(): it stops the hero-select renderer, the podium restarts it.
+  startPodium3d(steps.map((i) => ({
+    key: ranked[i].hero.key,
+    el: podium.querySelector(`.pod${i + 1} .podHero img`) as HTMLElement,
+    pose: i === 0 ? 'cheer' as const : i === ranked.length - 1 ? 'defeat' as const : 'clap' as const,
+    pad: i === 0 ? 1.28 : 1.14,
+  })));
+  // Confetti in the winner's colour (plus gold and white), a bigger shower when it is you.
+  confetti(document.getElementById('overConfetti')!, [ranked[0].hero.col, '#FFD23F', '#FFFFFF', ranked[0].hero.col], youWon ? 60 : 30);
 }

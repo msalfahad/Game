@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { makeCharInstance } from '../game/char3d';
-import { poseRig, type Rig } from '../game/charanim';
+import { poseRig, type Rig, type AnimState } from '../game/charanim';
 
 // Live animated 3D heroes on the "Choose your hero" screen. One shared WebGL
 // renderer draws every hero into its own tile rectangle (scissor viewports),
@@ -36,9 +36,17 @@ let lastFrame = 0;
 let pendingEntries: { key: string; imgEl: HTMLElement }[] | null = null;
 let loading = false;
 
+// The results podium borrows the same renderer and the same hero instances:
+// each podium "view" draws one hero tile into another element's rectangle
+// with its own pose. While a podium is up the hero-select tiles are not drawn.
+interface View { tile: Tile; el: HTMLElement; pose: AnimState; pad: number; shown: boolean }
+let podium: View[] | null = null;
+
 function loadNextModel() {
   if (loading || !running) return;
-  const tile = tiles.find((t) => !t.requested && t.key === selectedKey) ?? tiles.find((t) => !t.requested);
+  const tile = podium
+    ? podium.find((v) => !v.tile.requested)?.tile
+    : tiles.find((t) => !t.requested && t.key === selectedKey) ?? tiles.find((t) => !t.requested);
   if (!tile) return;
   tile.requested = true;
   loading = true;
@@ -101,13 +109,18 @@ function buildCharSelect3d(entries: { key: string; imgEl: HTMLElement }[]) {
   selectedKey ||= entries[0]?.key ?? '';
   tiles = entries.map((e) => {
     const scene = new THREE.Scene();
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x8899aa, 1.05));
-    const key = new THREE.DirectionalLight(0xffffff, 1.4);
+    // Bright toy-like studio light: strong key, soft fill and a cool rim from
+    // behind so dark heroes (Vex, Pix) still read against the dark tiles.
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x9aa6c8, 1.9));
+    const key = new THREE.DirectionalLight(0xfff4e0, 2.6);
     key.position.set(2.5, 4, 5);
     scene.add(key);
-    const fill = new THREE.DirectionalLight(0xffffff, 0.55);
+    const fill = new THREE.DirectionalLight(0xdfe8ff, 1.1);
     fill.position.set(-3, 2, 4);
     scene.add(fill);
+    const rim = new THREE.DirectionalLight(0x9fd8ff, 2.4);
+    rim.position.set(-2.5, 3.5, -5);
+    scene.add(rim);
     const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 100);
     const tile: Tile = {
       key: e.key, imgEl: e.imgEl, scene, cam, model: null, rig: null,
@@ -115,6 +128,51 @@ function buildCharSelect3d(entries: { key: string; imgEl: HTMLElement }[]) {
     };
     return tile;
   });
+}
+
+/** Pose one hero and draw it into `el`'s on-screen rectangle. `pad` > 1 leaves headroom (raised arms). */
+function drawTile(tile: Tile, el: HTMLElement, pose: AnimState, t: number, pad: number) {
+  if (!renderer || !tile.model) return;
+  const r = el.getBoundingClientRect();
+  if (r.width < 2 || r.bottom < 0 || r.top > innerHeight) return;
+  if (tile.rig) poseRig(tile.rig, pose, 0, t + tile.seed);
+  // Frame the model to the rectangle's current aspect (handles show/resize).
+  const aspect = r.width / r.height;
+  let hh = (tile.size.y / 2) * pad;
+  let hw = (tile.size.x / 2) * pad;
+  if (hw / hh > aspect) hh = hw / aspect;
+  else hw = hh * aspect;
+  const cam = tile.cam;
+  // Feet stay on the bottom edge when there is headroom above.
+  const lift = (hh - (tile.size.y / 2) * 1.08);
+  cam.left = -hw; cam.right = hw; cam.top = hh + Math.max(0, lift); cam.bottom = -hh + Math.max(0, lift);
+  cam.updateProjectionMatrix();
+  const x = r.left, y = innerHeight - r.bottom, w = r.width, h = r.height;
+  renderer.setViewport(x, y, w, h);
+  renderer.setScissor(x, y, w, h);
+  renderer.render(tile.scene, tile.cam);
+}
+
+/**
+ * Results podium: draw live posed heroes over the given elements (normally the
+ * podium's still portraits, which are hidden once their model is ready).
+ * Call AFTER the results screen is shown; stopCharSelect3d() ends it.
+ */
+export function startPodium3d(views: { key: string; el: HTMLElement; pose: AnimState; pad?: number }[]) {
+  if (!renderer && pendingEntries) {
+    const entries = pendingEntries;
+    pendingEntries = null;
+    buildCharSelect3d(entries);
+  }
+  if (!renderer) return; // no WebGL: the still portraits stay
+  stopCharSelect3d();
+  const list: View[] = [];
+  for (const v of views) {
+    const tile = tiles.find((t) => t.key === v.key);
+    if (tile) list.push({ tile, el: v.el, pose: v.pose, pad: v.pad ?? 1.14, shown: false });
+  }
+  podium = list;
+  startCharSelect3d();
 }
 
 export function startCharSelect3d() {
@@ -134,33 +192,23 @@ export function startCharSelect3d() {
     if (now - lastFrame < 32) return;
     lastFrame = now;
     const t = now / 1000;
-    let drew = false;
-    for (const tile of tiles) {
-      if (!tile.ready || !tile.model) continue;
-      const r = tile.imgEl.getBoundingClientRect();
-      if (r.width < 2 || r.bottom < 0 || r.top > innerHeight) continue;
-      if (tile.rig) poseRig(tile.rig, tile.key === selectedKey ? 'wave' : 'idle', 0, t + tile.seed);
-      // Frame the model to the tile's current aspect (handles show/resize).
-      const aspect = r.width / r.height;
-      let hh = (tile.size.y / 2) * 1.14;
-      let hw = (tile.size.x / 2) * 1.14;
-      if (hw / hh > aspect) hh = hw / aspect;
-      else hw = hh * aspect;
-      const cam = tile.cam;
-      cam.left = -hw; cam.right = hw; cam.top = hh; cam.bottom = -hh;
-      cam.updateProjectionMatrix();
-      const x = r.left, y = innerHeight - r.bottom, w = r.width, h = r.height;
-      renderer.setViewport(x, y, w, h);
-      renderer.setScissor(x, y, w, h);
-      renderer.render(tile.scene, tile.cam);
-      drew = true;
+    if (podium) {
+      for (const v of podium) {
+        if (!v.tile.ready) continue;
+        if (!v.shown) { v.shown = true; v.el.style.visibility = 'hidden'; } // live 3D replaces the still portrait
+        drawTile(v.tile, v.el, v.pose, t, v.pad);
+      }
+    } else {
+      for (const tile of tiles) {
+        if (tile.ready) drawTile(tile, tile.imgEl, tile.key === selectedKey ? 'wave' : 'idle', t, 1.14);
+      }
     }
-    void drew;
   };
   raf = requestAnimationFrame(loop);
 }
 
 export function stopCharSelect3d() {
+  podium = null;
   running = false;
   if (raf) cancelAnimationFrame(raf);
   raf = 0;

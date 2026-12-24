@@ -1,5 +1,5 @@
 import type { Player } from '../game/player';
-import { heroImg } from '../data/characters';
+import { faceIcon, attachFaces } from './portrait';
 
 // In-match HUD (SPEC section 12): corner player panels (head + score/status),
 // top-center timer + objective, banner callouts, and the ability hint.
@@ -168,20 +168,59 @@ export function makeHeads(players: Player[], initialScore: string | number) {
   for (const p of players) {
     const d = document.createElement('div');
     d.className = 'head' + (p.you ? ' you' : '');
-    d.style.borderColor = p.you ? '#FFD23F' : p.hero.col + '66';
-    d.innerHTML = `<img src="${heroImg(p.hero)}"><div class="sc">${initialScore}</div>`;
+    d.style.borderColor = p.you ? '#FFD23F' : p.hero.col + '99';
+    // Face icon ringed in the player's colour (not the full-body art squeezed small).
+    d.innerHTML = `${faceIcon(p.hero)}<div class="sc">${initialScore}</div>`;
+    d.style.setProperty('--pc', p.hero.col);
     headsEl.appendChild(d);
     p.headEl = d;
     p.scoreEl = d.querySelector('.sc');
   }
+  attachFaces(headsEl);
+}
+
+// Score-card pop: the number punches up and the whole card bumps whenever a
+// score or a life changes. Web Animations (compositor only, no layout), and at
+// most one pop per card every 160 ms so a fast-ticking score cannot thrash.
+const POP_KEYS: Keyframe[] = [
+  { transform: 'scale(1)' }, { transform: 'scale(1.55)', color: '#fff', offset: 0.3 }, { transform: 'scale(1)' },
+];
+const BUMP_KEYS: Keyframe[] = [
+  { transform: 'translateY(0) scale(1)' }, { transform: 'translateY(3px) scale(1.1)', offset: 0.3 }, { transform: 'translateY(0) scale(1)' },
+];
+const lastPop = new WeakMap<HTMLElement, number>();
+function popCard(p: Player, down: boolean) {
+  const sc = p.scoreEl, card = p.headEl;
+  if (!sc || !card || typeof sc.animate !== 'function') return;
+  const now = performance.now();
+  if (now - (lastPop.get(card) ?? -1e9) < 160) return;
+  lastPop.set(card, now);
+  sc.animate(POP_KEYS, { duration: 320, easing: 'cubic-bezier(.2,1.5,.4,1)' });
+  card.animate(BUMP_KEYS, { duration: 300, easing: 'ease-out' });
+  // Losing a point or a life: the card flashes red as well.
+  if (down) card.animate([{ boxShadow: '0 0 0 3px #FF4D4D, 0 0 16px 4px #FF4D4D' }, { boxShadow: '0 0 0 0 rgba(255,77,77,0)' }], { duration: 420, easing: 'ease-out' });
 }
 
 export function setScore(p: Player, text: string | number) {
-  if (p.scoreEl) p.scoreEl.textContent = String(text);
+  const el = p.scoreEl;
+  if (!el) return;
+  const t = String(text);
+  if (el.textContent === t) return;
+  const before = parseFloat(el.textContent ?? ''), after = parseFloat(t);
+  el.textContent = t;
+  popCard(p, after < before);
 }
 
 export function markDead(p: Player) {
-  p.headEl?.classList.add('dead');
+  const card = p.headEl;
+  if (!card || card.classList.contains('dead')) return;
+  card.classList.add('dead');
+  if (typeof card.animate === 'function') {
+    card.animate([
+      { transform: 'translateX(0) rotate(0)' }, { transform: 'translateX(-5px) rotate(-6deg)' }, { transform: 'translateX(5px) rotate(5deg)' },
+      { transform: 'translateX(-3px) rotate(-3deg)' }, { transform: 'translateX(0) rotate(0)' },
+    ], { duration: 380, easing: 'ease-out' });
+  }
 }
 
 export function setClock(secondsLeft: number) {

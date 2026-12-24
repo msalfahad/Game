@@ -58,6 +58,8 @@ export function victoryWalk(
         p.z += (s.z - p.z) * 0.2;
         p.vx = 0;
         p.vz = 0;
+        // Everyone else reacts too: a polite clap, and the last-place slump.
+        if (i > 0) p.podium = i === ranked.length - 1 ? 'lose' : 'clap';
         if (i === 0) {
           // WINNER DANCE: the 3D hero does a full skeletal celebration dance
           // (arms overhead, hips sway) on top of a bouncy hop + shimmy.
