@@ -12,6 +12,8 @@ import { TUNING } from '../core/tuning';
 // movement (with hazard wind folded in), pairwise shove collisions, effect
 // ticking, and common jump handling.
 
+let outCounter = 0; // knock-out order within the current match
+
 export interface RoamOpts {
   noClamp?: boolean;
   speedMul?: number;
@@ -33,9 +35,11 @@ export function setupRoster(ctx: MatchContext, initScore: string | number, sprea
     p.freezeT = 0; p.speedT = 0; p.shoesT = 0; p.giantT = 0; p.shieldT = 0; p.invulnT = 0;
     p.dead = false; p.cd = 0; p.armed = false; p.held = false;
     p.score = 0; p.hp = 100; p.lives = 3; p.retarget = 0; p.wp = 0; p.lap = 0;
+    (p as any)._outSeq = undefined;
     p.group.scale.setScalar(1);
     p.buildRider(ctx.scene);
   });
+  outCounter = 0;
   makeHeads(ctx.players, initScore);
 }
 
@@ -50,6 +54,17 @@ export function localMove(ctx: MatchContext, dt: number, opts: RoamOpts = {}) {
   you.vz += wind.z * dt;
   const surf = surface(opts.surfaceOverride ?? ctx.world.surfaceAt(you.x, you.z));
   moveFreeRoam(you, ax, ay, surf, dt, { halfSize: ctx.halfSize, sprint, noClamp: opts.noClamp, speedMul: opts.speedMul });
+}
+
+/**
+ * How far a bot pushes its stick (0..1). The human always runs at a full,
+ * sprinting stick, so the raw difficulty `cap` (0.5 / 0.66 / 0.82 / 0.95) left
+ * normal bots walking at 57 % of a player's pace and losing every foot race.
+ * Mapped to 0.75 / 0.85 / 0.94 / 1.0, with the sprint bonus on hard + expert:
+ * about 65 % / 74 % / 94 % / 100 % of the human's top speed on a grippy floor.
+ */
+export function botStick(ctx: MatchContext): number {
+  return Math.min(1, (0.45 + ctx.diff.cap * 0.6) * TUNING.botScale);
 }
 
 /**
@@ -68,16 +83,16 @@ export function botMove(ctx: MatchContext, p: Player, tx: number, tz: number, dt
   p.vz += wind.z * dt;
   const dx = tx - p.x, dz = tz - p.z;
   const L = Math.hypot(dx, dz) || 1;
-  const cap = Math.min(1, ctx.diff.cap * TUNING.botScale);
+  const cap = botStick(ctx);
   const surf = surface(opts.surfaceOverride ?? ctx.world.surfaceAt(p.x, p.z));
   moveFreeRoam(p, (dx / L) * cap, (dz / L) * cap, surf, dt, {
     halfSize: ctx.halfSize,
-    sprint: cap > 0.85,
+    sprint: cap > 0.9,
     noClamp: opts.noClamp,
     speedMul: opts.speedMul,
   });
-  // Confident bots occasionally dash toward far targets.
-  if (cap > 0.7 && p.dashCd <= 0 && L > ctx.halfSize * 0.6 && Math.random() < dt * 0.3) {
+  // Confident bots (hard / expert) occasionally dash toward far targets.
+  if (ctx.diff.cap > 0.7 && p.dashCd <= 0 && L > ctx.halfSize * 0.6 && Math.random() < dt * 0.3) {
     tryDash(p, dx / L, dz / L);
   }
 }
@@ -124,7 +139,10 @@ export function collidePlayers(ctx: MatchContext, onBump?: (a: Player, b: Player
 export function tickRoster(ctx: MatchContext, dt: number, elapsed: number) {
   for (const p of ctx.players) {
     p.tickEffects(dt);
+    // Stamp the knock-out order once (used by rankBy to split ties).
+    if (p.dead && (p as any)._outSeq === undefined) (p as any)._outSeq = ++outCounter;
     if (!p.dead) {
+      (p as any)._outSeq = undefined; // revived (Dodge Brawl) — back in the running
       p.group.position.set(p.x, p.y, p.z);
       p.bob(elapsed, p.index + p.x * 0.1);
     }
@@ -138,7 +156,17 @@ export function localJump(ctx: MatchContext) {
   if (!you.dead && you.freezeT <= 0 && tryJump(you)) SFX.tick();
 }
 
-/** Rank helper: sort a copy of players by a score function, best first. */
+/** Order in which a player was knocked out this match (1 = first out); a
+ *  player still standing counts as "out last". */
+function outOrder(p: Player): number {
+  return p.dead ? ((p as any)._outSeq ?? 0) : 1e9;
+}
+
+/**
+ * Rank helper: sort a copy of players by a score function, best first. Equal
+ * scores are split by who was knocked out LATER, so when everyone ends up OUT
+ * the first one to go is last (the seat-0 human used to win every such tie).
+ */
 export function rankBy(ctx: MatchContext, fn: (p: Player) => number): Player[] {
-  return [...ctx.players].sort((a, b) => fn(b) - fn(a));
+  return [...ctx.players].sort((a, b) => fn(b) - fn(a) || outOrder(b) - outOrder(a));
 }
