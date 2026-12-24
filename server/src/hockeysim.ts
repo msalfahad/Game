@@ -1,6 +1,7 @@
 import { heroByKey, speedMult, strengthMult, accuracyMult, type HeroDef } from './heroes.js';
 import { TICK_RATE, type InputMsg, type MatchEndMsg, type MatchMode, type SimEvent, type StateMsg } from './protocol.js';
 import type { MatchSeat } from './sim.js';
+import { guardedInterval, tieOrder } from './guard.js';
 
 // Authoritative Ice/Lava Hockey (goal mechanic) at 20Hz. Mirrors the client's
 // hockey physics: 4 paddles on the walls of a small rink (half = 14.4), pucks
@@ -73,7 +74,7 @@ export class HockeySim {
   }
 
   start() {
-    this.timer = setInterval(() => this.step(1 / TICK_RATE), 1000 / TICK_RATE);
+    this.timer = guardedInterval(() => this.step(1 / TICK_RATE), () => this.finish(), 1000 / TICK_RATE);
   }
   stop() {
     if (this.timer) clearInterval(this.timer);
@@ -87,7 +88,7 @@ export class HockeySim {
       ax: Math.max(-1, Math.min(1, msg.ax || 0)),
       ay: 0,
       pos: typeof msg.pos === 'number' ? Math.max(0, Math.min(1, msg.pos)) : undefined,
-      ult: !!msg.ult,
+      ult: p.input.ult || !!msg.ult, // latched until the tick consumes it
     };
   }
   dropPlayer(socketId: string) {
@@ -305,8 +306,9 @@ export class HockeySim {
     if (this.ended) return;
     this.ended = true;
     this.stop();
+    const tie = tieOrder(this.players.length); // exact ties: random, not lowest seat
     const ranking = [...this.players]
-      .sort((a, b) => (b.dead ? -1 : b.pts) - (a.dead ? -1 : a.pts))
+      .sort((a, b) => (b.dead ? -1 : b.pts) - (a.dead ? -1 : a.pts) || tie[a.slot] - tie[b.slot])
       .map((p) => ({
         slot: p.slot,
         name: p.name,

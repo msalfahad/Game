@@ -2,6 +2,7 @@ import { heroByKey, speedMult, strengthMult, accuracyMult, defenseMult, type Her
 import { TICK_RATE, type InputMsg, type MatchEndMsg, type MatchMode, type EntityState, type PlayerState, type SimEvent, type StateMsg } from './protocol.js';
 import { ET } from './protocol.js';
 import type { MatchSeat } from './sim.js';
+import { guardedInterval, teamWinner, tieOrder } from './guard.js';
 import type { OnlineGameDef } from './catalog.js';
 
 // Universal authoritative free-roam simulation (20Hz) covering the remaining
@@ -174,7 +175,7 @@ export class FreeSim {
     }
   }
 
-  start() { this.timer = setInterval(() => this.step(1 / TICK_RATE), 1000 / TICK_RATE); }
+  start() { this.timer = guardedInterval(() => this.step(1 / TICK_RATE), () => this.finish(), 1000 / TICK_RATE); }
   stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
   applyInput(socketId: string, msg: InputMsg) {
     const p = this.players.find((q) => q.socketId === socketId);
@@ -183,8 +184,9 @@ export class FreeSim {
       seq: msg.seq,
       ax: Math.max(-1, Math.min(1, msg.ax || 0)),
       ay: Math.max(-1, Math.min(1, msg.ay || 0)),
-      jump: !!msg.jump,
-      ult: !!msg.ult,
+      // One-shot presses stay latched until the next tick consumes them.
+      jump: p.input.jump || !!msg.jump,
+      ult: p.input.ult || !!msg.ult,
     };
   }
   dropPlayer(socketId: string) {
@@ -1222,7 +1224,7 @@ export class FreeSim {
         this.players
           .filter((p) => p.team === team)
           .reduce((v, p) => v + (p.dead ? 0 : 100 + Math.max(p.lives, 0)) + p.score * 0.01, 0);
-      winnerTeam = teamScore(0) >= teamScore(1) ? 0 : 1;
+      winnerTeam = teamWinner(teamScore(0), teamScore(1));
     }
     const raceProg = (p: FPlayer) => {
       const t = this.wpPos(p.wp);
@@ -1237,8 +1239,9 @@ export class FreeSim {
     const label = this.snow ? 'hits' : this.mech === 'throwfight' ? 'HP' : this.mech === 'climb' ? 'm' : scoreBased ? 'pts' : 'lives';
     const shown = (p: FPlayer) =>
       this.mech === 'race' ? p.lap * WPS + p.wp : scoreBased ? Math.round(p.score) : Math.max(Math.round(p.lives), 0);
+    const tie = tieOrder(this.players.length); // exact ties: random, not lowest seat
     const ranking = [...this.players]
-      .sort((a, b) => value(b) - value(a))
+      .sort((a, b) => value(b) - value(a) || tie[a.slot] - tie[b.slot])
       .map((p) => ({
         slot: p.slot,
         name: p.name,

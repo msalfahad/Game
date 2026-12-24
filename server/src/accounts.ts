@@ -1,4 +1,5 @@
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, renameSync } from 'node:fs';
+import { writeFile, rename, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
@@ -24,14 +25,32 @@ export interface Account {
 const DATA_DIR = process.env.DATA_DIR ?? join(process.cwd(), 'server-data');
 const FILE = join(DATA_DIR, 'accounts.json');
 
+const TMP = FILE + '.tmp';
+// Accounts that never finished a game are not worth disk space: they are kept
+// in memory only (the client simply gets a fresh one after a restart) and
+// dropped after a week, so a flood of hello packets cannot grow the file.
+const UNPLAYED_TTL_MS = 7 * 24 * 3600 * 1000;
+const MAX_UNPLAYED = 20000;
+
 const byToken = new Map<string, Account>();
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
+let writing = false;
+let dirty = false;
+
+const isAccount = (a: unknown): a is Account =>
+  !!a && typeof a === 'object' && typeof (a as Account).token === 'string' && typeof (a as Account).name === 'string';
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
 
 export function loadAccounts() {
   try {
     if (existsSync(FILE)) {
-      const arr: Account[] = JSON.parse(readFileSync(FILE, 'utf8'));
-      for (const a of arr) byToken.set(a.token, a);
+      const arr: unknown = JSON.parse(readFileSync(FILE, 'utf8'));
+      // Skip damaged rows instead of failing the whole load.
+      for (const a of Array.isArray(arr) ? arr : []) {
+        if (!isAccount(a)) continue;
+        a.xp = num(a.xp); a.games = num(a.games); a.wins = num(a.wins);
+        byToken.set(a.token, a);
+      }
       console.log(`accounts: loaded ${byToken.size}`);
     }
   } catch (e) {
@@ -39,32 +58,83 @@ export function loadAccounts() {
   }
 }
 
+const snapshot = () => JSON.stringify([...byToken.values()].filter((a) => a.games > 0));
+
+/**
+ * Persist soon. The write is asynchronous (it must not stall the 30 Hz game
+ * loops of every running match) and atomic (temp file + rename), so a crash
+ * mid-write cannot leave a truncated accounts file.
+ */
 function scheduleSave() {
+  dirty = true;
   if (saveTimer) return;
-  saveTimer = setTimeout(() => {
+  saveTimer = setTimeout(async () => {
     saveTimer = null;
+    if (writing) { scheduleSave(); return; }
+    writing = true;
+    dirty = false;
     try {
-      mkdirSync(DATA_DIR, { recursive: true });
-      writeFileSync(FILE, JSON.stringify([...byToken.values()]));
+      await mkdir(DATA_DIR, { recursive: true });
+      await writeFile(TMP, snapshot());
+      await rename(TMP, FILE);
     } catch (e) {
+      dirty = true;
       console.error('accounts: save failed', e);
+    } finally {
+      writing = false;
     }
   }, 2000);
 }
 
-function sanitizeName(raw: string | undefined): string {
-  const name = (raw ?? '').replace(/[^\w\- ]/g, '').trim().slice(0, 16);
+/** Write pending changes right now (called on shutdown so a redeploy loses nothing). */
+export function flushAccountsSync() {
+  if (!dirty) return;
+  try {
+    mkdirSync(DATA_DIR, { recursive: true });
+    writeFileSync(TMP, snapshot());
+    renameSync(TMP, FILE);
+    dirty = false;
+  } catch (e) {
+    console.error('accounts: flush failed', e);
+  }
+}
+
+/** Forget accounts that never finished a game: all past the TTL, or the oldest when over the cap. */
+function pruneUnplayed() {
+  const cutoff = Date.now() - UNPLAYED_TTL_MS;
+  let unplayed = 0;
+  for (const [token, a] of byToken) {
+    if (a.games > 0) continue;
+    if (Date.parse(a.createdAt) < cutoff) byToken.delete(token);
+    else unplayed++;
+  }
+  if (unplayed <= MAX_UNPLAYED) return;
+  // Map iteration is insertion order, so the first unplayed rows are the oldest.
+  for (const [token, a] of byToken) {
+    if (unplayed <= MAX_UNPLAYED) break;
+    if (a.games === 0) { byToken.delete(token); unplayed--; }
+  }
+}
+setInterval(pruneUnplayed, 10 * 60 * 1000).unref();
+
+function sanitizeName(raw: unknown): string {
+  const name = (typeof raw === 'string' ? raw.slice(0, 64) : '').replace(/[^\w\- ]/g, '').trim().slice(0, 16);
   return name || 'Basher' + Math.floor(Math.random() * 9000 + 1000);
 }
 
-/** Resolve or create the account for a hello message. */
-export function hello(token: string | undefined, name: string | undefined): Account {
+/** Resolve or create the account for a hello message (both fields are untrusted). */
+export function hello(tokenRaw: unknown, nameRaw: unknown): Account {
+  const token = typeof tokenRaw === 'string' && tokenRaw.length <= 64 ? tokenRaw : undefined;
+  const name = typeof nameRaw === 'string' ? nameRaw : undefined;
   if (token) {
     const existing = byToken.get(token);
     if (existing) {
-      if (name && sanitizeName(name) !== existing.name) {
-        existing.name = sanitizeName(name);
-        scheduleSave();
+      // Only a real, different name renames the account (an empty or
+      // all-symbol name must not replace it with a random "Basher1234").
+      const clean = name ? name.slice(0, 64).replace(/[^\w\- ]/g, '').trim().slice(0, 16) : '';
+      if (clean && clean !== existing.name) {
+        existing.name = clean;
+        if (existing.games > 0) scheduleSave();
       }
       return existing;
     }
@@ -79,8 +149,8 @@ export function hello(token: string | undefined, name: string | undefined): Acco
     createdAt: new Date().toISOString(),
   };
   byToken.set(acc.token, acc);
-  scheduleSave();
-  return acc;
+  if (byToken.size % 500 === 0) pruneUnplayed();
+  return acc; // not written to disk until this account finishes a game
 }
 
 export function recordResult(token: string, won: boolean) {

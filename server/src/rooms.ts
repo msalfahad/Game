@@ -5,11 +5,12 @@ import { FreeSim } from './freesim.js';
 import { onlineGame, poolFor } from './catalog.js';
 import { recordResult, type Account } from './accounts.js';
 import { HEROES } from './heroes.js';
+import { cleanInput, cleanRoomCode, cleanShortText, teamWinner, tieOrder } from './guard.js';
 import {
   MAX_PLAYERS, SERIES_GAMES, SERIES_WIN,
   type MatchEndMsg, type MatchMode, type MatchPlayerInfo, type MatchStartMsg,
   type QueueUpdateMsg, type RematchUpdateMsg, type RoomUpdateMsg,
-  type SeriesEndMsg, type SeriesNextMsg,
+  type InputMsg, type SeriesEndMsg, type SeriesNextMsg,
 } from './protocol.js';
 
 // Party rooms (4-letter codes) + the quick-play queue. Both feed a best-of-5
@@ -19,6 +20,15 @@ import {
 
 const QUEUE_BOT_FILL_SEC = 5; // a lone player is in a match within seconds — an empty-feeling lobby kills a party game
 const INTRO_SEC = 5; // countdown shown before each game (and result gap between)
+// A player whose client goes silent (phone call, app switch, dead link) must
+// not keep running on their last stick position: after this long without an
+// input packet the held direction is released. Clients send at 30 Hz.
+const STALE_INPUT_MS = 400;
+// Watchdog for a game whose sim crashed or got stuck: no snapshot for
+// SIM_STALL_MS, or still running GAME_OVERRUN_SEC after its planned duration,
+// ends that one game so the series (and every other room) carries on.
+const GAME_OVERRUN_SEC = 20;
+const SIM_STALL_MS = 3000;
 
 interface SeriesState {
   seats: MatchSeat[];
@@ -30,6 +40,7 @@ interface SeriesState {
   phase: 'countdown' | 'playing' | 'ended';
   timer: ReturnType<typeof setTimeout> | null;
   rematch: Set<number>;        // slots that voted to rematch
+  watchdog?: ReturnType<typeof setInterval> | null; // ends a game whose sim stalled or overran
 }
 
 interface Session {
@@ -58,8 +69,14 @@ export class Lobby {
   private queue: string[] = [];
   private queueTimer: ReturnType<typeof setTimeout> | null = null;
   private queueDeadline = 0;
+  /** Last accepted input per socket, to release a held stick when a client goes silent. */
+  private lastInputs = new Map<string, { msg: InputMsg; at: number; stale: boolean }>();
 
-  constructor() {}
+  constructor() {
+    setInterval(() => {
+      try { this.releaseStaleInputs(); } catch (e) { console.error('[lobby] stale-input sweep failed', e); }
+    }, 100).unref();
+  }
 
   addSession(socket: Socket, account: Account) {
     this.sessions.set(socket.id, {
@@ -74,9 +91,9 @@ export class Lobby {
     });
   }
 
-  setHero(socketId: string, heroKey: string) {
+  setHero(socketId: string, heroKey: unknown) {
     const s = this.sessions.get(socketId);
-    if (!s) return;
+    if (!s || typeof heroKey !== 'string') return;
     if (HEROES.some((h) => h.key === heroKey)) s.heroKey = heroKey;
     if (s.roomCode) this.broadcastRoom(s.roomCode);
   }
@@ -89,12 +106,16 @@ export class Lobby {
     if (s.match) s.match.dropPlayer(socketId);
     if (s.series) this.detachFromSeries(socketId, s.series);
     this.sessions.delete(socketId);
+    this.lastInputs.delete(socketId);
   }
 
   // --- quick play -----------------------------------------------------------
   joinQueue(socketId: string) {
     const s = this.sessions.get(socketId);
     if (!s || s.inQueue || s.match) return;
+    // Still seated in a series (intermission / results)? Leave it first — one
+    // client must never be in two series at once.
+    if (s.series) this.detachFromSeries(socketId, s.series);
     this.leaveRoom(socketId);
     s.inQueue = true;
     this.queue.push(socketId);
@@ -138,6 +159,7 @@ export class Lobby {
   createRoom(socketId: string): string | null {
     const s = this.sessions.get(socketId);
     if (!s || s.match) return null;
+    if (s.series) this.detachFromSeries(socketId, s.series);
     this.leaveQueue(socketId);
     this.leaveRoom(socketId);
     let code = '';
@@ -151,11 +173,13 @@ export class Lobby {
     return code;
   }
 
-  joinRoom(socketId: string, codeRaw: string): string | null {
+  joinRoom(socketId: string, codeRaw: unknown): string | null {
     const s = this.sessions.get(socketId);
-    const code = (codeRaw || '').toUpperCase().trim();
-    const room = this.rooms.get(code);
-    if (!s || !room || room.started || room.members.length >= MAX_PLAYERS || s.match) return null;
+    const code = cleanRoomCode(codeRaw);
+    const room = code ? this.rooms.get(code) : undefined;
+    if (!s || !code || !room || room.started || room.members.length >= MAX_PLAYERS || s.match) return null;
+    if (room.members.includes(socketId)) return code; // already in this room
+    if (s.series) this.detachFromSeries(socketId, s.series);
     this.leaveQueue(socketId);
     this.leaveRoom(socketId);
     room.members.push(socketId);
@@ -167,7 +191,7 @@ export class Lobby {
   }
 
   /** Host switches the room between free-for-all and 2v2. */
-  setRoomMode(socketId: string, mode: MatchMode) {
+  setRoomMode(socketId: string, mode: unknown) {
     const s = this.sessions.get(socketId);
     if (!s || !s.roomCode) return;
     const room = this.rooms.get(s.roomCode);
@@ -180,9 +204,9 @@ export class Lobby {
   }
 
   /** Host picks a specific map (or 'random') for the room. */
-  setRoomGame(socketId: string, gameId: string) {
+  setRoomGame(socketId: string, gameId: unknown) {
     const s = this.sessions.get(socketId);
-    if (!s || !s.roomCode) return;
+    if (!s || !s.roomCode || typeof gameId !== 'string') return;
     const room = this.rooms.get(s.roomCode);
     if (!room || room.hostId !== socketId || room.started) return;
     if (gameId !== 'random' && !poolFor(room.mode).some((g) => g.id === gameId)) return;
@@ -350,12 +374,36 @@ export class Lobby {
     const gameId = process.env.FORCE_GAME ?? state.gameIds[state.index];
     const def = onlineGame(gameId) ?? pool[0];
     const seats = state.seats, mode = state.mode;
-    const sendState = (socketId: string, m: any) => this.sessions.get(socketId)?.socket.emit('state', m);
+    let beat = Date.now(); // last time the sim produced a snapshot
+    const sendState = (socketId: string, m: any) => { beat = Date.now(); this.sessions.get(socketId)?.socket.emit('state', m); };
     const endMatch = (endMsg: MatchEndMsg) => this.onGameEnd(state, endMsg);
-    const sim: GameSim = def.mechanic === 'goal' ? new HockeySim(seats, mode, sendState, endMatch)
-      : def.mechanic === 'pushout' ? new MatchSim(seats, mode, sendState, endMatch)
-      : new FreeSim(seats, def, mode, sendState, endMatch);
+    let sim: GameSim;
+    try {
+      sim = def.mechanic === 'goal' ? new HockeySim(seats, mode, sendState, endMatch)
+        : def.mechanic === 'pushout' ? new MatchSim(seats, mode, sendState, endMatch)
+        : new FreeSim(seats, def, mode, sendState, endMatch);
+    } catch (e) {
+      console.error(`[lobby] could not build game ${gameId} — skipping it`, e);
+      state.phase = 'playing';
+      this.abortGame(state);
+      return;
+    }
     state.sim = sim; state.phase = 'playing';
+    // Safety net: a sim that crashed or got stuck must not hang the series.
+    if (state.watchdog) clearInterval(state.watchdog);
+    const startedAt = Date.now();
+    let strikes = 0;
+    state.watchdog = setInterval(() => {
+      if (state.sim !== sim || state.phase !== 'playing') return;
+      const now = Date.now();
+      const stalled = now - beat > SIM_STALL_MS;
+      const overran = now - startedAt > (def.duration + GAME_OVERRUN_SEC) * 1000;
+      // Two checks in a row, so one long pause of the whole process is not mistaken for a dead sim.
+      strikes = stalled || overran ? strikes + 1 : 0;
+      if (strikes < 2) return;
+      console.error(`[lobby] game ${gameId} ${overran ? 'overran its ' + def.duration + ' s' : 'stopped ticking'} — ending that game only`);
+      try { this.abortGame(state); } catch (e) { console.error('[lobby] abortGame failed', e); }
+    }, 1000);
     for (const seat of seats) if (seat.socketId) { const sess = this.sessions.get(seat.socketId); if (sess) sess.match = sim; }
     seats.forEach((seat, slot) => {
       if (!seat.socketId) return;
@@ -365,9 +413,44 @@ export class Lobby {
     sim.start();
   }
 
+  /**
+   * End a game that cannot finish by itself (sim failed to build, crashed, or
+   * overran). Nobody is credited with a win; the series simply moves on.
+   */
+  private abortGame(state: SeriesState) {
+    if (state.phase !== 'playing') return;
+    if (state.watchdog) { clearInterval(state.watchdog); state.watchdog = null; }
+    try { state.sim?.stop(); } catch { /* already broken */ }
+    state.sim = null;
+    const order = tieOrder(state.seats.length);
+    const endMsg: MatchEndMsg = {
+      mode: state.mode, winnerTeam: -1, scoreLabel: '',
+      ranking: order.map((slot) => {
+        const seat = state.seats[slot];
+        return { slot, name: seat.name, heroKey: seat.heroKey, lives: 0, dead: false, team: state.mode === '2v2' ? seat.team : slot };
+      }),
+    };
+    for (const seat of state.seats) {
+      if (!seat.socketId) continue;
+      const sess = this.sessions.get(seat.socketId);
+      if (!sess) continue;
+      sess.match = null;
+      sess.socket.emit('match:end', endMsg);
+    }
+    state.phase = 'countdown';
+    if (state.index + 1 >= SERIES_GAMES) {
+      if (state.timer) clearTimeout(state.timer);
+      state.timer = setTimeout(() => { state.timer = null; this.endSeries(state); }, INTRO_SEC * 1000);
+    } else {
+      state.index++;
+      this.beginIntermission(state, INTRO_SEC, null);
+    }
+  }
+
   private onGameEnd(state: SeriesState, endMsg: MatchEndMsg) {
     if (state.phase !== 'playing') return;
     state.phase = 'countdown';
+    if (state.watchdog) { clearInterval(state.watchdog); state.watchdog = null; }
     const winnerSlot = endMsg.ranking[0]?.slot ?? 0;
     if (state.mode === '2v2') { if (endMsg.winnerTeam === 0 || endMsg.winnerTeam === 1) state.score[endMsg.winnerTeam]++; }
     else state.score[winnerSlot] = (state.score[winnerSlot] ?? 0) + 1;
@@ -394,11 +477,14 @@ export class Lobby {
   private endSeries(state: SeriesState) {
     state.phase = 'ended';
     state.rematch.clear();
-    const winnerTeam = state.mode === '2v2' ? (state.score[0] >= state.score[1] ? 0 : 1) : -1;
+    const winnerTeam = state.mode === '2v2' ? teamWinner(state.score[0], state.score[1]) : -1;
+    // Sorted by wins; players level on wins are ordered at random rather than
+    // by seat, so the host / first-in-queue is not always listed as the winner.
+    const tie = tieOrder(state.seats.length);
     const standings = state.seats.map((s, i) => ({
       slot: i, name: s.name, heroKey: s.heroKey, team: state.mode === '2v2' ? s.team : i,
       wins: state.mode === '2v2' ? state.score[s.team] : (state.score[i] ?? 0),
-    }));
+    })).sort((a, b) => b.wins - a.wins || (state.mode === '2v2' ? a.slot - b.slot : tie[a.slot] - tie[b.slot]));
     const msg: SeriesEndMsg = { mode: state.mode, score: [...state.score], winnerTeam, standings, players: this.playersInfo(state) };
     this.seriesEmit(state, 'series:end', msg);
   }
@@ -407,7 +493,7 @@ export class Lobby {
   sendReaction(socketId: string, emojiRaw: unknown) {
     const s = this.sessions.get(socketId);
     if (!s?.series) return;
-    const emoji = String(emojiRaw ?? '').slice(0, 12);
+    const emoji = cleanShortText(emojiRaw, 12);
     const slot = this.slotOf(s.series, socketId);
     if (!emoji || slot < 0) return;
     this.seriesEmit(s.series, 'reaction:show', { slot, emoji });
@@ -442,6 +528,8 @@ export class Lobby {
     const slot = this.slotOf(state, socketId);
     if (seat) seat.socketId = null; // seat keeps playing as a bot
     const sess = this.sessions.get(socketId);
+    // Mid-game: hand the hero to the bot AI and stop sending this socket state.
+    try { state.sim?.dropPlayer(socketId); } catch (e) { console.error('[lobby] dropPlayer failed', e); }
     if (sess) { sess.series = null; sess.match = null; }
     if (slot >= 0) state.rematch.delete(slot);
     if (!state.seats.some((x) => x.socketId)) { this.disposeSeries(state); return; }
@@ -459,13 +547,33 @@ export class Lobby {
 
   private disposeSeries(state: SeriesState) {
     if (state.timer) { clearTimeout(state.timer); state.timer = null; }
+    if (state.watchdog) { clearInterval(state.watchdog); state.watchdog = null; }
     if (state.sim) { state.sim.stop(); state.sim = null; }
     state.phase = 'ended';
     for (const seat of state.seats) if (seat.socketId) { const sess = this.sessions.get(seat.socketId); if (sess && sess.series === state) { sess.series = null; sess.match = null; } }
   }
 
-  handleInput(socketId: string, msg: unknown) {
+  /** Untrusted client input: validated + clamped here, before any sim sees it. */
+  handleInput(socketId: string, raw: unknown) {
     const s = this.sessions.get(socketId);
-    if (s?.match) s.match.applyInput(socketId, msg as any);
+    if (!s?.match) return;
+    const msg = cleanInput(raw);
+    if (!msg) return;
+    this.lastInputs.set(socketId, { msg, at: Date.now(), stale: false });
+    s.match.applyInput(socketId, msg);
+  }
+
+  /** Release the held direction of every player whose client has gone silent. */
+  private releaseStaleInputs() {
+    const now = Date.now();
+    for (const [id, rec] of this.lastInputs) {
+      if (rec.stale || now - rec.at < STALE_INPUT_MS) continue;
+      rec.stale = true;
+      const s = this.sessions.get(id);
+      if (!s) { this.lastInputs.delete(id); continue; }
+      if (s.match && (rec.msg.ax !== 0 || rec.msg.ay !== 0)) {
+        s.match.applyInput(id, { ...rec.msg, ax: 0, ay: 0, jump: false, ult: false });
+      }
+    }
   }
 }
