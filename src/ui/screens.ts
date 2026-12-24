@@ -2,12 +2,15 @@ import { HEROES, type Hero } from '../data/characters';
 import { SFX } from '../core/audio';
 import { portraitImg, attachPortraitFallback } from './portrait';
 import { initCharSelect3d, startCharSelect3d, stopCharSelect3d, setCharSelectSelected } from './charselect3d';
-import { FAMILIES, familyGames, gameById, type GameDef } from '../data/maps';
+import { FAMILIES, GAMES, familyGames, gameById, type GameDef } from '../data/maps';
 import { dailyChallenge } from '../data/daily';
 import { howTo, howToCardHtml } from '../data/howto';
 import type { Player } from '../game/player';
 import { TUNING, saveTuning, resetTuning } from '../core/tuning';
 import { store, DEBUG } from '../core/storage';
+import { prefs, setPref, onPrefsChange, canVibrate, haptic, type Prefs } from '../core/prefs';
+import { resetCoach } from './coach';
+import { CB_SHAPES } from './hud';
 
 // Screen flow (SPEC section 8): title -> hero select -> FAMILY picker ->
 // game picker (4 per family) -> versus -> results, plus a live tuning drawer
@@ -33,6 +36,10 @@ let diff: Diff = 'normal';
 let chosenGameId = 'frost-1';
 /** True while the player came in via the DAILY card: NEXT skips the world list. */
 let dailyPending = false;
+/** The versus screen was opened by QUICK PLAY: BACK returns to the title. */
+let quickPick = false;
+/** Easy games a first-time player gets from QUICK PLAY (one stick, at most one button). */
+const STARTER_GAMES = ['classic-2', 'classic-3', 'classic-5', 'frost-1', 'classic-1', 'pirate-3'];
 
 /**
  * Hide EVERY menu screen — the local ones built here and any screen another
@@ -49,7 +56,8 @@ export function show(id: string) {
   // Only run the live hero animations while the select screen is on view.
   if (id === 'scrChar') startCharSelect3d();
   else stopCharSelect3d();
-  if (id === 'scrTitle') { dailyPending = false; renderDaily(); }
+  if (id === 'scrTitle') { dailyPending = false; quickPick = false; renderDaily(); }
+  if (id === 'scrSettings') refreshSettings();
 }
 
 /** Title-screen daily challenge card: today's game, done-state and day-streak. */
@@ -73,21 +81,49 @@ export function buildScreens(hooks: Hooks) {
   <div id="scrTitle" class="screen hidden">
     <h1>BASH<br>ARENA</h1>
     <p class="tag">${countGames()} party games in ${FAMILIES.length} worlds. Play with friends or bots — every game shows you how to play before it starts.</p>
-    <button class="big" data-go="scrChar">PLAY</button>
+    <button class="big" id="quickBtn">⚡ QUICK PLAY</button>
+    <button class="big" data-go="scrChar">🎮 PICK A GAME</button>
     <button class="daily" id="dailyBtn"></button>
     <button class="big" id="onlineBtn" style="background:var(--aqua);box-shadow:0 5px 0 #0E9CB2">🌐 PLAY ONLINE</button>
     <button class="alt big" id="tvBtn" title="Show the party on a big screen — phones scan a code to join">📺 WATCH ON TV</button>
     <button class="alt big" id="boardBtn">🏆 LEADERBOARD</button>
     <button class="alt big" id="tuneBtn">⚙️ TUNING</button>
-    <div class="settingRow"><span>CAMERA SHAKE</span><input id="shakeSlider" type="range" min="0" max="100" value="0"></div>
-    <div class="settingRow"><span>QUALITY</span>
-      <select id="qualitySel">
-        <option value="low">Low</option><option value="medium">Medium</option>
-        <option value="high" selected>High</option><option value="ultra">Ultra</option>
-      </select>
+    <div id="titleChips">
+      <button class="alt" id="settingsBtn" data-go="scrSettings">⚙️ SETTINGS</button>
+      <button class="alt" id="langBtn" data-noi18n></button>
     </div>
-    <div class="settingRow"><span>MUSIC</span><button id="musicToggle" class="alt">🎵 ON</button></div>
-    <div class="settingRow"><span>ALL SOUND</span><button id="soundToggle" class="alt">🔊 ON</button></div>
+  </div>
+
+  <div id="scrSettings" class="screen hidden">
+    <h2>⚙️ SETTINGS</h2>
+    <div id="setDemo" data-noi18n>
+      <div class="dHeads">${['#4DC3FF', '#FF9C3F', '#7ED321', '#FF4D8D'].map((c, i) => `<div class="dHead" style="border-color:${c}"><i class="cbTag">${CB_SHAPES[i]}</i></div>`).join('')}</div>
+      <div class="dStick"></div>
+      <div class="dBtn"><span class="abFace"><span class="abIc">⚡</span><span class="abLb" id="setDemoLb"></span></span></div>
+    </div>
+    <div class="setList">
+      <div class="setRow"><span class="setLb">LANGUAGE</span>
+        <div class="seg" data-pref="lang" data-noi18n><button data-v="en">English</button><button data-v="ar">العربية</button></div></div>
+      <div class="setRow"><span class="setLb">BUTTON SIZE</span>
+        <div class="seg" data-pref="big"><button data-v="0">NORMAL</button><button data-v="1">LARGE</button></div></div>
+      <div class="setRow"><span class="setLb">BUTTONS SIDE<small>Left-handed? Put the buttons on the left.</small></span>
+        <div class="seg" data-pref="lefty"><button data-v="1">LEFT</button><button data-v="0">RIGHT</button></div></div>
+      <div class="setRow"><span class="setLb">PLAYER SHAPES<small>Colour-blind help: a shape for every player.</small></span>
+        <div class="seg" data-pref="cb"><button data-v="0">OFF</button><button data-v="1">ON</button></div></div>
+      <div class="setRow" id="vibRow"><span class="setLb">VIBRATION<small id="vibNote">A short buzz when you are hit.</small></span>
+        <div class="seg" data-pref="vibrate"><button data-v="0">OFF</button><button data-v="1">ON</button></div></div>
+      <div class="setRow"><span class="setLb">MUSIC</span><button id="musicToggle" class="alt">🎵 ON</button></div>
+      <div class="setRow"><span class="setLb">ALL SOUND</span><button id="soundToggle" class="alt">🔊 ON</button></div>
+      <div class="setRow"><span class="setLb">CAMERA SHAKE</span><input id="shakeSlider" type="range" min="0" max="100" value="0"></div>
+      <div class="setRow"><span class="setLb">QUALITY</span>
+        <select id="qualitySel">
+          <option value="low">Low</option><option value="medium">Medium</option>
+          <option value="high" selected>High</option><option value="ultra">Ultra</option>
+        </select>
+      </div>
+      <div class="setRow"><span class="setLb">FIRST-GAME TIPS<small>Show the 3 control tips again.</small></span><button id="coachReset" class="alt">SHOW AGAIN</button></div>
+    </div>
+    <button class="alt" data-go="scrTitle">◀ BACK</button>
   </div>
 
   <div id="scrChar" class="screen hidden">
@@ -188,6 +224,7 @@ export function buildScreens(hooks: Hooks) {
   });
   refreshAudioUI();
 
+  buildSettings();
   buildTuning();
 
   // Character grid.
@@ -214,11 +251,7 @@ export function buildScreens(hooks: Hooks) {
   initCharSelect3d(tile3d);
 
   document.querySelectorAll('.diff').forEach((d) =>
-    d.addEventListener('click', () => {
-      diff = (d as HTMLElement).dataset.d as Diff;
-      document.querySelectorAll('.diff').forEach((e) => e.classList.remove('sel'));
-      d.classList.add('sel');
-    }),
+    d.addEventListener('click', () => setDiff((d as HTMLElement).dataset.d as Diff)),
   );
 
   // Family cards.
@@ -240,7 +273,19 @@ export function buildScreens(hooks: Hooks) {
   root.querySelectorAll('[data-go]').forEach((b) =>
     b.addEventListener('click', () => show((b as HTMLElement).dataset.go!)),
   );
-  document.getElementById('vsBack')!.addEventListener('click', () => openFamily(gameById(chosenGameId).familyId));
+  document.getElementById('vsBack')!.addEventListener('click', () => {
+    if (quickPick) show('scrTitle');
+    else openFamily(gameById(chosenGameId).familyId);
+  });
+  // QUICK PLAY: a random game, straight to its how-to card — START is the second tap.
+  document.getElementById('quickBtn')!.addEventListener('click', () => {
+    const first = store.get('played') !== '1';
+    const pool = (first ? STARTER_GAMES : GAMES.map((x) => x.id)).filter((id) => id !== chosenGameId);
+    chosenGameId = pool[Math.floor(Math.random() * pool.length)];
+    if (first) setDiff('easy'); // a brand-new player meets gentle bots first
+    toVersus();
+    quickPick = true;
+  });
   document.getElementById('overGames')!.addEventListener('click', () => openFamily(gameById(chosenGameId).familyId));
 
   document.getElementById('charNext')!.addEventListener('click', () => {
@@ -253,12 +298,65 @@ export function buildScreens(hooks: Hooks) {
     show('scrChar'); // pick a hero first, then straight to today's game
   });
 
-  document.getElementById('startBtn')!.addEventListener('click', () =>
-    hooks.onStart({ hero: sel, diff, gameId: chosenGameId }),
-  );
+  document.getElementById('startBtn')!.addEventListener('click', () => {
+    store.set('played', '1');
+    hooks.onStart({ hero: sel, diff, gameId: chosenGameId });
+  });
   document.getElementById('rematchBtn')!.addEventListener('click', () =>
     hooks.onStart({ hero: sel, diff, gameId: chosenGameId }),
   );
+}
+
+function setDiff(d: Diff) {
+  diff = d;
+  document.querySelectorAll('.diff').forEach((e) => e.classList.toggle('sel', (e as HTMLElement).dataset.d === d));
+}
+
+// --- SETTINGS screen --------------------------------------------------------------
+// Segmented switches bound to prefs (src/core/prefs.ts). Every change applies at
+// once — the little preview strip on top shows button size / side / shapes, and
+// the language flips the whole menu live.
+function refreshSettings() {
+  document.querySelectorAll<HTMLElement>('.seg[data-pref]').forEach((seg) => {
+    const k = seg.dataset.pref as keyof Prefs;
+    const cur = typeof prefs[k] === 'boolean' ? (prefs[k] ? '1' : '0') : String(prefs[k]);
+    seg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === cur));
+  });
+  const lang = document.getElementById('langBtn');
+  if (lang) lang.textContent = prefs.lang === 'ar' ? '🌐 English' : '🌐 العربية';
+  const lb = document.getElementById('setDemoLb');
+  if (lb) lb.textContent = prefs.lang === 'ar' ? 'القوة' : 'POWER';
+  const ok = canVibrate();
+  document.getElementById('vibRow')?.classList.toggle('off', !ok);
+  const note = document.getElementById('vibNote');
+  if (note && !ok) note.textContent = 'This phone or browser cannot vibrate.';
+}
+function buildSettings() {
+  document.querySelectorAll<HTMLElement>('.seg[data-pref]').forEach((seg) => {
+    const k = seg.dataset.pref as keyof Prefs;
+    seg.querySelectorAll('button').forEach((b) =>
+      b.addEventListener('click', () => {
+        if (k === 'lang') setPref('lang', b.dataset.v === 'ar' ? 'ar' : 'en');
+        else setPref(k, b.dataset.v === '1');
+        if (k === 'vibrate' && prefs.vibrate) haptic(45);
+        refreshSettings();
+      }),
+    );
+  });
+  document.getElementById('langBtn')!.addEventListener('click', () => setPref('lang', prefs.lang === 'ar' ? 'en' : 'ar'));
+  const again = document.getElementById('coachReset')!;
+  again.addEventListener('click', () => { resetCoach(); again.textContent = '✔ OK'; });
+  // A language switch re-renders the text this file builds itself.
+  onPrefsChange(() => {
+    refreshSettings();
+    renderDaily();
+    updInfo();
+    if (!document.getElementById('scrVs')!.classList.contains('hidden')) {
+      const gm = gameById(chosenGameId);
+      document.getElementById('vsHow')!.innerHTML = howToCardHtml(gm.id, gm.icon, gm.name);
+    }
+  });
+  refreshSettings();
 }
 
 function countGames(): number {

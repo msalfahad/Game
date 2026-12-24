@@ -1,5 +1,11 @@
-import type { Player } from '../game/player';
+import * as THREE from 'three';
+import { HITBOX_RADIUS, type Player } from '../game/player';
+import { SFX } from '../core/audio';
 import { heroImg } from '../data/characters';
+import { tr, t } from '../data/i18n';
+import { prefs, haptic } from '../core/prefs';
+import { abilityOf, hasJump, POWER_SPEC, type AbilitySpec } from '../data/howto';
+import type { Input } from '../core/input';
 
 // In-match HUD (SPEC section 12): corner player panels (head + score/status),
 // top-center timer + objective, banner callouts, and the ability hint.
@@ -15,8 +21,126 @@ export function showHud(on: boolean) {
   for (const el of [headsEl, clockEl, objectiveEl]) el.classList.toggle('hidden', !on);
   document.getElementById('mute')!.classList.toggle('hidden', !on);
   document.getElementById('quit')!.classList.toggle('hidden', !on);
-  abilityHintEl.style.display = on ? 'block' : 'none';
-  if (!on) { hideClimbMap(); hideIntro(); }
+  if (!on) { setControls(null); hideClimbMap(); hideIntro(); }
+}
+
+// --- The round action button + JUMP button --------------------------------------
+// One labelled button in the bottom corner says what it does in THIS game
+// (POWER, THROW, JUMP …). A ring around it fills while the power recharges, it
+// pulses when ready, and it is greyed out with "NOT USED" in games without a
+// button. JUMP sits above it in games where jumping avoids something. Both are
+// plain DOM over the canvas: `.ctl` scales with the "large buttons" setting,
+// `.ctlR` swaps side in left-handed mode (styles.css, CONTROLS block).
+
+abilityHintEl.className = 'ctl ctlR abOff';
+abilityHintEl.setAttribute('data-nostick', '');
+abilityHintEl.innerHTML = '<span class="abFace"><span class="abIc"></span><span class="abLb"></span></span>';
+const abIc = abilityHintEl.querySelector('.abIc') as HTMLElement;
+const abLb = abilityHintEl.querySelector('.abLb') as HTMLElement;
+const jumpBtnEl = document.createElement('div');
+jumpBtnEl.id = 'jumpBtn';
+jumpBtnEl.className = 'ctl ctlR';
+jumpBtnEl.setAttribute('data-nostick', '');
+jumpBtnEl.style.display = 'none';
+jumpBtnEl.innerHTML = '<span class="abFace"><span class="abIc">⤴</span><span class="abLb"></span></span>';
+abilityHintEl.after(jumpBtnEl);
+
+let hudInput: Input | null = null;
+/** main.ts hands over the input object once, so the buttons can queue presses. */
+export function bindInput(input: Input) {
+  hudInput = input;
+}
+const flash = (el: HTMLElement) => {
+  el.classList.add('abDown');
+  setTimeout(() => el.classList.remove('abDown'), 130);
+};
+abilityHintEl.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  if (abSpec === 'none' || abSpec === 'own') return;
+  hudInput?.pressAbility();
+  flash(abilityHintEl);
+  haptic(12);
+});
+jumpBtnEl.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  hudInput?.pressJump();
+  flash(jumpBtnEl);
+  haptic(10);
+});
+
+let abSpec: AbilitySpec = 'own';
+let abIcon = '';
+let cdMax = 0;
+let cdShown = -1;
+let cdSecs = '';
+
+/** Put a word + icon on the action button, grey it out ('none') or hide it ('own'). */
+export function setAbility(spec: AbilitySpec) {
+  abSpec = spec;
+  cdMax = 0;
+  cdShown = -1;
+  cdSecs = '';
+  abilityHintEl.style.display = spec === 'own' ? 'none' : 'flex';
+  abilityHintEl.classList.toggle('abNone', spec === 'none');
+  abilityHintEl.classList.remove('ready', 'armed');
+  abilityHintEl.style.setProperty('--cd', '1');
+  if (spec === 'own') return;
+  abIcon = spec === 'none' ? '🚫' : spec.icon;
+  abIc.textContent = abIcon;
+  abLb.textContent = spec === 'none' ? t('NOT USED') : t(spec.label);
+  abilityHintEl.classList.toggle('abLong', abLb.textContent.length > 7);
+}
+/** Change only the word (Crate Brawl: THROW with a crate in hand, POWER without). */
+export function setAbilityLabel(spec: { label: string; icon: string }) {
+  if (abSpec === 'own' || abSpec === 'none' || abSpec.label === spec.label) return;
+  abSpec = spec;
+  abIcon = spec.icon;
+  abLb.textContent = t(spec.label);
+  abilityHintEl.classList.toggle('abLong', abLb.textContent.length > 7);
+  if (!cdSecs) abIc.textContent = abIcon;
+}
+export function setJumpButton(on: boolean) {
+  jumpBtnEl.style.display = on ? 'flex' : 'none';
+  (jumpBtnEl.querySelector('.abLb') as HTMLElement).textContent = t('JUMP');
+}
+/**
+ * Set up the shared buttons for a game (null = no match on screen). A game that
+ * draws its own buttons simply gets none of these.
+ */
+export function setControls(gameId: string | null) {
+  if (!gameId || document.documentElement.classList.contains('tv')) {
+    abilityHintEl.style.display = 'none';
+    jumpBtnEl.style.display = 'none';
+    abSpec = 'own';
+    return;
+  }
+  setAbility(abilityOf(gameId));
+  setJumpButton(hasJump(gameId));
+}
+export { POWER_SPEC };
+
+/**
+ * Per-frame state of the action button. `cd` = seconds until the power is back
+ * (0 = ready): the ring fills as it counts down and the icon shows the seconds.
+ */
+export function setAbilityHint(state: 'armed' | 'ready' | '', cd = 0) {
+  if (abSpec === 'own' || abSpec === 'none') return;
+  const ready = state === 'ready' && cd <= 0;
+  abilityHintEl.classList.toggle('ready', ready);
+  abilityHintEl.classList.toggle('armed', state === 'armed');
+  if (cd > cdMax) cdMax = cd; // a new cooldown just started
+  if (cd <= 0) cdMax = 0;
+  const frac = cd > 0 && cdMax > 0 ? Math.round((1 - cd / cdMax) * 40) / 40 : 1;
+  if (frac !== cdShown) {
+    cdShown = frac;
+    abilityHintEl.style.setProperty('--cd', String(frac));
+  }
+  const secs = cd > 0.05 ? String(Math.ceil(cd)) : '';
+  if (secs !== cdSecs) {
+    cdSecs = secs;
+    abIc.textContent = secs || abIcon;
+    abilityHintEl.classList.toggle('abWait', !!secs);
+  }
 }
 
 // --- Match intro: 3-2-1-GO digits, control ribbon, "YOU" marker ---------------
@@ -36,7 +160,7 @@ function introEl(id: string): HTMLElement {
 /** Big centre-screen countdown digit ("3", "2", "1") or the GO call. */
 export function showCount(text: string, go = false) {
   const e = introEl('countNum');
-  e.textContent = text;
+  e.textContent = tr(text);
   e.className = go ? 'go' : '';
   // Restart the pop-in animation for every new digit.
   e.style.animation = 'none';
@@ -72,7 +196,7 @@ export function placeHowLine() {
   if (!e || e.style.display === 'none') return;
   const r = e.getBoundingClientRect();
   let top = innerHeight - 12; // lowest allowed bottom edge of the ribbon
-  const blockers = Array.from(document.querySelectorAll<HTMLElement>('body > div[id$="UI"] button, #abilityHint'));
+  const blockers = Array.from(document.querySelectorAll<HTMLElement>('body > div[id$="UI"] button, #abilityHint, #jumpBtn'));
   for (const b of blockers) {
     const br = b.getBoundingClientRect();
     if (br.width === 0 || br.height === 0) continue; // hidden button
@@ -93,7 +217,11 @@ export function hideHowLine(fade = false) {
 /** "YOU ▼" marker above the local hero, at screen position (x, y) in px. */
 export function setYouMark(x: number, y: number) {
   const e = introEl('youMark');
-  if (!e.firstChild) e.innerHTML = '<span>YOU<br>▼</span>';
+  if (e.dataset.lang !== prefs.lang) {
+    e.dataset.lang = prefs.lang;
+    e.innerHTML = '<span></span>';
+    e.firstElementChild!.append(t('YOU'), document.createElement('br'), '▼');
+  }
   e.style.display = 'block';
   // Keep the whole word on screen when the hero stands at the edge.
   const cx = Math.max(30, Math.min(innerWidth - 30, x));
@@ -108,7 +236,50 @@ export function hideIntro() {
   hideCount();
   hideHowLine();
   hideYouMark();
+  onlineIntroT = 0;
+  onlineGoT = 0;
   document.body.classList.remove('counting');
+}
+
+const markV = new THREE.Vector3();
+/** Keep the "YOU ▼" marker over a hero (hidden while it is dead or off screen). */
+export function trackYou(cam: THREE.Camera, you: Player) {
+  const v = markV;
+  you.group.getWorldPosition(v);
+  v.y += HITBOX_RADIUS * 2.15 * 0.9; // just above the hero's head
+  v.project(cam);
+  if (you.dead || !you.group.visible || v.z > 1 || Math.abs(v.x) > 1.05 || Math.abs(v.y) > 1.05) hideYouMark();
+  else setYouMark((v.x * 0.5 + 0.5) * innerWidth, (-v.y * 0.5 + 0.5) * innerHeight);
+}
+
+// --- Online match intro ----------------------------------------------------------
+// Online the countdown is the SERVER's: the series intermission counts 3-2-1 on
+// every phone (src/ui/online.ts), the match message is the GO. Nothing is frozen
+// on the client, so all phones stay in step. From GO the same control ribbon and
+// YOU marker as offline stay up for a few seconds.
+const ONLINE_INTRO = 4.5;
+const ONLINE_GO = 0.8;
+let onlineIntroT = 0;
+let onlineGoT = 0;
+
+export function startOnlineIntro(icon: string, line: string) {
+  onlineIntroT = ONLINE_INTRO;
+  onlineGoT = ONLINE_GO;
+  showCount('GO!', true);
+  showHowLine(icon, line);
+  SFX.gem();
+}
+export function tickOnlineIntro(dt: number, cam: THREE.Camera, you: Player | undefined) {
+  if (onlineGoT > 0) {
+    onlineGoT -= dt;
+    if (onlineGoT <= 0) hideCount();
+  }
+  if (onlineIntroT <= 0) return;
+  onlineIntroT -= dt;
+  if (onlineIntroT <= 0) {
+    hideHowLine(true);
+    hideYouMark();
+  } else if (you) trackYou(cam, you);
 }
 
 // --- Climb minimap -----------------------------------------------------------
@@ -163,13 +334,16 @@ export function hideClimbMap() {
   climbDots = [];
 }
 
+/** Colour-blind markers: one shape per player slot, on the score card and over the hero. */
+export const CB_SHAPES = ['●', '▲', '■', '◆'];
+
 export function makeHeads(players: Player[], initialScore: string | number) {
   headsEl.innerHTML = '';
   for (const p of players) {
     const d = document.createElement('div');
     d.className = 'head' + (p.you ? ' you' : '');
     d.style.borderColor = p.you ? '#FFD23F' : p.hero.col + '66';
-    d.innerHTML = `<img src="${heroImg(p.hero)}"><div class="sc">${initialScore}</div>`;
+    d.innerHTML = `<img src="${heroImg(p.hero)}"><div class="sc">${initialScore}</div><i class="cbTag">${CB_SHAPES[p.index % 4]}</i>`;
     headsEl.appendChild(d);
     p.headEl = d;
     p.scoreEl = d.querySelector('.sc');
@@ -192,13 +366,13 @@ export function setClock(secondsLeft: number) {
 }
 
 export function setObjective(text: string) {
-  objectiveEl.textContent = text;
+  objectiveEl.textContent = tr(text);
 }
 
 /** `ms` = how long it stays up; 0 keeps it up until the next banner / hideBanner(). */
 export function banner(text: string, col = '#FFD23F', ms = 900) {
   if (!text) return;
-  bannerEl.textContent = text;
+  bannerEl.textContent = tr(text);
   bannerEl.style.color = col;
   bannerEl.style.opacity = '1';
   clearTimeout(bannerTimer);
@@ -222,12 +396,9 @@ export function taunt(heroName: string, text: string, col: string) {
   const who = document.createElement('b');
   who.textContent = heroName.toUpperCase();
   who.style.color = col;
-  el.append(who, ' ', document.createTextNode(text));
+  el.append(who, ' ', document.createTextNode(tr(text)));
   el.className = 'show';
   clearTimeout(tauntTimer);
   tauntTimer = window.setTimeout(() => el!.classList.remove('show'), 2300);
 }
 
-export function setAbilityHint(state: 'armed' | 'ready' | '') {
-  abilityHintEl.className = state;
-}

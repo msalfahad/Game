@@ -5,6 +5,7 @@ import { setupRoster, tickRoster, rankBy } from '../freeroam';
 import { matchTime } from '../../core/tuning';
 import { SFX } from '../../core/audio';
 import { setScore } from '../../ui/hud';
+import { tr } from '../../data/i18n';
 
 // RACE KART (Dune Clash). Four karts race CLOCKWISE... no — anticlockwise round a
 // desert ring track. You always cruise forward; hold SPEED to floor it and steer
@@ -745,12 +746,12 @@ export class KartGame implements GameModule {
     ui.id = 'kartUI';
     ui.style.cssText = 'position:fixed;inset:0;z-index:8;pointer-events:none;font-family:Nunito,system-ui,sans-serif;';
     ui.innerHTML = `
-      <div data-nostick style="position:fixed;right:20px;bottom:26px;display:flex;flex-direction:column;gap:14px;align-items:center;">
-        <button id="kItem" style="pointer-events:auto;">🎁 ITEM</button>
-        <button id="kSpeed" style="pointer-events:auto;">🏁 SPEED</button>
+      <div data-nostick class="ctl ctlR" style="--r:20px;--b:26px;display:flex;flex-direction:column;gap:14px;align-items:stretch;">
+        <button id="kItem" data-key="alt1" style="pointer-events:auto;">🎁 ${tr('ITEM')}</button>
+        <button id="kSpeed" data-key="up jump" style="pointer-events:auto;">🏁 ${tr('SPEED')}</button>
       </div>`;
     document.body.appendChild(ui);
-    const btnCss = 'font-family:Bungee,system-ui,sans-serif;font-size:18px;border:none;border-radius:16px;padding:16px 22px;color:#12142e;cursor:pointer;box-shadow:0 5px 0 rgba(0,0,0,.35);touch-action:none;user-select:none;';
+    const btnCss = 'font-family:Bungee,system-ui,sans-serif;font-size:18px;border:none;border-radius:16px;padding:16px 22px;min-height:62px;color:#12142e;cursor:pointer;box-shadow:0 5px 0 rgba(0,0,0,.35);touch-action:none;user-select:none;';
     this.itemBtn = ui.querySelector('#kItem')!;
     this.speedBtn = ui.querySelector('#kSpeed')!;
     this.itemBtn.style.cssText += btnCss + 'background:#FFD23F;opacity:0.45;';
@@ -769,7 +770,7 @@ export class KartGame implements GameModule {
   private updateItemBtn() {
     if (!this.itemBtn) return;
     const has = !!this.held[0];
-    this.itemBtn.textContent = has ? `${ITEM_EMOJI[this.held[0]!]} USE` : '🎁 ITEM';
+    this.itemBtn.textContent = has ? `${ITEM_EMOJI[this.held[0]!]} ${tr('USE')}` : `🎁 ${tr('ITEM')}`;
     this.itemBtn.style.opacity = has ? '1' : '0.45';
   }
 

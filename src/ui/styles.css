@@ -118,9 +118,7 @@ button.big { width: 100%; max-width: 280px; }
 
 #banner { position: fixed; top: 32%; left: 0; right: 0; padding: 0 10px; text-wrap: balance; text-align: center; z-index: 8; pointer-events: none; font-family: 'Bungee', system-ui, sans-serif; font-size: clamp(22px, 7vw, 40px); color: var(--gold); text-shadow: 0 4px 0 rgba(0, 0, 0, .5); opacity: 0; transition: opacity .2s; }
 
-#abilityHint { position: fixed; right: 26px; bottom: 30px; z-index: 5; font-size: 40px; opacity: .14; filter: grayscale(1); transition: opacity .2s, transform .1s; display: none; }
-#abilityHint.ready { opacity: .4; filter: none; }
-#abilityHint.armed { opacity: .85; filter: none; transform: scale(1.15); }
+/* #abilityHint (the round action button) is styled in the CONTROLS block below. */
 
 /* Invisible stick */
 #stickBase { position: fixed; width: 120px; height: 120px; border-radius: 50%; z-index: 6; pointer-events: none;
@@ -260,7 +258,6 @@ button.daily.done { background: linear-gradient(180deg, #3DBE6C, #25894A); box-s
 
 /* While the countdown runs the game's buttons are visibly "not yet". */
 body.counting > div[id$="UI"] button { opacity: .45 !important; filter: grayscale(.6); }
-body.counting #abilityHint { opacity: .14 !important; }
 
 /* Per-game HUD widgets (minimaps, counters, team hearts) live in one band under
    the rule line instead of each hard-coding a `top` that lands on the clock. */
@@ -280,6 +277,154 @@ body.counting #abilityHint { opacity: .14 !important; }
   #howLine { max-width: min(46vw, 430px); font-size: 13px; }
   #countNum { top: 36%; }
 }
+
+/* ==========================================================================
+   CONTROLS & EASE OF PLAY (controls agent) — in-match buttons, coach overlay,
+   quit confirmation, SETTINGS screen, colour-blind markers, Arabic / RTL.
+   Everything here is new selectors or scoped under html.lefty / html.btn-big /
+   html.cb / html[lang=ar]; no title / hero-select / results styling.
+   ========================================================================== */
+
+/* --- Shared rules for every in-match button ---------------------------------
+   .ctl      scales with SETTINGS > BUTTON SIZE (zoom keeps stacked buttons apart)
+   .ctlR/.ctlL  anchored to the right / left edge by --r / --l and --b; they swap
+             sides in left-handed mode. Raft paddles and centred buttons use
+             only .ctl, so LEFT stays on the left. */
+:root { --ctl-zoom: 1; }
+html.btn-big { --ctl-zoom: 1.2; }
+.ctl { zoom: var(--ctl-zoom); touch-action: none; user-select: none; -webkit-user-select: none; }
+.ctlR { position: fixed; right: var(--r, 18px); left: auto; bottom: calc(var(--b, 24px) + env(safe-area-inset-bottom, 0px)); }
+.ctlL { position: fixed; left: var(--l, 18px); right: auto; bottom: calc(var(--b, 24px) + env(safe-area-inset-bottom, 0px)); }
+html.lefty .ctlR { right: auto; left: var(--r, 18px); }
+html.lefty .ctlL { left: auto; right: var(--l, 18px); }
+/* Game overlays are laid out for hands, not for reading direction. */
+body > div[id$="UI"] { direction: ltr; }
+
+/* --- The round action button (#abilityHint keeps its old id so TV mode still hides it) */
+#abilityHint, #jumpBtn { z-index: 8; display: none; align-items: center; justify-content: center; border-radius: 50%; cursor: pointer; pointer-events: auto;
+  box-shadow: 0 5px 0 rgba(0, 0, 0, .42); transition: transform .08s; }
+#abilityHint { --r: 16px; --b: 22px; width: 88px; height: 88px; padding: 6px;
+  background: conic-gradient(var(--gold) calc(var(--cd, 1) * 1turn), rgba(244, 247, 255, .22) 0); }
+#jumpBtn { --r: 24px; --b: 124px; width: 72px; height: 72px; padding: 4px; background: #BFFFC4; }
+.abFace { width: 100%; height: 100%; border-radius: 50%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  background: radial-gradient(circle at 50% 28%, #46549C, #1A1F3D 78%); color: var(--ink); pointer-events: none; }
+#jumpBtn .abFace { background: radial-gradient(circle at 50% 28%, #9BF59B, #3FC45A 80%); color: #0B2E14; }
+.abIc { font-size: 27px; line-height: 1; }
+#jumpBtn .abIc { font-size: 24px; font-weight: 900; }
+.abLb { font-family: 'Bungee', system-ui, sans-serif; font-size: 12.5px; line-height: 1; text-align: center; max-width: 72px; }
+.abLong .abLb { font-size: 10.5px; max-width: 62px; }
+#abilityHint.ready { animation: abPulse .85s ease-in-out infinite alternate; }
+#abilityHint.ready .abFace { background: radial-gradient(circle at 50% 28%, #6676D8, #262E6E 78%); color: var(--gold); }
+#abilityHint:not(.ready):not(.armed):not(.abNone) .abFace { background: radial-gradient(circle at 50% 28%, #343A5C, #171A30 78%); }
+#abilityHint.armed { background: #FF4D4D; box-shadow: 0 5px 0 rgba(0, 0, 0, .42), 0 0 18px 4px rgba(255, 77, 77, .8); }
+#abilityHint.armed .abFace { background: radial-gradient(circle at 50% 28%, #FF9A9A, #E02A2A 78%); color: #fff; }
+#abilityHint.abWait .abIc { font-family: 'Bungee', system-ui, sans-serif; font-size: 28px; color: var(--gold); }
+#abilityHint.abWait .abLb { opacity: .7; }
+#abilityHint.abNone { pointer-events: none; background: rgba(244, 247, 255, .2); opacity: .62; box-shadow: none; }
+#abilityHint.abNone .abFace { background: #2B3050; color: #B9C0D8; }
+#abilityHint.abNone .abIc { font-size: 22px; filter: grayscale(1); }
+#abilityHint.abNone .abLb { font-family: 'Nunito', sans-serif; font-weight: 900; font-size: 11px; }
+.abDown { transform: scale(.9); }
+@keyframes abPulse {
+  from { box-shadow: 0 5px 0 rgba(0, 0, 0, .42), 0 0 0 0 rgba(255, 210, 63, .7); }
+  to { box-shadow: 0 5px 0 rgba(0, 0, 0, .42), 0 0 0 10px rgba(255, 210, 63, 0); }
+}
+body.counting #abilityHint, body.counting #jumpBtn { opacity: .5; filter: grayscale(.6); animation: none; }
+/* The coach points AT the buttons, so they show in full colour while it is up. */
+body.counting.coaching #abilityHint, body.counting.coaching #jumpBtn, body.counting.coaching > div[id$="UI"] button { opacity: 1 !important; filter: none; }
+html.tv #jumpBtn, html.tv #coach { display: none !important; }
+@media (prefers-reduced-motion: reduce) { #abilityHint.ready { animation: none; } }
+@media (orientation: landscape) and (max-height: 480px) {
+  #abilityHint { width: 78px; height: 78px; --b: 14px; }
+  #jumpBtn { width: 64px; height: 64px; --b: 100px; }
+}
+
+/* --- Quit confirmation: the ✕ grows into "LEAVE?" for a moment ---------------- */
+#quit.ask { width: auto; padding: 0 14px; border-radius: 22px; gap: 6px; font-family: 'Bungee', system-ui, sans-serif; font-size: 14px;
+  background: #E02A2A; border-color: #fff; box-shadow: 0 0 0 4px rgba(224, 42, 42, .35); animation: pulse .35s ease-in-out infinite alternate; }
+
+/* --- Colour-blind markers on the score cards --------------------------------- */
+.cbTag { display: none; }
+html.cb .head { position: relative; }
+html.cb .cbTag { display: flex; position: absolute; top: -6px; left: -6px; width: 21px; height: 21px; border-radius: 50%; align-items: center; justify-content: center;
+  background: #fff; color: #0D1026; border: 2px solid #0D1026; font-size: 12px; font-style: normal; line-height: 1; }
+html.cb .head.you { box-shadow: 0 0 0 2px #fff; }
+
+/* --- First-run coach ------------------------------------------------------------ */
+#coach { position: fixed; inset: 0; z-index: 28; pointer-events: none; }
+#coachRing { position: fixed; border-radius: 22px; border: 4px solid var(--gold); box-shadow: 0 0 0 4000px rgba(8, 10, 26, .62), 0 0 22px 4px rgba(255, 210, 63, .7);
+  animation: coachRing .7s ease-in-out infinite alternate; transition: left .25s, top .25s, width .25s, height .25s; }
+#coachRing.round { border-radius: 50%; }
+@keyframes coachRing { from { border-color: var(--gold); } to { border-color: #fff; } }
+#coachThumb { position: fixed; width: 58px; height: 58px; border-radius: 50%; background: radial-gradient(circle at 50% 32%, rgba(244, 247, 255, .95), rgba(120, 140, 190, .85));
+  border: 3px solid #fff; box-shadow: 0 5px 10px rgba(0, 0, 0, .5); animation: coachThumb 1.5s ease-in-out infinite; display: none; }
+@keyframes coachThumb { 0%, 100% { transform: translate(-28px, 0); } 25% { transform: translate(0, -28px); } 50% { transform: translate(28px, 0); } 75% { transform: translate(0, 26px); } }
+#coachThumb.slide { animation-name: coachSlide; }
+@keyframes coachSlide { 0%, 100% { transform: translate(-46px, 0); } 50% { transform: translate(46px, 0); } }
+#coachBox { position: fixed; left: 50%; transform: translateX(-50%); width: min(340px, 90vw); background: var(--panel); border: 3px solid var(--gold); border-radius: 18px;
+  padding: 12px 14px 12px; text-align: center; pointer-events: auto; box-shadow: 0 6px 0 rgba(0, 0, 0, .4); }
+#coachStep { font-weight: 900; font-size: 12px; color: var(--aqua); }
+#coachTitle { font-family: 'Bungee', system-ui, sans-serif; font-size: 19px; line-height: 1.15; color: var(--gold); margin: 3px 0 4px; }
+#coachText { font-weight: 800; font-size: 15px; line-height: 1.3; }
+#coachBtns { display: flex; gap: 10px; justify-content: center; margin-top: 10px; }
+#coachBtns button { min-height: 46px; padding: 10px 18px; font-size: 15px; }
+#coachSkip { background: transparent; color: var(--ink); box-shadow: none; border: 2px solid rgba(244, 247, 255, .45); }
+
+/* --- SETTINGS screen ----------------------------------------------------------- */
+#scrSettings { gap: 10px; }
+.setList { display: flex; flex-direction: column; gap: 6px; width: min(372px, 94vw); flex: 0 0 auto; }
+.setRow { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--panel); border-radius: 14px; padding: 4px 6px 4px 13px; min-height: 56px; }
+.setRow > .setLb { font-weight: 900; font-size: 14px; line-height: 1.2; text-align: start; flex: 1; }
+.setRow > .setLb small { display: block; font-weight: 700; font-size: 12px; opacity: .8; margin-top: 1px; }
+.seg { display: flex; background: var(--night); border-radius: 12px; padding: 3px; gap: 3px; flex: 0 0 auto; }
+.seg button { min-height: 46px; min-width: 66px; padding: 6px 10px; font-size: 13px; border-radius: 10px; background: transparent; color: var(--ink); box-shadow: none; }
+.seg button.on { background: var(--gold); color: var(--night); box-shadow: 0 3px 0 #C99400; }
+.seg button:active { transform: none; }
+.setRow.off { opacity: .55; }
+.setRow input[type=range] { width: 150px; height: 46px; }
+.setRow select, .setRow > button { min-height: 46px; min-width: 118px; font-size: 13px; padding: 8px 10px; border-radius: 12px; }
+.setRow select { font-family: 'Bungee', system-ui, sans-serif; background: var(--aqua); color: var(--night); border: none; }
+#setDemo { position: relative; flex: 0 0 auto; width: min(372px, 94vw); height: 100px; border-radius: 14px; border: 2px dashed rgba(244, 247, 255, .3); background: rgba(13, 16, 38, .5); overflow: hidden; direction: ltr; }
+#setDemo .dStick { position: absolute; left: 22px; bottom: 16px; width: 70px; height: 70px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .3); background: rgba(90, 104, 140, .3); }
+#setDemo .dStick::after { content: ''; position: absolute; left: 22px; top: 12px; width: 30px; height: 30px; border-radius: 50%; background: rgba(244, 247, 255, .6); }
+#setDemo .dBtn { position: absolute; right: 22px; bottom: 14px; width: 62px; height: 62px; zoom: var(--ctl-zoom); border-radius: 50%; padding: 4px; background: var(--gold); }
+#setDemo .dBtn .abIc { font-size: 19px; } #setDemo .dBtn .abLb { font-size: 9px; }
+html.lefty #setDemo .dStick { left: auto; right: 22px; }
+html.lefty #setDemo .dBtn { right: auto; left: 22px; }
+#setDemo .dHeads { position: absolute; top: 8px; left: 0; right: 0; display: flex; justify-content: center; gap: 12px; }
+#setDemo .dHead { position: relative; width: 30px; height: 22px; border-radius: 7px; border: 2px solid; background: rgba(13, 16, 38, .8); }
+#setDemo .dHead .cbTag { width: 17px; height: 17px; font-size: 10px; top: -7px; left: -8px; }
+html.cb #setDemo .dHead .cbTag { display: flex; position: absolute; }
+#setNote { font-weight: 800; font-size: 12px; opacity: .8; text-align: center; max-width: 340px; }
+
+/* Title: QUICK PLAY + the two small corner chips (settings, language). */
+#quickBtn { background: linear-gradient(180deg, #7CF07C, #34C759); box-shadow: 0 5px 0 #1E8A3A; }
+#titleChips { display: flex; gap: 10px; justify-content: center; width: 100%; max-width: 280px; }
+#titleChips button { flex: 1; min-height: 46px; padding: 8px 10px; font-size: 13px; }
+
+/* --- Arabic / right-to-left ------------------------------------------------------
+   Bungee and Nunito have no Arabic letters: Arabic text falls through to the
+   system Arabic face (no download). Latin digits keep the game faces, so clocks
+   and scores look the same in both languages. */
+html[lang=ar] body, html[lang=ar] button, html[lang=ar] select, html[lang=ar] input {
+  font-family: 'Nunito', 'SF Arabic', 'Geeza Pro', 'Noto Sans Arabic', 'Noto Kufi Arabic', 'Segoe UI', Tahoma, 'DejaVu Sans', system-ui, sans-serif; }
+html[lang=ar] * { letter-spacing: 0 !important; }
+/* Display text: the fallback Arabic face must be bold to sit next to Bungee
+   (font-synthesis off, so Bungee's own Latin glyphs are not smeared bold). */
+html[lang=ar] :is(h1, h2, h3, button, select, .diff, .cc .n, .gameBtn .nm, .famCard .fn, .htName, .htRow b, #banner, #countNum, #youMark span, .resRow .rn, .resRow .rs,
+  .vsCard .n, .abLb, #taunt, .serCount, #coachTitle, .selName, .teamName, .tvLogo, #objective) { font-weight: 900; font-synthesis: none; }
+html[lang=ar] :is(h2, .htName, #banner, #coachTitle, #taunt, button, .gameBtn .nm) { line-height: 1.3; }
+html[lang=ar] h1 { direction: ltr; } /* the logo stays "BASH ARENA" */
+html[lang=ar] .tag, html[lang=ar] .htRow, html[lang=ar] .htTip, html[lang=ar] #howLine, html[lang=ar] #coachText { line-height: 1.45; }
+html[dir=rtl] :is(.htCard, .gameBtn, #overTip, #howLine, .resRow .rn, #selInfo .sl) { text-align: right; }
+html[dir=rtl] .htTip { padding: 6px 0 6px 9px; }
+html[dir=rtl] .htTip .htIc { margin-left: 0; margin-right: 5px; }
+html[dir=rtl] .gameBtn .tier { margin-left: 0; margin-right: 4px; }
+html[dir=rtl] #howLine { padding: 8px 10px 8px 13px; }
+/* Numbers, timers and the score row always read left-to-right. */
+html[dir=rtl] :is(#hudHeads, #clock, .head .sc, .resRow .rs, .serCount, #countNum, .tvCode, #stickBase) { direction: ltr; }
+.htName small { display: block; font-family: 'Nunito', sans-serif; font-weight: 800; font-size: 12px; line-height: 1.2; color: var(--ink); opacity: .75; }
+html[dir=rtl] .htName small { text-align: right; }
 
 /* ==========================================================================
    TV MODE (src/ui/tv.ts) — big-screen spectator. Everything here is scoped to

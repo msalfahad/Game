@@ -1,4 +1,5 @@
 import { SFX } from './audio';
+import { prefs } from './prefs';
 
 // Unified input (SPEC section 9). Produces a movement axis in [-1,1]^2, an
 // "ability" edge trigger, and a jump edge trigger, from three sources:
@@ -6,9 +7,29 @@ import { SFX } from './audio';
 //   - Gamepad (left stick + face buttons), polled each frame
 //   - Touch: floating PS4-style analog that fades in under the thumb, OR a
 //     hidden 1:1 direct-drag mode for 1-axis games like hockey.
-// Tap on the right side of the screen = ability.
+// The round action button (and, as a generous fallback, the bare bottom corner
+// on the button side of the screen) = ability.
+//
+// Every on-screen game button can also be driven from the keyboard / gamepad:
+// a button that carries `data-key="ability"` (or jump / alt1 / alt2 / left /
+// right / up, several allowed) receives the same pointerdown / pointerup a
+// finger would send when that key is pressed and released. So SPEED, the raft
+// paddles, THROW / CATCH / DODGE … need no keyboard code of their own.
+//   Space = ability · Shift = jump · E = alt1 · Q = alt2
+//   pad:  A / RT = ability · X / LB = jump · B = alt1 · Y = alt2 · d-pad
 
 export type StickMode = 'float' | 'hidden' | 'none';
+type Dir = 'left' | 'right' | 'up' | 'down';
+export type Action = Dir | 'ability' | 'jump' | 'alt1' | 'alt2';
+
+/** The on-screen button bound to an action, if one is showing right now. */
+function boundButton(a: Action): HTMLElement | null {
+  const list = document.querySelectorAll<HTMLElement>(`[data-key~="${a}"]`);
+  for (const el of Array.from(list)) if (el.getClientRects().length > 0) return el;
+  return null;
+}
+const fire = (el: HTMLElement, type: 'pointerdown' | 'pointerup') =>
+  el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: 'mouse', isPrimary: true }));
 
 export class Input {
   ax = 0; // -1..1 horizontal
@@ -21,8 +42,9 @@ export class Input {
   private mode: StickMode = 'float';
 
   private keys = { left: 0, right: 0, up: 0, down: 0 };
-  private prevGpAbility = false;
-  private prevGpJump = false;
+  /** Buttons currently held down through a key / pad button (released on key-up). */
+  private held: Partial<Record<Action, HTMLElement>> = {};
+  private gpPrev: Partial<Record<Action, boolean>> = {};
   private gpDriving = false; // the gamepad stick set ax/ay last frame
 
   private stick = { id: null as number | null, ox: 0, oy: 0, lastX: 0 };
@@ -72,6 +94,8 @@ export class Input {
     this.abilityQueued = false;
     this.jumpQueued = false;
     this.gpDriving = false;
+    this.gpPrev = {};
+    for (const a of Object.keys(this.held) as Action[]) this.releaseBound(a);
     if (this.stick.id !== null) this.endStick();
     this.ax = 0;
     this.ay = 0;
@@ -81,6 +105,27 @@ export class Input {
   setMode(mode: StickMode) {
     this.mode = mode;
     this.hideStick();
+  }
+
+  /** The round action button / JUMP button was pressed (touch or mouse). */
+  pressAbility() { if (this.enabled) this.abilityQueued = true; }
+  pressJump() { if (this.enabled) this.jumpQueued = true; }
+
+  /** Send the press to the on-screen button bound to this action. False = none is showing. */
+  private pressBound(a: Action): boolean {
+    if (this.held[a]) return true; // key repeat
+    const el = boundButton(a);
+    if (!el) return false;
+    this.held[a] = el;
+    fire(el, 'pointerdown');
+    return true;
+  }
+  private releaseBound(a: Action): boolean {
+    const el = this.held[a];
+    if (!el) return false;
+    delete this.held[a];
+    fire(el, 'pointerup');
+    return true;
   }
 
   /** Consume the ability trigger (true once per press). */
@@ -103,7 +148,7 @@ export class Input {
    * kept running; Caps Lock disabled WASD altogether. Falls back to a
    * case-insensitive `e.key` for the rare keyboards that send no code.
    */
-  private static keyAction(e: KeyboardEvent): 'left' | 'right' | 'up' | 'down' | 'ability' | 'jump' | null {
+  private static keyAction(e: KeyboardEvent): Action | null {
     switch (e.code) {
       case 'ArrowLeft': case 'KeyA': return 'left';
       case 'ArrowRight': case 'KeyD': return 'right';
@@ -111,6 +156,8 @@ export class Input {
       case 'ArrowDown': case 'KeyS': return 'down';
       case 'Space': return 'ability';
       case 'ShiftLeft': case 'ShiftRight': return 'jump';
+      case 'KeyE': return 'alt1';
+      case 'KeyQ': return 'alt2';
     }
     if (e.code) return null;
     switch ((e.key ?? '').toLowerCase()) {
@@ -120,6 +167,8 @@ export class Input {
       case 'arrowdown': case 's': return 'down';
       case ' ': case 'spacebar': return 'ability';
       case 'shift': return 'jump';
+      case 'e': return 'alt1';
+      case 'q': return 'alt2';
     }
     return null;
   }
@@ -128,6 +177,9 @@ export class Input {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const a = Input.keyAction(e);
     if (!a) return;
+    // A game button that listens for this key takes it (hold = held).
+    if (this.enabled && this.pressBound(a)) { e.preventDefault(); return; }
+    if (a === 'alt1' || a === 'alt2') return;
     if (a === 'ability' || a === 'jump') {
       // Only during a match (a press on a menu is not a game input).
       if (!this.enabled) return;
@@ -143,7 +195,10 @@ export class Input {
   };
   private onKeyUp = (e: KeyboardEvent) => {
     const a = Input.keyAction(e);
-    if (!a || a === 'ability' || a === 'jump') return;
+    if (!a) return;
+    const wasBound = this.releaseBound(a);
+    if (a === 'ability' || a === 'jump' || a === 'alt1' || a === 'alt2') return;
+    if (wasBound && !this.keys[a]) return;
     this.keys[a] = 0;
     this.applyKeys();
   };
@@ -177,13 +232,24 @@ export class Input {
       this.gpDriving = false;
       this.applyKeys();
     }
-    // A / RT = ability, X / LB = jump
-    const ability = !!(gp.buttons[0]?.pressed || gp.buttons[7]?.pressed);
-    const jump = !!(gp.buttons[2]?.pressed || gp.buttons[4]?.pressed);
-    if (ability && !this.prevGpAbility) this.abilityQueued = true;
-    if (jump && !this.prevGpJump) this.jumpQueued = true;
-    this.prevGpAbility = ability;
-    this.prevGpJump = jump;
+    // A / RT = ability, X / LB = jump, B = alt1, Y = alt2, d-pad (or a firm
+    // stick push) = the direction keys. A bound on-screen button gets the
+    // press; otherwise ability / jump queue as usual.
+    const b = (i: number) => !!gp.buttons[i]?.pressed;
+    const now: Partial<Record<Action, boolean>> = {
+      ability: b(0) || b(7), jump: b(2) || b(4), alt1: b(1), alt2: b(3),
+      left: b(14) || lx < -0.6, right: b(15) || lx > 0.6, up: b(12) || ly < -0.6,
+    };
+    for (const a of Object.keys(now) as Action[]) {
+      const on = !!now[a], was = !!this.gpPrev[a];
+      if (on && !was) {
+        if (!this.pressBound(a)) {
+          if (a === 'ability') this.abilityQueued = true;
+          else if (a === 'jump') this.jumpQueued = true;
+        }
+      } else if (!on && was) this.releaseBound(a);
+      this.gpPrev[a] = on;
+    }
   }
 
   // --- Touch ----------------------------------------------------------------
@@ -224,10 +290,13 @@ export class Input {
       // must not spawn a steering stick.
       const tgt = t.target as HTMLElement | null;
       if (tgt && tgt.closest && tgt.closest('button, [data-nostick], #quit, #mute')) continue;
-      // Ability = the ⚡ button in the bottom-right CORNER only. (This used to
-      // be the whole lower-right 38% of the screen, which swallowed movement
-      // drags — you couldn't steer from the right half in hockey.)
-      if (t.clientX >= innerWidth - 150 && t.clientY >= innerHeight - 150) {
+      // Ability = the round action button; a thumb that lands just beside it,
+      // anywhere in that bottom CORNER, still counts. (This used to be the
+      // whole lower-right 38% of the screen, which swallowed movement drags —
+      // you couldn't steer from the right half in hockey.) Left-handed mode
+      // mirrors the corner with the button.
+      const inCorner = prefs.lefty ? t.clientX <= 150 : t.clientX >= innerWidth - 150;
+      if (inCorner && t.clientY >= innerHeight - 150) {
         this.abilityQueued = true;
         continue;
       }

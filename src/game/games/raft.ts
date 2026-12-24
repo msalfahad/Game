@@ -4,6 +4,7 @@ import type { GameModule, MatchContext } from '../context';
 import { matchTime } from '../../core/tuning';
 import { SFX } from '../../core/audio';
 import { setScore } from '../../ui/hud';
+import { tr } from '../../data/i18n';
 
 // CROC RIVER RAFT (Sky tier 1) — a CO-OP river run inspired by Mario Party's
 // River Survival. All four heroes ride ONE big raft, TWO in front and TWO in the
@@ -565,12 +566,12 @@ export class RaftGame implements GameModule {
         <div style="width:112px;height:14px;background:rgba(0,0,0,.45);border:2px solid rgba(255,255,255,.4);border-radius:8px;overflow:hidden;">
           <div id="rPow" style="height:100%;width:100%;background:linear-gradient(90deg,#ff4d4d,#ffd23f,#4DC3FF);transition:width .1s;"></div>
         </div>
-        <div style="font-size:12px;color:#fff;text-shadow:0 1px 2px #000;">PADDLE POWER</div>
+        <div style="font-size:12px;color:#fff;text-shadow:0 1px 2px #000;">${tr('PADDLE POWER')}</div>
       </div>
-      <button id="rLeft"  data-nostick style="pointer-events:auto;position:fixed;left:20px;bottom:26px;">◀ LEFT</button>
-      <button id="rRight" data-nostick style="pointer-events:auto;position:fixed;right:20px;bottom:26px;">RIGHT ▶</button>`;
+      <button id="rLeft"  data-nostick class="ctl" data-key="left" style="pointer-events:auto;position:fixed;left:16px;bottom:26px;">◀ ${tr('LEFT')}</button>
+      <button id="rRight" data-nostick class="ctl" data-key="right" style="pointer-events:auto;position:fixed;right:16px;bottom:26px;">${tr('RIGHT')} ▶</button>`;
     document.body.appendChild(ui);
-    const btnCss = 'font-family:Bungee,system-ui,sans-serif;font-size:20px;border:none;border-radius:18px;padding:20px 26px;color:#12142e;background:#4DC3FF;cursor:pointer;box-shadow:0 5px 0 rgba(0,0,0,.35);touch-action:none;user-select:none;';
+    const btnCss = 'font-family:Bungee,system-ui,sans-serif;font-size:19px;border:none;border-radius:18px;padding:20px 20px;min-width:128px;color:#12142e;background:#4DC3FF;cursor:pointer;box-shadow:0 5px 0 rgba(0,0,0,.35);touch-action:none;user-select:none;';
     this.leftBtn = ui.querySelector('#rLeft')!;
     this.rightBtn = ui.querySelector('#rRight')!;
     this.leftBtn.style.cssText += btnCss;
