@@ -60,10 +60,10 @@ and `cd server && npm run build` are clean.
 - Also fixed while there: Space/Shift pressed on a menu are not carried into the
   match; a started match blurs the focused START button (Space could re-click
   it); gamepad stick release stops the hero; Ctrl/Cmd/Alt shortcuts are ignored.
-- Note for balance (Agent 1): buttons that sat inside the ⚡ corner used to fire
-  **twice** per tap where the game has no cooldown (Musical Chairs RUN, right
-  part of the button). They now fire once. No rule changed, but touch players
-  get one RUN per tap there instead of two.
+- Note for balance (Agent 1): a button that overlaps the ⚡ corner used to fire
+  **twice** per tap when its action is the same as the game's ability and has
+  no cooldown. From reading the code this applies to the right edge of Musical
+  Chairs RUN (not measured). Such a tap now counts once. No rule changed.
 
 ### 4. The 404
 - `src/game/world.ts`: per-game art is requested only for ids in `GAME_BG`
@@ -131,7 +131,11 @@ failed requests no longer answered with `index.html`; old hashed bundles pruned;
 | Agent 5 | `src/net/onlinehockey.ts` | `this.engine.camera.frame(HALF, this.spectator ? tvZoom(1.28) : (portrait) => (portrait ? 1.62 : 1.28));` |
 | Agent 5 | `src/main.ts` | Keep both sides. My lines to keep: the `if (DEBUG) { loadTuning(); startFpsMeter(); }` block, the `popstate` handler, `__booted = true` after `show('scrTitle')`, and the `__ba` line at the end. |
 
-No conflict was reported with Agent 1. Agents 2 and 3 had no commits yet when I checked.
+No conflict with `team/agent1`, `team/agent3` or `worktree-agent-a0e47d074ff5d1127`
+(6 commits, touches the menus/HUD) as they stood at the end of my round. A trial
+merge of those three with `team/agent6` in a throw-away tree type-checks (client
+and server). I did **not** run the harness on that merge — the branches were
+still moving.
 
 Things to know after merging:
 - TV mode installs its own `net.cb.onDisconnect`, so my "drop the socket" handler
