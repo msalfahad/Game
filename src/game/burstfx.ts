@@ -136,14 +136,14 @@ export function fxBurst(scene: THREE.Scene, x: number, z: number, colr: string, 
   for (let i = 0; i < n; i++) {
     const a = Math.random() * Math.PI * 2;
     const sp = Math.random() * 16 + 7;
-    spawn(x, 2, z, Math.cos(a) * sp, Math.random() * 14 + 7, Math.sin(a) * sp, 1.5 + Math.random() * 1.1, 0.55 + Math.random() * 0.25, 0, r, g, b);
+    spawn(x, 2, z, Math.cos(a) * sp, Math.random() * 14 + 7, Math.sin(a) * sp, 1.3 + Math.random() * 0.9, 0.55 + Math.random() * 0.25, 0, r, g, b);
   }
   // A few slower white glints that hang in the air a moment longer.
   const glints = Math.max(3, n >> 2);
   for (let i = 0; i < glints; i++) {
     const a = Math.random() * Math.PI * 2;
     const sp = Math.random() * 7 + 3;
-    spawn(x, 2.5, z, Math.cos(a) * sp, Math.random() * 10 + 9, Math.sin(a) * sp, 3.2 + Math.random() * 1.4, 0.5 + Math.random() * 0.2, 1, r, g, b);
+    spawn(x, 2.5, z, Math.cos(a) * sp, Math.random() * 10 + 9, Math.sin(a) * sp, 2.8 + Math.random() * 1.2, 0.5 + Math.random() * 0.2, 1, r, g, b);
   }
   colAttr.needsUpdate = true;
   const ring = rings[ringHead];
@@ -184,7 +184,7 @@ export function fxTick(dt: number) {
     r.t -= dt * 2.8;
     if (r.t <= 0) { r.mesh.visible = false; continue; }
     const k = 1 - r.t;
-    r.mesh.scale.setScalar(1.5 + (1 - (1 - k) * (1 - k)) * 8.5);
+    r.mesh.scale.setScalar(1.5 + (1 - (1 - k) * (1 - k)) * 6);
     r.mat.opacity = 0.85 * r.t;
   }
 }

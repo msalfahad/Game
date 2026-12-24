@@ -68,9 +68,9 @@ const MECHANIC_LOOK: Partial<Record<GameDef['mechanic'], Partial<Look>>> = {
   // their light level and skip the back light, which glares off the water.
   // Their heroes are seated, so they stay sized to the vehicle.
   kart: { hemi: 0.85, sun: 1.0, rim: 0, heroScale: 2.15 },
-  boat: { hemi: 1.0, sun: 1.1, rim: 0, heroScale: 2.15, heroSelf: 0.25 },
-  raft: { hemi: 1.0, sun: 1.1, rim: 0, heroScale: 2.15, heroSelf: 0.25 },
-  coaster: { hemi: 1.0, sun: 1.1, rim: 0, heroScale: 2.15, heroSelf: 0.25 },
+  boat: { hemi: 1.15, sun: 1.1, rim: 0, heroScale: 2.15, heroSelf: 0.36 },
+  raft: { hemi: 1.15, sun: 1.1, rim: 0, heroScale: 2.15, heroSelf: 0.36 },
+  coaster: { hemi: 1.15, sun: 1.1, rim: 0, heroScale: 2.15, heroSelf: 0.36 },
 };
 
 // Radial alpha for the ground: opaque around the arena, fading to transparent
