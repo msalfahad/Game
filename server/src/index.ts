@@ -63,12 +63,14 @@ const LIMITS = {
   reaction: [6, 2],
   hello: [4, 0.2],
 } as const;
-const FLOOD_STRIKES = 2000; // dropped packets before the socket is closed
+// Over-limit packets are forgiven at 50/s (a burst after a network stall is
+// normal); a socket that runs through this allowance is flooding and is closed.
+const FLOOD_ALLOWANCE = [2000, 50] as const;
 
 io.on('connection', (socket) => {
   let authed = false;
   let welcome: WelcomeMsg | null = null;
-  let strikes = 0;
+  const flood = new Bucket(...FLOOD_ALLOWANCE);
   const buckets = {
     input: new Bucket(...LIMITS.input),
     lobby: new Bucket(...LIMITS.lobby),
@@ -84,7 +86,7 @@ io.on('connection', (socket) => {
   const on = (event: string, limit: keyof typeof buckets, needAuth: boolean, fn: (...args: unknown[]) => void) => {
     socket.on(event, (...args: unknown[]) => {
       if (!buckets[limit].take()) {
-        if (++strikes >= FLOOD_STRIKES) {
+        if (!flood.take()) {
           console.warn(`[socket ${socket.id}] closed for flooding ('${event}')`);
           socket.disconnect(true);
         }
