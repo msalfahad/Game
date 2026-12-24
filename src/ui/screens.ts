@@ -4,6 +4,7 @@ import { portraitImg, attachPortraitFallback } from './portrait';
 import { initCharSelect3d, startCharSelect3d, stopCharSelect3d, setCharSelectSelected } from './charselect3d';
 import { FAMILIES, familyGames, gameById, type GameDef } from '../data/maps';
 import { dailyChallenge } from '../data/daily';
+import { howTo, howToCardHtml } from '../data/howto';
 import type { Player } from '../game/player';
 import { TUNING, saveTuning, resetTuning } from '../core/tuning';
 
@@ -62,7 +63,7 @@ export function buildScreens(hooks: Hooks) {
   root.innerHTML = `
   <div id="scrTitle" class="screen hidden">
     <h1>BASH<br>ARENA</h1>
-    <p class="tag">Original 2-4 player arcade brawler · ${countGames()} mini-games across ${FAMILIES.length} themed worlds. Touch left side to move, tap right for ⚡. Keyboard: WASD/arrows · Space = ⚡ · Shift = jump. Gamepad supported.</p>
+    <p class="tag">${countGames()} party games in ${FAMILIES.length} worlds. Play with friends or bots — every game shows you how to play before it starts.</p>
     <button class="big" data-go="scrChar">PLAY</button>
     <button class="daily" id="dailyBtn"></button>
     <button class="big" id="onlineBtn" style="background:var(--aqua);box-shadow:0 5px 0 #0E9CB2">🌐 PLAY ONLINE</button>
@@ -106,9 +107,9 @@ export function buildScreens(hooks: Hooks) {
   </div>
 
   <div id="scrVs" class="screen hidden">
-    <h2 id="vsTitle">MATCH UP</h2>
+    <h2 id="vsTitle">HOW TO PLAY</h2>
+    <div id="vsHow"></div>
     <div class="vsRow" id="vsRow"></div>
-    <p class="tag" id="vsMap"></p>
     <button class="big" id="startBtn">START ▶</button>
     <button class="alt" id="vsBack">◀ BACK</button>
   </div>
@@ -117,6 +118,7 @@ export function buildScreens(hooks: Hooks) {
     <h2 id="overTitle">RESULTS</h2>
     <p class="tag" id="overSub"></p>
     <div id="resList"></div>
+    <p class="htTip hidden" id="overTip"></p>
     <button class="big" id="rematchBtn">REMATCH</button>
     <button class="alt" id="overGames">OTHER GAMES</button>
   </div>
@@ -290,8 +292,8 @@ function updInfo() {
     `<span class="sbar"><span class="sfill" style="width:${Math.max(0, Math.min(10, v)) * 10}%;background:${sel.col}"></span></span>`;
   el.innerHTML =
     `<div class="selName" style="color:${sel.col}">${sel.name.toUpperCase()} · ${sel.role}</div>` +
-    `<div class="stats">${bar('SPD', sel.spd)}${bar('STR', sel.str)}${bar('ACC', sel.acc)}${bar('DEF', sel.def)}</div>` +
-    `<div class="selUlt">ULT: ${sel.ultName}</div>`;
+    `<div class="stats">${bar('SPEED', sel.spd)}${bar('PUSH', sel.str)}${bar('AIM', sel.acc)}${bar('TOUGH', sel.def)}</div>` +
+    `<div class="selUlt">⚡ POWER: ${sel.ultName}</div>`;
 }
 
 function openFamily(familyId: string) {
@@ -303,7 +305,7 @@ function openFamily(familyId: string) {
   for (const gm of familyGames(familyId)) {
     const d = document.createElement('div');
     d.className = 'gameBtn';
-    d.innerHTML = `<div class="ico">${gm.icon}</div><div><div class="nm">${gm.name.toUpperCase()} <span class="tier">T${gm.tier} · ${gm.tierName}</span></div><div class="ds">${gm.blurb}</div></div>`;
+    d.innerHTML = `<div class="ico">${gm.icon}</div><div><div class="nm">${gm.name.toUpperCase()} <span class="tier">${howTo(gm.id).type}</span></div><div class="ds">${gm.blurb}</div></div>`;
     d.addEventListener('click', () => {
       chosenGameId = gm.id;
       toVersus();
@@ -330,25 +332,32 @@ function toVersus() {
   roster.forEach((p) => {
     const d = document.createElement('div');
     d.className = 'vsCard' + (p.you ? ' you' : '');
-    d.innerHTML = `${portraitImg(p.hero)}<div class="n" style="color:${p.hero.col}">${p.hero.name.toUpperCase()}${p.you ? '<br>(YOU)' : ''}</div>`;
+    d.innerHTML = `${portraitImg(p.hero)}<div class="n" style="color:${p.hero.col}">${p.hero.name.toUpperCase()}${p.you ? ' <span style="color:#FFD23F">(YOU)</span>' : ''}</div>`;
     row.appendChild(d);
   });
   attachPortraitFallback(row);
+  // The HOW TO PLAY card is simply part of this screen: nothing extra to tap,
+  // START is right below it for players who already know the game.
   const gm: GameDef = gameById(chosenGameId);
-  const f = FAMILIES.find((x) => x.id === gm.familyId)!;
-  document.getElementById('vsTitle')!.textContent = gm.name.toUpperCase();
-  document.getElementById('vsMap')!.textContent = `📍 ${f.name} · Tier ${gm.tier} (${gm.tierName}) · ${gm.blurb}`;
+  document.getElementById('vsHow')!.innerHTML = howToCardHtml(gm.id, gm.icon, gm.name);
   show('scrVs');
+  document.getElementById('scrVs')!.scrollTop = 0;
 }
 
 export function showResults(ranked: Player[], subtitle: string, youWon: boolean) {
   const you = ranked.find((p) => p.you)!;
+  const place = ranked.indexOf(you);
   document.getElementById('overTitle')!.textContent = youWon
     ? '🏆 YOU WIN!'
-    : ranked[ranked.length - 1] === you
+    : place === ranked.length - 1
       ? '💀 YOU LOSE!'
-      : 'FULL TIME!';
+      : place === 1 ? '🥈 2ND PLACE!' : '🥉 3RD PLACE!';
   document.getElementById('overSub')!.textContent = subtitle;
+  // Lost? Show this game's beginner tip so the rematch goes better.
+  const tip = document.getElementById('overTip')!;
+  tip.classList.toggle('hidden', youWon);
+  tip.innerHTML = '<span class="htIc">💡</span><div></div>';
+  tip.lastElementChild!.textContent = howTo(chosenGameId).tip;
   const list = document.getElementById('resList')!;
   list.innerHTML = '';
   ranked.forEach((p, i) => {
