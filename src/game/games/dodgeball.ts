@@ -37,6 +37,12 @@ const CATCH_PROMPT_R = 11;         // how close an incoming ball lights up CATCH
 const BALL_N = 28, BALL_P = 44;    // normal / power throw speed (34 / 52 left no time to dodge: 9 s matches)
 const INVULN = 2.4, STUN = 0.5;
 const CATCH_WINDOW = 0.42;
+// Loophole fix: a CATCH tap with no ball coming used to be ignored for free, so
+// drumming the button caught every single throw (20 matches standing still: no
+// life lost, 18 team wins). A tap while the button is dark is now a FUMBLE: the
+// hands are busy for this long and cannot catch. Tapping when it lights up, as
+// the how-to card says, is exactly as before.
+const CATCH_FUMBLE = 0.7;
 // A bot holding a ball waits this long (plus 0-1.2 s) between throws.
 const BOT_THROW_BEAT = 1.1;
 // Share of bot throws aimed at the further rival instead of the nearest.
@@ -55,6 +61,9 @@ export class DodgeBrawlGame implements GameModule {
 
   private balls: Ball[] = [];
   private catchT: number[] = [];
+  /** Local player: seconds left of a fumbled (too early) catch. */
+  private fumbleT = 0;
+  private catchLabel = 'CATCH';
   private hits: number[] = [];
   private botAct: number[] = [];  // bot decision timer
   private charging = false; private chargeT = 0;
@@ -79,6 +88,7 @@ export class DodgeBrawlGame implements GameModule {
 
     setupRoster(ctx, '❤❤❤', 0.5);
     this.catchT = ctx.players.map(() => 0);
+    this.fumbleT = 0;
     this.hits = ctx.players.map(() => 0);
     this.botAct = ctx.players.map(() => 0);
 
@@ -235,6 +245,7 @@ export class DodgeBrawlGame implements GameModule {
     if (this.charging) this.chargeT = Math.min(0.9, this.chargeT + dt);
     this.dashT = Math.max(0, this.dashT - dt);
     this.dashCd = Math.max(0, this.dashCd - dt);
+    this.fumbleT = Math.max(0, this.fumbleT - dt);
 
     // Movement.
     for (const p of ctx.players) {
@@ -501,6 +512,7 @@ export class DodgeBrawlGame implements GameModule {
     document.body.appendChild(ui);
     const btnCss = 'font-family:Bungee,system-ui,sans-serif;font-size:17px;border:none;border-radius:16px;padding:15px 22px;color:#12142e;cursor:pointer;box-shadow:0 5px 0 rgba(0,0,0,.35);touch-action:none;user-select:none;';
     this.catchBtn = ui.querySelector('#dbCatch')!;
+    this.catchLabel = this.catchBtn.textContent ?? 'CATCH';
     this.throwBtn = ui.querySelector('#dbThrow')!;
     this.dodgeBtn = ui.querySelector('#dbDodge')!;
     this.throwBtn.style.cssText += btnCss + 'background:#FFD23F;';
@@ -510,7 +522,12 @@ export class DodgeBrawlGame implements GameModule {
     // CATCH — only fires when a ball is actually in range (button is lit).
     this.catchBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault(); e.stopPropagation();
-      if (!this.localCatchReady()) return;
+      // A tap with nothing to catch, or while still fumbling, (re)starts the
+      // fumble — so drumming the button keeps the hands busy for good.
+      if (this.fumbleT > 0 || !this.localCatchReady()) {
+        if (!this.ctx.players[0].dead && !this.finished) { if (this.fumbleT <= 0) SFX.bump(); this.fumbleT = CATCH_FUMBLE; }
+        return;
+      }
       this.doCatch(this.ctx.players[0]);
       this.catchBtn.style.filter = 'brightness(1.3)'; setTimeout(() => this.catchBtn && (this.catchBtn.style.filter = ''), 140);
     });
@@ -541,7 +558,10 @@ export class DodgeBrawlGame implements GameModule {
     // CATCH lights up BLUE + becomes clickable only while a ball is closing in on
     // you; otherwise it's greyed out.
     if (this.catchBtn) {
-      const ready = this.localCatchReady();
+      const fumble = this.fumbleT > 0;
+      const ready = !fumble && this.localCatchReady();
+      const label = fumble ? '🫳 FUMBLE' : this.catchLabel;
+      if (this.catchBtn.textContent !== label) this.catchBtn.textContent = label;
       this.catchBtn.style.background = ready ? '#4DC3FF' : '#5a6472';
       this.catchBtn.style.color = ready ? '#12142e' : '#aeb6c4';
       this.catchBtn.style.opacity = ready ? '1' : '0.7';

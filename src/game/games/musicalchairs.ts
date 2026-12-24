@@ -50,6 +50,14 @@ const RUN_CAP = 1.6;      // max extra angular speed → ~4x walk pace, still sm
 const HIT_REACH = HITBOX_RADIUS * 2 + 6;
 const HIT_WINDOW = 5;     // seconds the HIT power stays lit
 const STUN_TIME = 1.5;    // stun + fall duration when hit
+// Loophole fix: RUN and SIT are the same key and the same spot on the screen, so
+// drumming RUN sat you down on the very first frame of "SIT!" (0 s reaction, 6
+// wins out of 6 for a script that only mashes). A runner who is still dashing
+// when the music stops now SKIDS first: the faster the dash, the longer the
+// skid, for the player and the bots alike. Walking, or a tap or two, costs nothing.
+const SKID_FREE = 0.15;   // run boost that still stops dead
+const SKID_PER_BOOST = 0.75; // seconds of skid per unit of run boost above that
+const SKID_MAX = 1.0;
 
 export class MusicalChairsGame implements GameModule {
   readonly stickMode = 'none' as const;
@@ -63,6 +71,8 @@ export class MusicalChairsGame implements GameModule {
   private musicOnT = 0;
   private musicStopAt = 8;
   private sitT = 0;
+  /** Seconds each player still skids after the music stopped (cannot sit yet). */
+  private skidT: number[] = [];
   private resolved = false;
   private finished = false;
   private outCount = 0;
@@ -160,9 +170,11 @@ export class MusicalChairsGame implements GameModule {
     // Bot reaction times — snappy so they dash to a seat quickly (no dawdling),
     // still staggered so one is left standing. Fallen bots are a touch slower.
     const D = this.ctx.diff;
+    this.skidT = this.ctx.players.map((_p, i) =>
+      Math.min(SKID_MAX, Math.max(0, (this.runBoost[i] ?? 0) - SKID_FREE) * SKID_PER_BOOST));
     this.botReact = this.ctx.players.map((p, i) =>
-      i === 0 ? Infinity : BOT_REACT + D.lapse * 0.6 + Math.random() * (0.5 + D.lapse * 1.4) + (p.fallen ? 0.8 : 0));
-    this.ctx.fx.banner('SIT!', '#FF4D4D');
+      i === 0 ? Infinity : BOT_REACT + D.lapse * 0.6 + Math.random() * (0.5 + D.lapse * 1.4) + (p.fallen ? 0.8 : 0) + this.skidT[i]);
+    this.ctx.fx.banner(this.skidT[0] > 0.3 ? 'SIT! — you are skidding! 💨' : 'SIT!', '#FF4D4D');
     this.ctx.fx.shake(1.5);
     this.updateButtons();
   }
@@ -381,6 +393,10 @@ export class MusicalChairsGame implements GameModule {
   private tickSit(dt: number) {
     const ctx = this.ctx;
     this.sitT -= dt;
+    if (this.skidT[0] > 0) {
+      this.skidT[0] -= dt;
+      if (this.skidT[0] <= 0) this.updateButtons(); // SIT lights up again
+    }
 
     for (const p of ctx.players.slice(1)) {
       if (p.dead || p.sitting || this.seatOf[p.index] != null || p.freezeT > 0 || p.fallen) continue;
@@ -440,6 +456,7 @@ export class MusicalChairsGame implements GameModule {
 
   private claimSeat(p: Player): boolean {
     if (this.seatOf[p.index] != null || p.dead || p.freezeT > 0 || p.fallen) return false;
+    if (p.you && this.skidT[0] > 0) return false; // still skidding out of a dash
     let best = -1, bestD = Infinity;
     for (let i = 0; i < this.chairs.length; i++) {
       if (this.chairs[i].occupant != null) continue;
@@ -586,6 +603,9 @@ export class MusicalChairsGame implements GameModule {
     this.runBtn.style.display = canAct ? 'inline-block' : 'none';
     this.hitBtn.style.display = canAct && this.hitWinT[0] > 0 ? 'inline-block' : 'none';
     this.sitBtn.style.display = this.phase === 'sit' && !you.dead ? 'inline-block' : 'none';
+    const skid = this.phase === 'sit' && this.skidT[0] > 0;
+    this.sitBtn.textContent = skid ? '💨 SKID…' : '🪑 SIT';
+    this.sitBtn.style.opacity = skid ? '0.45' : '1';
   }
 
   private setMusicPlaying(on: boolean) {
