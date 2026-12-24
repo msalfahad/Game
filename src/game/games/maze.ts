@@ -114,8 +114,8 @@ export class MazeGame implements GameModule {
     this.buildUI();
 
     this.objective = this.youPolice
-      ? '🚔 Survive the night! Stun torchers from behind.'
-      : '🔦 Torch the cop together for 6s — mind your back!';
+      ? '🚔 COP: stay out of the torch light!'
+      : '🔦 ROBBER: shine on the cop to fill the bar';
     setObjective(this.objective);
     ctx.fx.banner(this.youPolice ? 'COP 🚔 — memorise the map!' : 'ROBBER 🔦 — memorise the map!', this.youPolice ? '#4DA6FF' : '#FFD23F');
   }
@@ -190,13 +190,13 @@ export class MazeGame implements GameModule {
     }
   }
 
-  // Floating role tags above each head: the cop is "FIND THEM" (red), the three
-  // robbers are "ESCAPE" (green). A robber only sees another player's tag when
+  // Floating role tags above each head: the cop is "COP" (red), the three
+  // robbers are "ROBBER" (green) — the role, not an order that contradicts the rule. A robber only sees another player's tag when
   // their own light is on them — so the cop still has to be found in the dark.
   private buildLabels() {
     for (const p of this.ctx.players) {
       const cop = p.index === this.policeIdx;
-      const sp = this.makeLabel(cop ? 'FIND THEM' : 'ESCAPE', cop ? '#ff3b3b' : '#5cf07a');
+      const sp = this.makeLabel(cop ? 'COP' : 'ROBBER', cop ? '#ff3b3b' : '#5cf07a');
       sp.position.y = 7.2;
       p.group.add(sp);
       this.labels[p.index] = sp;
@@ -512,16 +512,16 @@ export class MazeGame implements GameModule {
     ui.id = 'mzUI';
     ui.style.cssText = 'position:fixed;inset:0;z-index:8;pointer-events:none;font-family:Nunito,system-ui,sans-serif;color:#fff;';
     ui.innerHTML = `
-      <div style="position:fixed;top:120px;left:50%;transform:translateX(-50%);font-family:Bungee,system-ui,sans-serif;font-size:22px;
-        letter-spacing:2px;text-shadow:0 3px 0 rgba(0,0,0,.6);color:${this.youPolice ? '#ff3b3b' : '#5cf07a'};white-space:nowrap;">
-        ${this.youPolice ? '🚔 FIND THEM' : '🏃 ESCAPE'}</div>
-      <div style="position:fixed;top:160px;left:50%;transform:translateX(-50%);text-align:center;">
+      <div class="hudBand" style="font-family:Bungee,system-ui,sans-serif;font-size:19px;
+        letter-spacing:1px;text-shadow:0 3px 0 rgba(0,0,0,.6);color:${this.youPolice ? '#ff3b3b' : '#5cf07a'};white-space:nowrap;">
+        ${this.youPolice ? '🚔 AVOID THE LIGHT' : '🔦 LIGHT THE COP'}</div>
+      <div class="hudBand" style="margin-top:32px;text-align:center;">
         <div style="font-family:Bungee,system-ui,sans-serif;font-size:13px;letter-spacing:1px;text-shadow:0 2px 0 rgba(0,0,0,.6);">🔦 COP BLINDED</div>
         <div style="width:200px;height:14px;background:rgba(0,0,0,.5);border-radius:8px;overflow:hidden;margin-top:3px;border:2px solid rgba(255,255,255,.25);">
           <div id="mzExpose" style="height:100%;width:0%;background:linear-gradient(90deg,#ffe66d,#ff9f1c);transition:width .1s;"></div>
         </div>
       </div>
-      <div id="mzInfo" style="position:fixed;top:212px;left:50%;transform:translateX(-50%);display:none;font-family:Bungee,system-ui,sans-serif;font-size:15px;text-shadow:0 2px 0 rgba(0,0,0,.6);"></div>
+      <div id="mzInfo" class="hudBand" style="margin-top:82px;display:none;font-family:Bungee,system-ui,sans-serif;font-size:15px;text-shadow:0 2px 0 rgba(0,0,0,.6);"></div>
       <div id="mzRobber" style="position:fixed;left:0;right:0;bottom:24px;display:none;flex-direction:column;align-items:center;gap:10px;">
         <div style="display:flex;gap:6px;">
           <span class="mzBar"></span><span class="mzBar"></span><span class="mzBar"></span>

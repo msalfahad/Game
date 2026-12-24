@@ -1108,7 +1108,7 @@ export class BoatGame implements GameModule {
     ui.id = 'boatUI';
     ui.style.cssText = 'position:fixed;inset:0;z-index:8;pointer-events:none;font-family:Bungee,system-ui,sans-serif;';
     ui.innerHTML = `
-      <canvas id="bMap" width="150" height="180" style="position:fixed;top:70px;left:50%;transform:translateX(-50%);
+      <canvas id="bMap" class="hudBand dockL" width="150" height="180" style="
         width:110px;height:132px;background:rgba(10,20,34,.55);border:2px solid rgba(255,255,255,.35);border-radius:12px;"></canvas>
       <div data-nostick style="position:fixed;right:20px;bottom:26px;display:flex;flex-direction:column;gap:14px;align-items:center;">
         <button id="kItem" style="pointer-events:auto;">🎁 ITEM</button>

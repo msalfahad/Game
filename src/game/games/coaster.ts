@@ -378,7 +378,7 @@ export class CoasterGame implements GameModule {
     ui.id = 'coUI';
     ui.style.cssText = 'position:fixed;inset:0;z-index:8;pointer-events:none;font-family:Bungee,system-ui,sans-serif;';
     ui.innerHTML = `
-      <canvas id="coMap" width="220" height="90" style="position:fixed;top:70px;left:50%;transform:translateX(-50%);
+      <canvas id="coMap" class="hudBand" width="220" height="90" style="
         width:180px;height:74px;background:rgba(10,20,34,.55);border:2px solid rgba(255,255,255,.35);border-radius:12px;"></canvas>
       <button id="coUse" style="pointer-events:auto;position:fixed;left:20px;bottom:30px;display:none;">🎁 USE</button>
       <button id="coSwitch" style="pointer-events:auto;position:fixed;left:50%;transform:translateX(-50%);bottom:150px;display:none;">🔀 SWITCH!</button>

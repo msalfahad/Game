@@ -710,14 +710,17 @@ export class SprintGame implements GameModule {
         <span class="rk" style="width:34px;color:#fff;font-size:12px;">–</span></div>`;
     }
     ui.innerHTML = `
-      <div style="position:fixed;top:128px;left:14px;background:rgba(10,18,40,.42);padding:8px 10px;border-radius:12px;">
-        <div style="color:#FFD23F;font-size:11px;margin-bottom:3px;">🏁 200 M SPRINT</div>${rowsHtml}</div>
-      <div id="spTimer" style="position:fixed;top:58px;left:50%;transform:translateX(-50%);color:#fff;font-size:30px;
-        text-shadow:0 3px 0 rgba(0,0,0,.5);letter-spacing:1px;">00:00.00</div>
+      <div class="hudBand dockL" style="background:rgba(10,18,40,.42);padding:8px 10px;border-radius:12px;">
+        <div style="color:#FFD23F;font-size:12px;margin-bottom:3px;">🏁 200 M SPRINT</div>${rowsHtml}</div>
+      <div id="spTimer" style="position:fixed;top:64px;left:50%;transform:translateX(-50%);color:#2EF2FF;font-size:22px;
+        background:rgba(13,16,38,.8);border-radius:12px;padding:3px 14px;letter-spacing:1px;white-space:nowrap;">00:00.00</div>
       <button id="spDash" data-nostick style="pointer-events:auto;position:fixed;left:22px;bottom:30px;">💨<br>DASH</button>
-      <button id="spPunch" data-nostick style="pointer-events:auto;position:fixed;right:182px;bottom:30px;">👊<br>PUNCH</button>
+      <button id="spPunch" data-nostick style="pointer-events:auto;position:fixed;right:36px;bottom:166px;">👊<br>PUNCH</button>
       <button id="spRun" data-nostick style="pointer-events:auto;position:fixed;right:22px;bottom:22px;">🏃<br>RUN</button>`;
     document.body.appendChild(ui);
+    // The race timer above IS this game's clock: hide the unused global one it
+    // used to sit on top of (the next match's showHud() brings it back).
+    document.getElementById('clock')?.classList.add('hidden');
     this.root = ui;
     this.timerEl = ui.querySelector('#spTimer')!;
     this.rows = Array.from(ui.querySelectorAll('.sprow')).map((row) => ({

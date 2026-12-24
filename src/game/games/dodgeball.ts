@@ -472,7 +472,7 @@ export class DodgeBrawlGame implements GameModule {
     // Move on the LEFT (floating stick); all three actions stack on the RIGHT so
     // nothing overlaps the stick: THROW (top), CATCH (middle), DODGE (bottom).
     ui.innerHTML = `
-      <div id="dbScore" style="position:fixed;top:112px;left:50%;transform:translateX(-50%);display:flex;gap:14px;align-items:center;
+      <div id="dbScore" class="hudBand" style="display:flex;white-space:nowrap;gap:14px;align-items:center;
         font-size:15px;color:#fff;text-shadow:0 2px 4px #000;background:rgba(10,20,34,.5);padding:6px 14px;border-radius:12px;"></div>
       <div data-nostick style="position:fixed;right:18px;bottom:24px;display:flex;flex-direction:column;gap:12px;align-items:stretch;">
         <button id="dbThrow" style="pointer-events:auto;">🏐 THROW</button>

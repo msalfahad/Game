@@ -65,7 +65,7 @@ export class HotPotatoGame implements GameModule {
     this.buildScenery();
     this.buildUI();
     this.arm(Math.floor(Math.random() * ctx.players.length));
-    ctx.fx.banner('🍉 HOT POTATO!', '#7ED321');
+    ctx.fx.banner('🍉 WATERMELON BOMB!', '#7ED321');
   }
 
   /** A grassy patch feel: a few whole watermelons resting on the ground + tufts. */
@@ -256,7 +256,7 @@ export class HotPotatoGame implements GameModule {
     ui.id = 'hpUI';
     ui.style.cssText = 'position:fixed;inset:0;z-index:8;pointer-events:none;font-family:Bungee,system-ui,sans-serif;';
     ui.innerHTML = `
-      <div id="hpCount" style="position:fixed;top:120px;left:50%;transform:translateX(-50%);font-size:74px;
+      <div id="hpCount" style="position:fixed;top:134px;left:50%;transform:translateX(-50%);font-size:74px;
         color:#fff;text-shadow:0 4px 0 rgba(0,0,0,.5);line-height:1;">0</div>
       <div style="position:fixed;left:0;right:0;bottom:26px;display:flex;justify-content:center;">
         <button id="hpPass" style="pointer-events:auto;font-family:Bungee,system-ui,sans-serif;font-size:20px;border:none;

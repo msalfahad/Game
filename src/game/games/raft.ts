@@ -560,12 +560,12 @@ export class RaftGame implements GameModule {
     ui.id = 'raftUI';
     ui.style.cssText = 'position:fixed;inset:0;z-index:8;pointer-events:none;font-family:Bungee,system-ui,sans-serif;';
     ui.innerHTML = `
-      <div style="position:fixed;top:70px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:6px;">
+      <div class="hudBand dockL" style="display:flex;flex-direction:column;align-items:center;gap:5px;">
         <canvas id="rMap" width="150" height="150" style="width:112px;height:112px;background:rgba(10,20,34,.55);border:2px solid rgba(255,255,255,.35);border-radius:12px;"></canvas>
-        <div style="width:150px;height:14px;background:rgba(0,0,0,.45);border:2px solid rgba(255,255,255,.4);border-radius:8px;overflow:hidden;">
+        <div style="width:112px;height:14px;background:rgba(0,0,0,.45);border:2px solid rgba(255,255,255,.4);border-radius:8px;overflow:hidden;">
           <div id="rPow" style="height:100%;width:100%;background:linear-gradient(90deg,#ff4d4d,#ffd23f,#4DC3FF);transition:width .1s;"></div>
         </div>
-        <div style="font-size:10px;color:#fff;letter-spacing:1px;text-shadow:0 1px 2px #000;">PADDLE POWER</div>
+        <div style="font-size:12px;color:#fff;text-shadow:0 1px 2px #000;">PADDLE POWER</div>
       </div>
       <button id="rLeft"  data-nostick style="pointer-events:auto;position:fixed;left:20px;bottom:26px;">◀ LEFT</button>
       <button id="rRight" data-nostick style="pointer-events:auto;position:fixed;right:20px;bottom:26px;">RIGHT ▶</button>`;
