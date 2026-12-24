@@ -362,13 +362,15 @@ export function makeHeads(players: Player[], initialScore: string | number) {
     const d = document.createElement('div');
     d.className = 'head' + (p.you ? ' you' : '');
     d.style.borderColor = p.you ? '#FFD23F' : p.hero.col + '66';
-    d.innerHTML = `<img src="${heroImg(p.hero)}"><div class="sc${String(initialScore).length >= 5 ? ' long' : ''}">${initialScore}</div><i class="cbTag">${CB_SHAPES[p.index % 4]}</i>`;
+    d.innerHTML = `<img src="${heroImg(p.hero)}"><div class="sc${isLongScore(String(initialScore)) ? ' long' : ''}">${initialScore}</div><i class="cbTag">${CB_SHAPES[p.index % 4]}</i>`;
     headsEl.appendChild(d);
     p.headEl = d;
     p.scoreEl = d.querySelector('.sc');
   }
 }
 
+/** Five letters, or three wide symbols (❤❤❤): too wide for a score tile at full size. */
+const isLongScore = (s: string) => s.length >= 5 || /[\u2600-\u27BF\uD800-\uDBFF].{2,}/.test(s);
 export function setScore(p: Player, text: string | number) {
   if (!p.scoreEl) return;
   const s = String(text);
@@ -376,7 +378,7 @@ export function setScore(p: Player, text: string | number) {
   p.scoreEl.textContent = s;
   // Words ("Lap 2", "🥢 GUARD") are wider than numbers: print them smaller so the
   // four tiles never grow under the ✕ / 🔊 buttons on a phone.
-  p.scoreEl.classList.toggle('long', s.length >= 5);
+  p.scoreEl.classList.toggle('long', isLongScore(s));
 }
 
 export function markDead(p: Player) {

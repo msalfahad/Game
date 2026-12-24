@@ -48,6 +48,11 @@ const STARTER_GAMES = ['classic-2', 'classic-3', 'classic-5', 'frost-1', 'classi
  * screen on top of the title and the player was stuck.
  */
 function hideAll() {
+  // The button that was just clicked keeps keyboard focus until the browser's
+  // next frame, even though its screen is hidden: drop it now, so Space / Enter
+  // cannot "press" a button the player can no longer see.
+  const f = document.activeElement;
+  if (f instanceof HTMLElement && f !== document.body && root.contains(f) && !/^(INPUT|SELECT|TEXTAREA)$/.test(f.tagName)) f.blur();
   root.querySelectorAll('.screen').forEach((s) => s.classList.add('hidden'));
 }
 export function show(id: string) {

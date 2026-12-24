@@ -277,8 +277,9 @@ for (const [id, name, expect, prefs] of [
     const lb = () => P.page.textContent('#abilityHint .abLb');
     if (id === 'frost-3') {
       // pick-up-and-throw games: POWER with empty hands, THROW once you hold something
-      const empty = await lb();
-      await P.page.evaluate(() => { window.__ba.match.ctx.players[0].held = 'small'; }); await P.page.clock.runFor(100);
+      const hold = (v) => P.page.evaluate((v) => { window.__ba.match.ctx.players[0].held = v; }, v).then(() => P.page.clock.runFor(100));
+      await hold(false); const empty = await lb();
+      await hold(true);
       c.ok(empty === 'POWER' && (await lb()) === 'THROW', `${id}: POWER with empty hands, THROW while holding a snowball`, `${empty} -> ${await lb()}`);
     } else c.ok((await lb()) === want, `${id}: the action button reads ${want}`, await lb());
     await P.ctx.close();
