@@ -38,6 +38,14 @@ export function gradientSky(top: string, bot: string): THREE.CanvasTexture {
 }
 
 // --- shared helpers ---------------------------------------------------------
+// Floor canvases are painted in sRGB. Untagged, three reads them as linear
+// data, which washed every floor out to a pale pastel.
+function floorTexture(c: HTMLCanvasElement): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 function shade(hex: string, d: number): string {
   const n = parseInt(hex.slice(1), 16);
   let r = (n >> 16) + d * 255, gg = ((n >> 8) & 255) + d * 255, b = (n & 255) + d * 255;
@@ -100,7 +108,7 @@ export function iceFloor(): THREE.CanvasTexture {
   }
   g.restore();
   g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 6; g.strokeRect(24, 24, 464, 464);
-  return new THREE.CanvasTexture(c);
+  return floorTexture(c);
 }
 
 export function styledFloor(style: FloorStyle): THREE.CanvasTexture {
@@ -206,7 +214,7 @@ export function styledFloor(style: FloorStyle): THREE.CanvasTexture {
     }
     star(g, 256, 256, 5, 60, 24, 'rgba(46,242,255,.5)', '#2EF2FF');
   }
-  return new THREE.CanvasTexture(c);
+  return floorTexture(c);
 }
 
 /** Surface Lab floor: four labelled quadrants + conveyor strip. */
@@ -231,5 +239,5 @@ export function quadrantFloor(): THREE.CanvasTexture {
     g.beginPath(); g.moveTo(x, 236); g.lineTo(x + 20, 256); g.lineTo(x, 276); g.closePath(); g.fill();
   }
   g.strokeStyle = 'rgba(255,255,255,.25)'; g.lineWidth = 3; g.strokeRect(3, 3, 506, 506);
-  return new THREE.CanvasTexture(c);
+  return floorTexture(c);
 }
