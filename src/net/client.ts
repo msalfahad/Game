@@ -13,6 +13,43 @@ import { store } from '../core/storage';
 const TOKEN_KEY = 'ba-token';
 const NAME_KEY = 'ba-name';
 const SERVER_KEY = 'ba-server';
+const HOME_KEY = 'ba-home'; // origin of the server that issued TOKEN_KEY
+
+const originOf = (u: string) => { try { return new URL(u).origin; } catch { return ''; } };
+const BAKED = originOf(import.meta.env.VITE_SERVER_URL ?? '');
+
+/**
+ * The "home" server: the one this device's account lives on. Fixed the first
+ * time it can be known (baked into the build, else the server already in use,
+ * else the page's own origin, else the first server ever given).
+ */
+function homeOrigin(first = ''): string {
+  let home = store.get(HOME_KEY);
+  if (!home) {
+    const staticHost = location.protocol === 'file:' || location.hostname.endsWith('github.io');
+    home = BAKED || originOf(store.get(SERVER_KEY) ?? '') || (staticHost ? originOf(first) : location.origin);
+    if (home) store.set(HOME_KEY, home);
+  }
+  return home ?? '';
+}
+const isHome = (url: string) => { const o = originOf(url); return !!o && (o === BAKED || o === homeOrigin(url)); };
+/**
+ * The device token IS the account, so every server gets its own. A link with
+ * `?server=` used to send the real token to whatever server it named, and then
+ * overwrote it with that server's answer (account stolen and lost in one tap).
+ */
+const tokenKey = (url: string) => (isHome(url) ? TOKEN_KEY : `${TOKEN_KEY}@${originOf(url)}`);
+
+/** Host of the server in use when it is NOT the home server (for a warning), else null. */
+export function foreignServer(): string | null {
+  const url = resolveServerUrl();
+  return url && originOf(url) && !isHome(url) ? new URL(url).host : null;
+}
+/** Go back to the home server (undo a `?server=` link). */
+export function useHomeServer() {
+  const home = homeOrigin();
+  if (home && home !== location.origin) store.set(SERVER_KEY, home); else store.remove(SERVER_KEY);
+}
 
 export function savedName(): string | null {
   return store.get(NAME_KEY);
@@ -24,8 +61,11 @@ export function savedName(): string | null {
  * client is on GitHub Pages and the server is on Render/Fly/Railway).
  */
 export function resolveServerUrl(): string | null {
-  const qs = new URLSearchParams(location.search).get('server');
+  // Only a plain http(s) address counts; junk used to be remembered for good.
+  const raw = new URLSearchParams(location.search).get('server')?.trim() ?? '';
+  const qs = /^https?:\/\//i.test(raw) && originOf(raw) ? raw : '';
   if (qs) {
+    homeOrigin(qs); // pin the home server BEFORE the link's server is remembered
     store.set(SERVER_KEY, qs);
     return qs;
   }
@@ -40,6 +80,7 @@ export function resolveServerUrl(): string | null {
 }
 
 export function rememberServerUrl(url: string) {
+  homeOrigin(url);
   store.set(SERVER_KEY, url.trim().replace(/\/$/, ''));
 }
 
@@ -101,14 +142,15 @@ export class Net {
       socket.on('connect', () => {
         // A TV signs in as a viewer: no stored token is sent and nothing is saved,
         // so a laptop used both to play and as the TV keeps its player account.
-        const hello = tv ? { name, tv: true } : { token: store.get(TOKEN_KEY) ?? undefined, name };
+        const key = tokenKey(serverUrl);
+        const hello = tv ? { name, tv: true } : { token: store.get(key) ?? undefined, name };
         socket.emit('hello', hello, (w: WelcomeMsg) => {
           clearTimeout(timer);
           this.cancelConnect = null;
           this.me = w;
           if (!tv) {
-            store.set(TOKEN_KEY, w.token);
-            store.set(NAME_KEY, w.name);
+            store.set(key, w.token);
+            if (key === TOKEN_KEY) store.set(NAME_KEY, w.name); // another server never renames you at home
           }
           resolve(w);
           this.cb.onReady?.(w);
