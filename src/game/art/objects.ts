@@ -181,11 +181,12 @@ export function coinGeo(r: number, thick: number): Geo {
 /** Cut gem, centred, about `r` in radius: table, crown, girdle, pavilion. */
 export function gemGeo(r: number, hex: number): Geo {
   return cached(`gem-${r}-${hex}`, () => lathe([
-    [0, r * 0.62, tone(hex, 0.3), 0.5],
-    [r * 0.55, r * 0.62, tone(hex, 0.08), 0.45],
-    [r, r * 0.2, hex, 0.4],
-    [r, r * 0.02, tone(hex, -0.3), 0.3],
-    [0, -r, tone(hex, -0.1), 0.35],
+    // Little self-light: a bright gem tone-maps to white and loses its colour.
+    [0, r * 0.62, tone(hex, 0.12), 0.22],
+    [r * 0.55, r * 0.62, hex, 0.2],
+    [r, r * 0.2, tone(hex, -0.18), 0.2],
+    [r, r * 0.02, tone(hex, -0.45), 0.15],
+    [0, -r, tone(hex, -0.3), 0.18],
   ], 7));
 }
 
