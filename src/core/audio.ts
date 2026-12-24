@@ -42,6 +42,12 @@ class AudioEngine {
   private musicNextTime = 0;
   private musicVol = 0.32; // prominent enough to clearly read as music on phones
 
+  constructor() {
+    // A phone that switches app / locks the screen must go quiet at once and
+    // must not replay queued sounds when the player comes back.
+    document.addEventListener('visibilitychange', () => this.onVisibility());
+  }
+
   private ctx(): AudioContext {
     if (!this.ac) {
       const Ctor = window.AudioContext || (window as any).webkitAudioContext;
@@ -50,8 +56,71 @@ class AudioEngine {
       this.master.gain.value = 0.5;
       this.master.connect(this.ac.destination);
     }
-    if (this.ac.state === 'suspended') this.ac.resume();
+    if (this.ac.state === 'suspended' && !document.hidden) this.ac.resume();
     return this.ac;
+  }
+
+  /** True while the page is in the background: nothing may be scheduled. */
+  private get asleep(): boolean {
+    return document.hidden;
+  }
+
+  private onVisibility() {
+    if (!this.ac) return;
+    if (document.hidden) {
+      this.stopVoice();
+      this.ac.suspend().catch(() => { /* already closed */ });
+    } else {
+      this.ac.resume().catch(() => { /* needs a gesture: unlock() handles it */ });
+      // The music clock stood still: restart the schedule from "now" instead
+      // of racing through the notes that were missed.
+      this.musicNextTime = this.ac.currentTime + 0.08;
+    }
+  }
+
+  // --- recorded clips (voice barks) ---------------------------------------
+  private voice: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
+
+  /** Decode a compressed clip (MP3) with the shared context. */
+  decode(data: ArrayBuffer): Promise<AudioBuffer> {
+    const ac = this.ctx();
+    // Callback form: old iOS Safari has no promise-returning decodeAudioData.
+    return new Promise((resolve, reject) => { ac.decodeAudioData(data, resolve, reject); });
+  }
+
+  /**
+   * Play a decoded clip through the master bus. One voice at a time: a new
+   * bark fades the previous one out instead of talking over it. Returns false
+   * when nothing was started (muted, in the background, no audio).
+   */
+  playBuffer(buf: AudioBuffer, vol = 1): boolean {
+    if (this.muted || this.asleep) return false;
+    try {
+      const ac = this.ctx();
+      this.stopVoice();
+      const src = ac.createBufferSource();
+      const gain = ac.createGain();
+      src.buffer = buf;
+      gain.gain.value = vol * 2; // the master bus sits at 0.5; barks were mixed at `vol`
+      src.connect(gain);
+      gain.connect(this.master!);
+      src.onended = () => { if (this.voice?.src === src) this.voice = null; };
+      src.start();
+      this.voice = { src, gain };
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private stopVoice() {
+    const v = this.voice;
+    if (!v || !this.ac) return;
+    this.voice = null;
+    try {
+      v.gain.gain.setTargetAtTime(0, this.ac.currentTime, 0.02);
+      v.src.stop(this.ac.currentTime + 0.08);
+    } catch { /* already stopped */ }
   }
 
   private primed = false;
@@ -74,7 +143,7 @@ class AudioEngine {
   }
 
   private tone(f0: number, f1: number, dur: number, type: OscillatorType, vol: number, delay = 0) {
-    if (this.muted) return;
+    if (this.muted || this.asleep) return;
     const ac = this.ctx();
     const o = ac.createOscillator();
     const g = ac.createGain();
@@ -91,7 +160,7 @@ class AudioEngine {
   }
 
   private noise(dur: number, vol: number, fc = 1800, delay = 0) {
-    if (this.muted) return;
+    if (this.muted || this.asleep) return;
     const ac = this.ctx();
     const n = ac.sampleRate * dur;
     const buf = ac.createBuffer(1, n, ac.sampleRate);
@@ -157,7 +226,7 @@ class AudioEngine {
 
   // Lookahead scheduler: schedules ~120ms of notes ahead every 40ms.
   private scheduleMusic() {
-    if (!this.ac || !this.musicGain || !this.musicMood) return;
+    if (!this.ac || !this.musicGain || !this.musicMood || this.asleep) return;
     const ac = this.ac;
     const m = MOODS[this.musicMood] ?? MOODS.menu;
     // Duck to silence while muted (master or music-only) but keep the clock
@@ -165,6 +234,9 @@ class AudioEngine {
     const off = this.muted || this.musicMuted;
     this.musicGain.gain.setTargetAtTime(off ? 0 : this.musicVol, ac.currentTime, 0.08);
     const sixteenth = 60 / m.tempo / 4;
+    // After a stall (throttled timer, suspended context) skip ahead rather than
+    // firing every missed note at once.
+    if (this.musicNextTime < ac.currentTime - 0.25) this.musicNextTime = ac.currentTime + 0.05;
     while (this.musicNextTime < ac.currentTime + 0.12) {
       if (!off) this.musicStep(this.musicStepIdx, this.musicNextTime, m);
       this.musicNextTime += sixteenth;
