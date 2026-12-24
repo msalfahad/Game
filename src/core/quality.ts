@@ -91,25 +91,44 @@ const LOW_WINDOWS = 4; // …and must be low for this many in a row (a 2–3 s h
 const WARMUP_MS = 2500; // ignore match start-up (shader compiles, asset uploads)
 const CAPPED_FPS = 25; // a steady rate at or above this that a downgrade did not improve = a capped device
 const GAP_MS = 1000; // a frame this long is a tab switch, not a slow GPU
+// Share of the frame interval spent inside our own JavaScript (game logic +
+// three.js preparing the frame) above which the frame rate is the CPU's
+// doing. A tier only changes GPU work — resolution, bloom, shadow-map size.
+// Measured on an emulated mid-range phone (4x CPU slowdown, scripts/qa/phone.mjs):
+// the prop-heavy arenas need 18–32 ms of CPU per frame on Low, Medium and
+// High alike, so lowering the tier there only loses looks.
+const CPU_BOUND_SHARE = 0.6;
+const HELPED = 1.05; // a downgrade must buy at least 5 % more frames to be kept
+const FUTILE_LIMIT = 2; // downgrades that did not help before the governor stops trying this session
+
+export type Verdict = 'down' | 'undo' | null;
 
 /**
- * Watches real frame times while a match runs. frame() returns true when the
- * frame rate has been under LOW_FPS for LOW_WINDOWS consecutive seconds — the
- * engine then drops one tier. It only ever asks to go DOWN. If a downgrade
- * did not make frames faster on a device that still runs at a watchable rate
- * (capped or CPU-bound, e.g. a 30 FPS battery saver), it stops asking, so
- * quality is not thrown away for nothing.
+ * Watches real frame times while a match runs. frame() answers 'down' when
+ * the frame rate has been under LOW_FPS for LOW_WINDOWS consecutive seconds
+ * and the GPU side is the likely cause — the engine then drops one tier.
+ * Two windows later it checks that the drop bought frames. If not (a capped
+ * or CPU-bound device, e.g. a 30 FPS battery saver) it answers 'undo': the
+ * engine restores the tier, and the governor leaves this match alone; after
+ * FUTILE_LIMIT such attempts it stops for the session. It never raises the
+ * tier above what it started the match with.
  */
 export class QualityGovernor {
   private warm = 0;
   private accMs = 0;
+  private busyMs = 0;
   private frames = 0;
   private lowRun = 0;
   private fpsBeforeDrop = 0;
   private settleWindows = 0;
-  private locked = false;
+  private locked = false; // for the session
+  private matchLocked = false; // until the next match starts
+  private futile = 0;
   private drops = 0;
+  private undos = 0;
+  private cpuBoundWindows = 0;
   lastFps = 60;
+  lastCpuShare = 0;
   /** Off under browser automation (tests render in software at a few FPS) unless forced with ?autoq=1. */
   private active =
     new URLSearchParams(location.search).get('autoq') === '1' ||
@@ -118,6 +137,7 @@ export class QualityGovernor {
   /** The player chose a tier by hand: start judging afresh. */
   reset() {
     this.locked = false;
+    this.futile = 0;
     this.fpsBeforeDrop = 0;
     this.resume();
   }
@@ -126,39 +146,66 @@ export class QualityGovernor {
   resume() {
     this.warm = WARMUP_MS;
     this.accMs = 0;
+    this.busyMs = 0;
     this.frames = 0;
     this.lowRun = 0;
+    this.matchLocked = false;
+    // A drop still being judged when the last match ended is simply kept.
+    this.fpsBeforeDrop = 0;
   }
 
-  frame(frameMs: number): boolean {
-    if (!this.active || this.locked) return false;
-    if (document.hidden || frameMs > GAP_MS) { this.accMs = 0; this.frames = 0; this.lowRun = 0; return false; }
-    if (this.warm > 0) { this.warm -= frameMs; return false; }
+  /**
+   * Feed one frame: the time since the previous frame and how much of it our
+   * own code used. `canDrop` is false on the lowest tier.
+   */
+  frame(frameMs: number, busyMs = 0, canDrop = true): Verdict {
+    if (!this.active || this.locked || this.matchLocked) return null;
+    if (document.hidden || frameMs > GAP_MS) { this.accMs = 0; this.busyMs = 0; this.frames = 0; this.lowRun = 0; return null; }
+    if (this.warm > 0) { this.warm -= frameMs; return null; }
     this.accMs += frameMs;
+    this.busyMs += busyMs;
     this.frames++;
-    if (this.accMs < WINDOW_MS) return false;
+    if (this.accMs < WINDOW_MS) return null;
     const fps = (this.frames * 1000) / this.accMs;
+    const cpuShare = this.busyMs / this.accMs;
     this.lastFps = fps;
+    this.lastCpuShare = cpuShare;
     this.accMs = 0;
+    this.busyMs = 0;
     this.frames = 0;
     // After a downgrade, give it two windows, then check that it actually helped.
     if (this.fpsBeforeDrop > 0) {
-      if (++this.settleWindows < 2) return false;
-      // …unless it is so slow that looks no longer matter: then keep lowering.
-      if (fps < this.fpsBeforeDrop * 1.05 && fps >= CAPPED_FPS) { this.locked = true; return false; }
+      if (++this.settleWindows < 2) return null;
+      const before = this.fpsBeforeDrop;
       this.fpsBeforeDrop = 0;
+      // …unless it is so slow that looks no longer matter: then keep lowering.
+      if (fps < before * HELPED && fps >= CAPPED_FPS) {
+        this.matchLocked = true;
+        if (++this.futile >= FUTILE_LIMIT) this.locked = true;
+        this.undos++;
+        return 'undo';
+      }
+    }
+    if (fps < LOW_FPS && cpuShare >= CPU_BOUND_SHARE) {
+      // Slow, but because of our own CPU work: no tier makes that faster.
+      this.cpuBoundWindows++;
+      this.lowRun = 0;
+      return null;
     }
     this.lowRun = fps < LOW_FPS ? this.lowRun + 1 : 0;
-    if (this.lowRun < LOW_WINDOWS) return false;
+    if (this.lowRun < LOW_WINDOWS || !canDrop) return null;
     this.lowRun = 0;
     this.fpsBeforeDrop = fps;
     this.settleWindows = 0;
     this.drops++;
     this.warm = 500; // the resize itself costs a frame or two
-    return true;
+    return 'down';
   }
 
   debug() {
-    return { active: this.active, locked: this.locked, drops: this.drops, lastFps: Math.round(this.lastFps) };
+    return {
+      active: this.active, locked: this.locked || this.matchLocked, drops: this.drops, undos: this.undos,
+      cpuBoundWindows: this.cpuBoundWindows, lastFps: Math.round(this.lastFps), lastCpuShare: +this.lastCpuShare.toFixed(2),
+    };
   }
 }

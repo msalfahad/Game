@@ -70,4 +70,6 @@ export interface GameModule {
   tick(dt: number, elapsed: number): void;
   ability(): void; // local player's ability / ultimate
   jump?(): void;
+  /** Called when the match is torn down (finished, quit with ✕, or replaced by the next match), possibly more than once: undo anything init() did OUTSIDE the scene and the per-game UI div — window/document listeners, timers, audio. */
+  dispose?(): void;
 }
