@@ -10,9 +10,11 @@ import { characterVoice } from './core/voice-barks';
 import { OnlineMatch } from './net/onlinematch';
 import { OnlineHockey } from './net/onlinehockey';
 import { OnlineFreeRoam } from './net/onlinefreeroam';
-import { net } from './net/client';
+import { net, resolveServerUrl } from './net/client';
+import type { MatchStartMsg } from './net/protocol';
 import { gameById, familyById } from './data/maps';
 import { startFpsMeter } from './ui/fps';
+import { startTv, tvParam } from './ui/tv';
 
 // Boot: engine + input + match controller, screen flow, tuning, title.
 
@@ -62,11 +64,12 @@ buildScreens({
 // Online play: sign in once, then quick play or party rooms. The controller
 // is picked by the mechanic of the server-chosen game.
 let online: OnlineMatch | OnlineHockey | OnlineFreeRoam | null = null;
-buildOnlineScreens({
-  onMatchStart: (m) => {
+const onlineHooks = {
+  onMatchStart: (m: MatchStartMsg) => {
     match.stop();
     online?.stop();
-    enterMatch('online');
+    // A TV-mode viewer (youSlot -1) has no quit / back handling: it just watches.
+    if (m.youSlot >= 0) enterMatch('online');
     // In a series the per-game result is driven by the server (series screens),
     // so the controller's finish callback just marks the game over.
     const done = () => { inMatch = false; };
@@ -82,8 +85,11 @@ buildOnlineScreens({
   },
   // Halt the 3D controller between games / when leaving a series.
   stopMatch: () => { online?.stop(); online = null; inMatch = false; },
-});
+};
+buildOnlineScreens(onlineHooks);
 document.getElementById('onlineBtn')!.addEventListener('click', () => enterOnline());
+// TV mode: this screen becomes a big-screen viewer of a party room (src/ui/tv.ts).
+document.getElementById('tvBtn')?.addEventListener('click', () => startTv(onlineHooks, true));
 document.getElementById('boardBtn')!.addEventListener('click', () => showLeaderboard());
 
 // ✕ quit button (shown during matches) + the browser/phone BACK button both
@@ -115,5 +121,14 @@ addEventListener('pointerdown', () => { SFX.unlock(); SFX.playMusic('menu'); }, 
 document.getElementById('loading')!.style.display = 'none';
 show('scrTitle');
 
-offerInviteJoin();
-setupInstall();
+// An invite / TV-QR link from a static host carries ?server=…; remember it now,
+// because offerInviteJoin() cleans the query off the address before the player
+// taps JOIN (without this the link's server was silently dropped).
+resolveServerUrl();
+if (tvParam()) {
+  // Opened with ?tv=1 (or ?tv=CODE): go straight to the TV lobby.
+  startTv(onlineHooks);
+} else {
+  offerInviteJoin();
+  setupInstall();
+}

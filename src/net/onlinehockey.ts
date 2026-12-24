@@ -14,6 +14,7 @@ import * as HUD from '../ui/hud';
 import { net } from './client';
 import { InterpDelay } from './interp';
 import { INPUT_RATE, type MatchEndMsg, type MatchStartMsg, type StateMsg } from './protocol';
+import { tvZoom } from '../ui/tv';
 
 // Online hockey (Ice Hockey Brawl / Lava Hockey). The local paddle is driven
 // 1:1 by drag/keys and sent as an absolute wall position; the server rate-
@@ -34,6 +35,8 @@ export class OnlineHockey {
   private world!: World;
   private players: Player[] = [];
   private youSlot = 0;
+  // TV mode: youSlot is -1 — a viewer with no paddle and no input.
+  private spectator = false;
   private localPos = 0.5;
   private interp = new InterpDelay();
   private snaps: Snap[] = [];
@@ -58,6 +61,7 @@ export class OnlineHockey {
     const family = familyById(game.familyId);
     this.familyId = family.id;
     this.youSlot = msg.youSlot;
+    this.spectator = msg.youSlot < 0;
     this.localPos = 0.5;
     this.snaps = [];
     this.seq = 0;
@@ -67,7 +71,7 @@ export class OnlineHockey {
     this.engine.clearScene();
     this.world = buildWorld(this.engine.scene, family, game, HALF);
     // Extra pull-back on portrait phones so the whole rink + paddles fit.
-    this.engine.camera.frame(HALF, innerWidth < innerHeight ? 1.62 : 1.28);
+    this.engine.camera.frame(HALF, this.spectator ? tvZoom(1.28) : innerWidth < innerHeight ? 1.62 : 1.28);
     this.engine.post.setGrade(FAMILY_GRADE[family.id] ?? {});
 
     const sides = ['bottom', 'top', 'left', 'right'] as const;
@@ -86,8 +90,10 @@ export class OnlineHockey {
     HUD.makeHeads(this.players, 10);
     HUD.showHud(true);
     HUD.setObjective(`${game.name} · ONLINE · guard your wall · 10 pts · 0 = OUT`);
-    this.input.setEnabled(true);
-    this.input.setMode('hidden');
+    if (!this.spectator) {
+      this.input.setEnabled(true);
+      this.input.setMode('hidden');
+    }
 
     net.cb.onState = (m) => this.onState(m);
     net.cb.onMatchEnd = (m) => this.end(m);
@@ -185,8 +191,8 @@ export class OnlineHockey {
     if (this.input.takeAbility()) this.ultQueued = true;
 
     // Local paddle: 1:1 drag plus keys, clamped like the server does.
-    const you = this.players[this.youSlot];
-    if (!you.dead) {
+    const you: Player | undefined = this.players[this.youSlot];
+    if (you && !you.dead) {
       if (this.input.hockeyDX !== 0) {
         this.localPos += this.input.hockeyDX / (innerWidth * 0.75);
         this.input.hockeyDX = 0;
@@ -200,7 +206,7 @@ export class OnlineHockey {
     }
 
     this.inputTimer -= dt;
-    if (this.inputTimer <= 0) {
+    if (!this.spectator && this.inputTimer <= 0) {
       this.inputTimer = 1 / INPUT_RATE;
       this.seq++;
       net.sendInput({ seq: this.seq, ax: 0, ay: 0, pos: this.localPos, ult: this.ultQueued || undefined });
@@ -212,7 +218,7 @@ export class OnlineHockey {
     this.players.forEach((p, i) => {
       if (!p.dead) p.bob(elapsed, i + p.pos * 6);
     });
-    HUD.setAbilityHint(you.armed ? 'armed' : you.dead ? '' : 'ready');
+    HUD.setAbilityHint(!you ? '' : you.armed ? 'armed' : you.dead ? '' : 'ready');
     this.world.tick(dt);
     this.tickParts(dt);
   }
@@ -303,7 +309,7 @@ export class OnlineHockey {
     this.engine.stop();
     this.input.setEnabled(false);
     HUD.showHud(false);
-    const won = m.ranking[0]?.slot === this.youSlot;
+    const won = this.spectator || m.ranking[0]?.slot === this.youSlot; // a TV always cheers the winner
     if (won) SFX.win();
     else SFX.lose();
     // Finishing-order parade before the results screen.

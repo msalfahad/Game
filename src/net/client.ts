@@ -1,7 +1,7 @@
 import { io, type Socket } from 'socket.io-client';
 import type {
   InputMsg, MatchEndMsg, MatchStartMsg, QueueUpdateMsg, ReactionShowMsg, RematchUpdateMsg,
-  RoomUpdateMsg, SeriesEndMsg, SeriesNextMsg, StateMsg, WelcomeMsg,
+  RoomUpdateMsg, SeriesEndMsg, SeriesNextMsg, StateMsg, TvClosedMsg, TvJoinAck, WelcomeMsg,
 } from './protocol';
 
 // Connection manager: resolves the server URL, signs in with the stored
@@ -53,6 +53,10 @@ export interface NetCallbacks {
   onSeriesEnd?: (m: SeriesEndMsg) => void;
   onReaction?: (m: ReactionShowMsg) => void;
   onRematch?: (m: RematchUpdateMsg) => void;
+  // TV mode (src/ui/tv.ts): fired after every sign-in, including automatic
+  // re-connects, and when the watched series closed because every player left.
+  onReady?: (w: WelcomeMsg) => void;
+  onTvClosed?: (m: TvClosedMsg) => void;
 }
 
 export class Net {
@@ -71,12 +75,14 @@ export class Net {
    * Free-tier hosts (Render) sleep when idle and take up to ~1 min to wake,
    * so we retry connect errors until an overall 75s deadline.
    */
-  connect(serverUrl: string, name: string): Promise<WelcomeMsg> {
+  connect(serverUrl: string, name: string, opts: { tv?: boolean } = {}): Promise<WelcomeMsg> {
     return new Promise((resolve, reject) => {
+      const tv = !!opts.tv;
       const socket = io(serverUrl, {
         transports: ['websocket', 'polling'],
         timeout: 10000,
-        reconnectionAttempts: 8,
+        // A TV sits in the living room all evening: never give up re-connecting.
+        reconnectionAttempts: tv ? Infinity : 8,
         reconnectionDelay: 2000,
       });
       this.socket = socket;
@@ -91,13 +97,19 @@ export class Net {
       this.cancelConnect = () => fail('cancelled');
       const timer = setTimeout(() => fail('Could not reach the server.'), 75000);
       socket.on('connect', () => {
-        socket.emit('hello', { token: localStorage.getItem(TOKEN_KEY) ?? undefined, name }, (w: WelcomeMsg) => {
+        // A TV signs in as a viewer: no stored token is sent and nothing is saved,
+        // so a laptop used both to play and as the TV keeps its player account.
+        const hello = tv ? { name, tv: true } : { token: localStorage.getItem(TOKEN_KEY) ?? undefined, name };
+        socket.emit('hello', hello, (w: WelcomeMsg) => {
           clearTimeout(timer);
           this.cancelConnect = null;
           this.me = w;
-          localStorage.setItem(TOKEN_KEY, w.token);
-          localStorage.setItem(NAME_KEY, w.name);
+          if (!tv) {
+            localStorage.setItem(TOKEN_KEY, w.token);
+            localStorage.setItem(NAME_KEY, w.name);
+          }
           resolve(w);
+          this.cb.onReady?.(w);
         });
       });
       socket.on('queue:update', (m: QueueUpdateMsg) => this.cb.onQueue?.(m));
@@ -109,6 +121,7 @@ export class Net {
       socket.on('series:end', (m: SeriesEndMsg) => this.cb.onSeriesEnd?.(m));
       socket.on('reaction:show', (m: ReactionShowMsg) => this.cb.onReaction?.(m));
       socket.on('rematch:update', (m: RematchUpdateMsg) => this.cb.onRematch?.(m));
+      socket.on('tv:closed', (m: TvClosedMsg) => this.cb.onTvClosed?.(m));
       socket.on('disconnect', () => this.cb.onDisconnect?.());
     });
   }
@@ -154,6 +167,24 @@ export class Net {
   }
   leaveSeries() {
     this.socket?.emit('series:leave');
+  }
+
+  // --- TV mode: a big screen that watches a room without taking a seat ---------
+  /** Ask the server for an ack; resolves `fallback` if it never answers (old server). */
+  private ask<T>(event: string, args: unknown[], fallback: T, ms = 5000): Promise<T> {
+    return new Promise((res) => {
+      if (!this.socket) { res(fallback); return; }
+      const t = setTimeout(() => res(fallback), ms);
+      this.socket.emit(event, ...args, (v: T) => { clearTimeout(t); res(v); });
+    });
+  }
+  /** Open a room owned by this screen. Null = refused / the server has no TV mode. */
+  createTvRoom(): Promise<string | null> {
+    return this.ask<string | null>('tv:create', [], null);
+  }
+  /** Attach this screen to a party room that is still in its lobby. */
+  watchRoom(code: string): Promise<TvJoinAck> {
+    return this.ask<TvJoinAck>('tv:join', [code], { ok: false, reason: 'not_found' });
   }
 }
 

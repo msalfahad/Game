@@ -66,6 +66,7 @@ export function buildScreens(hooks: Hooks) {
     <button class="big" data-go="scrChar">PLAY</button>
     <button class="daily" id="dailyBtn"></button>
     <button class="big" id="onlineBtn" style="background:var(--aqua);box-shadow:0 5px 0 #0E9CB2">🌐 PLAY ONLINE</button>
+    <button class="alt big" id="tvBtn" title="Show the party on a big screen — phones scan a code to join">📺 WATCH ON TV</button>
     <button class="alt big" id="boardBtn">🏆 LEADERBOARD</button>
     <button class="alt big" id="tuneBtn">⚙️ TUNING</button>
     <div class="settingRow"><span>CAMERA SHAKE</span><input id="shakeSlider" type="range" min="0" max="100" value="0"></div>
