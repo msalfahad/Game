@@ -3,6 +3,7 @@ import type { FamilyDef, GameDef } from '../data/maps';
 import type { SurfaceKind } from '../data/surfaces';
 import { auroraSky, gradientSky, styledFloor } from './textures';
 import { makeAmbientLife } from './ambientlife';
+import { setHeroLook } from './char3d';
 
 // Builds the themed arena for a game: sky, fog, lights, ground, floor (square
 // or circle), neon trim, per-family decorative props, and ambient particles.
@@ -14,6 +15,63 @@ export interface World {
   surfaceAt: (x: number, z: number) => SurfaceKind;
   tick: (dt: number) => void;
 }
+
+// --- art direction per world ---------------------------------------------------
+// three r160 lights are physical: a matte surface shows albedo * E / PI. The old
+// rig (ambient 0.75 + sun 0.9, sun behind the arena) therefore lit everything at
+// about half its albedo and left the camera-facing side of every hero in
+// ambient only. The rig is now: a sky/ground hemisphere fill, a key light on the
+// CAMERA side (it also casts the shadows, which now fall away from the viewer)
+// and a back light in the family trim colour.
+// One set of numbers does not fit every world: pale floors (sky marble, dune
+// sand, ice) clip long before a dark neon or lava floor is readable, so every
+// family — and the few mechanics that bring their own lights — gets its own row.
+interface Look {
+  hemi: number; // hemisphere fill intensity
+  sun: number; // key light intensity
+  rim: number; // back light intensity (trim colour)
+  floor: number; // arena floor albedo tint (hex): pale floors are pulled down and toward their hue
+  ground: number; // surrounding ground albedo multiplier (kept under the floor so the board stands out)
+  // Fog start / end in arena half-sizes BEYOND the point the camera looks at, so
+  // the board itself is always clear whatever the zoom or the portrait pull-back.
+  fogNear: number;
+  fogFar: number;
+  heroScale: number; // visual hero height in hitbox radii (the hitbox never changes)
+  heroSelf: number; // hero self-light (fraction of albedo)
+  heroRim: number; // player-colour rim strength
+}
+const LOOK_BASE: Look = { hemi: 1.6, sun: 1.9, rim: 0.8, floor: 0xffffff, ground: 0.7, fogNear: 1.2, fogFar: 6, heroScale: 2.7, heroSelf: 0.3, heroRim: 0.6 };
+const FAMILY_LOOK: Record<string, Partial<Look>> = {
+  frost: { hemi: 1.35, sun: 1.6, floor: 0xc4d6ea },
+  inferno: { hemi: 1.9, sun: 2.2 },
+  dune: { hemi: 1.15, sun: 1.4, floor: 0xe8e0d2 },
+  wildwood: { hemi: 1.5, sun: 1.8, floor: 0xb4c4ac },
+  sky: { hemi: 1.1, sun: 1.3, floor: 0x8ea2c6 },
+  mech: { hemi: 1.9, sun: 2.2 },
+  pirate: { hemi: 1.5, sun: 1.8 },
+  classic: { hemi: 1.9, sun: 2.2 },
+};
+const MECHANIC_LOOK: Partial<Record<GameDef['mechanic'], Partial<Look>>> = {
+  // Night Heist: darkness IS the game (torches reveal, rivals hide), so the
+  // rig stays at its old moonlight level and heroes get no self-light or rim
+  // that would give them away. Only the fog moves: it used to start in front of
+  // the top-down camera and swallowed the whole maze on portrait phones.
+  maze: { hemi: 0.18, sun: 0.2, rim: 0, fogNear: 0.5, fogFar: 4, heroScale: 2.15, heroSelf: 0.04, heroRim: 0 },
+  // Floor Is Lava adds its own warm fill + lava glow: keep the tiles where they
+  // were (they blow out easily) and let the hero material do the lifting.
+  lavafloor: { hemi: 0.8, sun: 1.0, rim: 0.4, fogNear: 0.5, fogFar: 6, heroSelf: 0.42 },
+  // These build their own stadium + fill lights on top of the world rig.
+  foosball: { hemi: 0.9, sun: 0.9, rim: 0.4 },
+  sprint: { hemi: 1.0, sun: 1.0, rim: 0.4 },
+  // The kart track and the chase-camera courses are built from their own
+  // materials (emissive lifts, glossy water) tuned against the old rig: keep
+  // their light level and skip the back light, which glares off the water.
+  // Their heroes are seated, so they stay sized to the vehicle.
+  kart: { hemi: 0.85, sun: 1.0, rim: 0, heroScale: 2.15 },
+  boat: { hemi: 1.15, sun: 1.1, rim: 0, heroScale: 2.15, heroSelf: 0.36 },
+  raft: { hemi: 1.15, sun: 1.1, rim: 0, heroScale: 2.15, heroSelf: 0.36 },
+  coaster: { hemi: 1.15, sun: 1.1, rim: 0, heroScale: 2.15, heroSelf: 0.36 },
+};
 
 // Radial alpha for the ground: opaque around the arena, fading to transparent
 // toward the rim so the plane blends into the scenic background.
@@ -87,6 +145,13 @@ export function buildWorld(
   // Night maze (Night Heist): a dark, moonlit theme where the map and the
   // background match — torch-lit robbers vs a cop who sees in the dark.
   const night = game.mechanic === 'maze';
+  // Capture/measurement hook (headless art checks only — off unless a test
+  // sets the flag before boot): exposes the scene, live camera and riders, and
+  // lets a test override the look numbers without a rebuild.
+  const dbg = globalThis as any;
+  const gfx: any = dbg.__GFX_DEBUG ? (dbg.__gfx = { scene, cam: null, renderer: null, players: [] }) : null;
+  const look: Look = { ...LOOK_BASE, ...FAMILY_LOOK[family.id], ...MECHANIC_LOOK[game.mechanic], ...(gfx ? dbg.__GFX_LOOK : null) };
+  setHeroLook({ scale: look.heroScale, self: look.heroSelf, rim: look.heroRim });
 
   // The family's generated arena key art fills the whole background behind the
   // 3D arena (the immersive "sky behind the rink" look). Flat theme colour is
@@ -97,9 +162,9 @@ export function buildWorld(
     tex.colorSpace = THREE.SRGBColorSpace;
     scene.background = tex;
     coverFit(tex);
-    // Brighten the backdrop so the scenic art reads clearly through the
-    // cinematic grade (otherwise the tone curve + vignette crush it dark).
-    scene.backgroundIntensity = 2.6;
+    // Brighten the dark card art so the scenery reads clearly through the tone
+    // curve (less than before: the grade no longer crushes or vignettes it).
+    scene.backgroundIntensity = 2.2;
     // Let the picture show through: shrink the ground to a soft halo.
     const gm = groundRef?.material as THREE.MeshStandardMaterial | undefined;
     if (gm) { gm.alphaMap?.dispose(); gm.alphaMap = haloFor(); gm.needsUpdate = true; }
@@ -134,26 +199,56 @@ export function buildWorld(
       applyBg(tex);
       // The portrait -bg pictures are already well exposed; only the darker
       // card art needs the full boost to survive the cinematic grade.
-      if (bgCandidates[i].includes('-bg.')) scene.backgroundIntensity = game.mechanic === 'lavafloor' ? 1.1 : 1.6;
+      if (bgCandidates[i].includes('-bg.')) scene.backgroundIntensity = game.mechanic === 'lavafloor' ? 1.0 : 1.35;
     }, undefined, () => tryBg(i + 1));
   };
   tryBg(0);
-  scene.fog = new THREE.Fog(new THREE.Color(night ? 0x070b18 : t.fog).getHex(), halfSize * (night ? 1.6 : 3.0), halfSize * (night ? 4.5 : 7.5));
+  // Fog blends the far ground and props into the backdrop. Its range follows
+  // the camera every frame (distance along the view ray to the ground + a
+  // margin in arena sizes): tied to the arena size alone it put the whole Ice
+  // Hockey rink at 50% fog and Night Heist at 90-100% on portrait phones.
+  // Never denser than the old fixed range; games that install their own fog
+  // (river, coaster, sprint) are left alone.
+  const lava = game.mechanic === 'lavafloor';
+  const fogMin = night ? [0, 0] : lava ? [3.5, 9] : [3.0, 7.5];
+  const fog = new THREE.Fog(new THREE.Color(night ? 0x070b18 : lava ? 0xff7a2e : t.fog).getHex(), halfSize * 3, halfSize * 7.5);
+  scene.fog = fog;
+  const viewDir = new THREE.Vector3();
+  scene.onBeforeRender = (r, _s, cam) => {
+    if (scene.fog === fog) {
+      cam.getWorldDirection(viewDir);
+      const d = viewDir.y < -0.15 ? Math.min(600, cam.position.y / -viewDir.y) : halfSize * 2.7;
+      fog.near = Math.max(halfSize * fogMin[0], d + halfSize * look.fogNear);
+      fog.far = Math.max(halfSize * fogMin[1], d + halfSize * look.fogFar);
+    }
+    if (gfx) { gfx.cam = cam; gfx.renderer = r; }
+  };
   void auroraSky; void gradientSky; // retained for the single-file/legacy path
 
-  scene.add(new THREE.AmbientLight(night ? 0x2a3450 : t.light, night ? 0.18 : 0.75));
-  const sun = new THREE.DirectionalLight(night ? 0x5a6a9a : t.light, night ? 0.2 : 0.9);
-  sun.position.set(24, 95, -12);
+  const skyCol = new THREE.Color(night ? 0x2a3450 : t.light);
+  // Bounce colour for the underside of the fill: the ground tint, lifted so
+  // the shaded side of a hero stays readable.
+  const bounceCol = night ? skyCol.clone() : new THREE.Color(t.ground).lerp(skyCol, 0.4);
+  scene.add(new THREE.HemisphereLight(skyCol, bounceCol, look.hemi));
+  const sun = new THREE.DirectionalLight(night ? 0x5a6a9a : t.light, look.sun);
+  // Camera side, so it lights the faces the player sees. The chase-camera
+  // games turn all the way round their course, so they keep the old high sun.
+  const orbiting = game.mechanic === 'boat' || game.mechanic === 'raft' || game.mechanic === 'coaster' || game.mechanic === 'sprint';
+  if (orbiting) sun.position.set(24, 95, -12);
+  else sun.position.set(-28, 80, 50);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048); // crisper contact shadows for the 3D heroes
   sun.shadow.camera.left = -halfSize * 1.6;
   sun.shadow.camera.right = halfSize * 1.6;
   sun.shadow.camera.top = halfSize * 1.6;
   sun.shadow.camera.bottom = -halfSize * 1.6;
+  sun.shadow.normalBias = 0.04; // the lower sun angle would otherwise band on the heroes
   scene.add(sun);
-  const rim = new THREE.PointLight(t.trim, night ? 0.15 : 0.6, 300);
-  rim.position.set(0, 40, -40);
-  scene.add(rim);
+  if (look.rim > 0) {
+    const rim = new THREE.DirectionalLight(t.trim, look.rim);
+    rim.position.set(0, 40, -60);
+    scene.add(rim);
+  }
 
   // Surrounding ground plane, radially FADED to transparent at the rim so the
   // arena dissolves into the scenic background instead of sitting on a hard
@@ -161,7 +256,7 @@ export function buildWorld(
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(500, 500),
     new THREE.MeshStandardMaterial({
-      color: night ? 0x0a0e1e : new THREE.Color(t.ground).getHex(),
+      color: night ? 0x0a0e1e : new THREE.Color(t.ground).multiplyScalar(look.ground),
       roughness: 1,
       emissive: style === 'lava' ? 0x2a0c04 : 0x000000,
       alphaMap: groundFade(halfSize),
@@ -181,7 +276,7 @@ export function buildWorld(
   const shiny = style === 'ice' || style === 'sky';
   const fmat = new THREE.MeshStandardMaterial({
     map: night ? null : ftex,
-    color: night ? 0x2c3550 : 0xffffff,
+    color: night ? 0x2c3550 : look.floor,
     roughness: night ? 1 : shiny ? 0.6 : 0.85,
     metalness: shiny && !night ? 0.1 : 0.05,
     emissive: style === 'lava' ? 0x3a1008 : 0x000000,
@@ -244,7 +339,7 @@ export function buildWorld(
   if (game.mechanic !== 'goal' && game.mechanic !== 'musicalchairs' && game.mechanic !== 'chase' && game.mechanic !== 'kart' && game.mechanic !== 'maze' && game.mechanic !== 'lavafloor' && game.mechanic !== 'boat' && game.mechanic !== 'raft' && game.mechanic !== 'sprint' && game.mechanic !== 'foosball' && !rect) buildProps(scene, family, halfSize, trimMat);
   // Floor Is Lava: a warm fill so the map + backdrop read as one glowing scene
   // (kept moderate — the emissive lava + bloom already light it strongly).
-  if (game.mechanic === 'lavafloor') { scene.add(new THREE.AmbientLight(0xffd8a8, 0.6)); scene.fog = new THREE.Fog(new THREE.Color(0xff7a2e).getHex(), halfSize * 3.5, halfSize * 9); }
+  if (lava) scene.add(new THREE.AmbientLight(0xffd8a8, 0.6));
   // The Sprint stadium has its own sky/crowd; skip the family ambient particles
   // (bubbles floating over an athletics track look out of place).
   const ambientPts = (game.mechanic === 'sprint' || game.mechanic === 'foosball') ? null : buildAmbient(scene, family, halfSize);
@@ -273,6 +368,9 @@ function buildProps(scene: THREE.Scene, family: FamilyDef, half: number, trimMat
     const rad = half * 1.5;
     const h = 14 + Math.sin(i * 3) * 5;
     const px = Math.cos(a) * rad, pz = Math.sin(a) * rad;
+    // Nothing between the camera and the board: the three camera-side props
+    // filled the bottom of a portrait screen, right over the thumb zone.
+    if (pz > half * 0.9) continue;
 
     if (style === 'forest') {
       const trunk = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 2, h * 0.6, 7), trunkMat);
@@ -338,6 +436,25 @@ function buildProps(scene: THREE.Scene, family: FamilyDef, half: number, trimMat
 }
 
 // --- ambient particles ------------------------------------------------------
+// Soft round sprite for snow / embers / stars (untextured points are hard
+// squares up to 8 px across). One shared 32 px canvas for every match.
+let softDot: THREE.CanvasTexture | null = null;
+function softDotTexture(): THREE.CanvasTexture {
+  if (softDot) return softDot;
+  const c = document.createElement('canvas');
+  c.width = c.height = 32;
+  const g = c.getContext('2d')!;
+  const grd = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+  grd.addColorStop(0, 'rgba(255,255,255,1)');
+  grd.addColorStop(0.45, 'rgba(255,255,255,0.85)');
+  grd.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 32, 32);
+  softDot = new THREE.CanvasTexture(c);
+  softDot.colorSpace = THREE.SRGBColorSpace;
+  return softDot;
+}
+
 function buildAmbient(scene: THREE.Scene, family: FamilyDef, half: number): THREE.Points | null {
   const amb = family.theme.ambient;
   if (amb === 'none') return null;
@@ -355,7 +472,7 @@ function buildAmbient(scene: THREE.Scene, family: FamilyDef, half: number): THRE
     leaves: [0x9ad85a, 1.4], stars: [0xffffff, 1.2], bubbles: [0xbfefff, 1.0],
   };
   const [col, size] = conf[amb] ?? [0xffffff, 1.2];
-  const mat = new THREE.PointsMaterial({ color: col, size, transparent: true, opacity: 0.8, depthWrite: false });
+  const mat = new THREE.PointsMaterial({ color: col, size: size * 1.3, map: softDotTexture(), transparent: true, opacity: 0.85, depthWrite: false });
   const pts = new THREE.Points(geo, mat);
   scene.add(pts);
   return pts;

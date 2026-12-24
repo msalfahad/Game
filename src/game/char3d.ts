@@ -104,6 +104,77 @@ export function preloadCharModel(key: string) {
   if (hasCharModel(key)) loadGltf(key, () => {});
 }
 
+// --- in-match hero presentation ---------------------------------------------
+// The Meshy textures are dark (black leather, navy denim: mean albedo 0.03-0.1
+// linear), so under any light rig that does not burn the floor the heroes end
+// up the darkest thing on screen. In a match each rider therefore gets its own
+// clone of the hero material with a small shader patch:
+//   - dark albedo lifted (gamma) and a little extra saturation,
+//   - self-light (albedo * self) so the back of a hero never goes black,
+//   - a fresnel rim in the PLAYER colour so the silhouette pops from any floor,
+//   - tint + flash uniforms for hit / freeze / zap / shield / invulnerable.
+// It replaces the emissive-map lookup (one texture sample fewer than before).
+// buildWorld() sets the numbers per world before the riders are built.
+const HERO_LOOK_DEFAULT = { scale: 2.7, self: 0.3, rim: 0.6, lift: 0.8 };
+export const heroLook = { ...HERO_LOOK_DEFAULT };
+export function setHeroLook(l: Partial<typeof HERO_LOOK_DEFAULT> = {}) {
+  Object.assign(heroLook, HERO_LOOK_DEFAULT, l);
+}
+
+/** Live per-rider uniforms: multiply tint and additive flash (linear RGB). */
+export interface HeroFx {
+  tint: THREE.Color;
+  flash: THREE.Color;
+}
+
+export function applyHeroLook(model: THREE.Object3D, playerColor: string | number): HeroFx {
+  const fx: HeroFx = { tint: new THREE.Color(1, 1, 1), flash: new THREE.Color(0, 0, 0) };
+  const uniforms = {
+    uHeroTint: { value: fx.tint },
+    uHeroFlash: { value: fx.flash },
+    uHeroRim: { value: new THREE.Color(playerColor).multiplyScalar(heroLook.rim) },
+    uHeroSelf: { value: heroLook.self },
+    uHeroLift: { value: heroLook.lift },
+  };
+  const patch = (src: THREE.Material): THREE.Material => {
+    const m = src.clone() as THREE.MeshStandardMaterial;
+    // clone() copies userData, including the keepAlive tag of the cached model
+    // material: this per-rider clone must be freed with the match (its textures
+    // stay shared and tagged).
+    m.userData = {};
+    if (!m.isMeshStandardMaterial) return m;
+    m.emissiveMap = null;
+    m.emissive.setRGB(0, 0, 0);
+    m.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, uniforms);
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>
+          uniform vec3 uHeroTint, uHeroFlash, uHeroRim;
+          uniform float uHeroSelf, uHeroLift;`)
+        .replace('#include <map_fragment>', `#include <map_fragment>
+          diffuseColor.rgb = pow(max(diffuseColor.rgb, vec3(0.0)), vec3(uHeroLift));
+          float heroLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+          diffuseColor.rgb = max(mix(vec3(heroLum), diffuseColor.rgb, 1.2), vec3(0.0)) * uHeroTint;`)
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+          float heroDist = length(vViewPosition);
+          float heroRim = pow(1.0 - clamp(dot(vViewPosition / heroDist, normal), 0.0, 1.0), 2.4);
+          // Full strength at arena-camera distance, eased off in close-ups (chase
+          // cameras, the climb) where a rim that wide would read as a glow.
+          heroRim *= clamp(heroDist / 85.0, 0.25, 1.0);
+          totalEmissiveRadiance += diffuseColor.rgb * uHeroSelf + uHeroRim * heroRim + uHeroFlash;`);
+    };
+    // One shared program for every rider (the uniforms above stay per rider).
+    m.customProgramCacheKey = () => 'hero-look-2';
+    return m;
+  };
+  model.traverse((o: THREE.Object3D) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    mesh.material = Array.isArray(mesh.material) ? mesh.material.map(patch) : patch(mesh.material);
+  });
+  return fx;
+}
+
 export interface CharInstance {
   model: THREE.Group;
   mixer: THREE.AnimationMixer | null;

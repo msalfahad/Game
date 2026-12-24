@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Hero } from '../data/characters';
 import { heroImg } from '../data/characters';
-import { hasCharModel, makeCharInstance } from './char3d';
+import { applyHeroLook, hasCharModel, heroLook, makeCharInstance, type HeroFx } from './char3d';
 import { poseRig, type Rig, type AnimState } from './charanim';
 
 // Identical hitboxes for every hero (SPEC section 3) — the disc radius does NOT
@@ -216,6 +216,8 @@ export class Player {
   private model3d: THREE.Group | null = null;
   private rig3d: Rig | null = null;
   private use3d = false;
+  private heroFx: HeroFx | null = null; // tint/flash uniforms of the 3D hero material
+  private fxClock = 0;
   private faceAngle = 0; // smoothed Y rotation of the 3D model
   private bobPhase = 0;
   private stridePhase = 0; // locomotion phase for the skeletal walk/run cycle
@@ -257,7 +259,9 @@ export class Player {
     grp.add(this.glow);
 
     // Start as the plain full-art sprite; swap to the puppet when slices load.
-    this.baseH = r * 2.15;
+    // Visual height only (the hitbox stays HITBOX_RADIUS): the world picks the
+    // scale, bigger in the arena games, classic 2.15 where heroes sit in a vehicle.
+    this.baseH = r * heroLook.scale;
     const W = this.baseH * 0.82;
     const startSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: charTex(this.hero), transparent: true, depthWrite: false }));
     startSprite.scale.set(W, this.baseH, 1);
@@ -287,6 +291,7 @@ export class Player {
         if (!inst) { this.load2D(grp, startSprite, W); return; } // model failed → 2D
         grp.remove(startSprite);
         this.model3d = inst.model;
+        this.heroFx = applyHeroLook(inst.model, this.hero.col);
         this.rig3d = inst.rig;
         this.use3d = true;
         this.charGroup.add(this.model3d);
@@ -298,6 +303,7 @@ export class Player {
 
     this.group = grp;
     scene.add(grp);
+    (globalThis as any).__gfx?.players.push(this); // capture hook (see world.ts)
   }
 
   /** Load the 2D animation frames (or puppet fallback) onto the rider group. */
@@ -671,13 +677,31 @@ export class Player {
       m.color.setHex(tint);
       m.opacity = opacity;
     }
+    // 3D heroes: the same states through the hero material (multiply tint +
+    // additive flash, linear RGB). A hit pops white for a few frames, then
+    // stays red while the stagger lasts; invulnerable heroes shimmer instead
+    // of going transparent (alpha on a skinned double-sided mesh sorts badly).
+    const fx = this.heroFx;
+    if (fx) {
+      this.fxClock += dt;
+      if (this.zapped && this.freezeT > 0) { fx.tint.setRGB(0.1, 0.1, 0.12); fx.flash.setRGB(0, 0, 0); }
+      else if (this.flinchT > 0.4) { fx.tint.setRGB(1, 1, 1); fx.flash.setRGB(0.6, 0.6, 0.6); }
+      else if (this.flinchT > 0) { fx.tint.setRGB(1, 0.5, 0.45); fx.flash.setRGB(0.28, 0.02, 0.01); }
+      else if (this.freezeT > 0) { fx.tint.setRGB(0.5, 0.8, 1); fx.flash.setRGB(0.03, 0.12, 0.26); }
+      else if (this.shieldT > 0) { fx.tint.setRGB(0.8, 0.93, 1); fx.flash.setRGB(0.03, 0.09, 0.14); }
+      else { fx.tint.setRGB(1, 1, 1); fx.flash.setRGB(0, 0, 0); }
+      if (this.invulnT > 0) {
+        const k = 0.22 * (0.5 + 0.5 * Math.sin(this.fxClock * 38));
+        fx.flash.r += k; fx.flash.g += k; fx.flash.b += k;
+      }
+    }
   }
 }
 
 /** Standalone decoy sprite (Phantom Clone). */
 export function makeDecoySprite(hero: Hero): THREE.Sprite {
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: charTex(hero), transparent: true, opacity: 0.7 }));
-  const h = HITBOX_RADIUS * 2.15;
+  const h = HITBOX_RADIUS * heroLook.scale;
   sp.scale.set(h * 0.82, h, 1);
   return sp;
 }

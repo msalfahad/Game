@@ -16,6 +16,7 @@ import { spawnBolt, tickBolts, type Bolt } from '../game/boltfx';
 import { victoryWalk } from '../game/victorywalk';
 import { FAMILY_GRADE } from '../core/postfx';
 import { tvZoom } from '../ui/tv';
+import { fxBurst, fxTick } from '../game/burstfx';
 
 // Universal online controller for the free-roam mechanics (collect, mash,
 // paint, breaktiles, throwfight, race, dodge). The server owns all game
@@ -66,7 +67,6 @@ export class OnlineFreeRoam {
   private inputTimer = 0;
   private running = false;
   private youScoreShown = -1;
-  private parts: { m: THREE.Mesh; vx: number; vy: number; vz: number; life: number }[] = [];
   private bolts: Bolt[] = [];
   // Volcano Rush dressing: crater guardian bot + embers.
   private guardian: Player | null = null;
@@ -90,7 +90,6 @@ export class OnlineFreeRoam {
     const isClimb = this.game.mechanic === 'climb';
     this.snaps = [];
     this.seq = 0;
-    this.parts = [];
     this.entMeshes.clear();
     this.tileMeshes = [];
     this.beamMeshes = [];
@@ -842,34 +841,11 @@ export class OnlineFreeRoam {
   }
 
   private burst(x: number, z: number, col: string, n: number) {
-    for (let i = 0; i < n; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const sp = Math.random() * 18 + 6;
-      const m = new THREE.Mesh(
-        new THREE.BoxGeometry(1, 1, 1),
-        new THREE.MeshBasicMaterial({ color: new THREE.Color(col).getHex() }),
-      );
-      m.position.set(x, 2, z);
-      this.engine.scene.add(m);
-      this.parts.push({ m, vx: Math.cos(a) * sp, vy: Math.random() * 14 + 6, vz: Math.sin(a) * sp, life: 1 });
-    }
+    fxBurst(this.engine.scene, x, z, col, n);
   }
 
   private tickParts(dt: number) {
-    this.parts = this.parts.filter((p) => {
-      p.life -= dt * 1.6;
-      if (p.life <= 0) {
-        this.engine.scene.remove(p.m);
-        return false;
-      }
-      p.m.position.x += p.vx * dt;
-      p.m.position.y += p.vy * dt;
-      p.m.position.z += p.vz * dt;
-      p.vy -= 40 * dt;
-      const sc = Math.max(p.life, 0.01);
-      p.m.scale.set(sc, sc, sc);
-      return true;
-    });
+    fxTick(dt);
   }
 
   private end(m: MatchEndMsg) {

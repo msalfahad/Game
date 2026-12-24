@@ -11,17 +11,25 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 // tint, vignette, subtle film grain). Quality-tiered so mobile can drop the
 // expensive passes. Gameplay is untouched — this is purely presentation.
 
-// Final grade shader: contrast + saturation + color tint + vignette + grain.
+// Final grade shader: contrast + saturation + color tint + vignette.
+// It runs on linear HDR colour BEFORE tone mapping, so:
+//  - contrast pivots on linear mid-grey (0.18). Pivoting on 0.5 crushed
+//    everything darker than a bright pastel, i.e. every hero.
+//  - film grain is gone. +-0.02 linear is +-14% on screen near black: it read
+//    as dirt in the dark third of every arena and costs bits in video/streams.
+//    uGrain stays declared so the quality-tier code that writes it keeps working.
+//  - the vignette is light (8% at the edge centres, uVignette in the corners):
+//    the old one took 25% / 60% exactly where the thumbs and buttons are.
 const GradeShader = {
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
     uTime: { value: 0 },
-    uContrast: { value: 1.06 },
-    uSaturation: { value: 1.12 },
+    uContrast: { value: 1.0 },
+    uSaturation: { value: 1.32 },
     uTint: { value: new THREE.Color(1, 1, 1) },
     uTintAmt: { value: 0.0 },
-    uVignette: { value: 0.9 },
-    uGrain: { value: 0.04 },
+    uVignette: { value: 0.22 },
+    uGrain: { value: 0.0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -29,14 +37,13 @@ const GradeShader = {
   `,
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
-    uniform float uTime, uContrast, uSaturation, uTintAmt, uVignette, uGrain;
+    uniform float uContrast, uSaturation, uTintAmt, uVignette;
     uniform vec3 uTint;
     varying vec2 vUv;
-    float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
     void main() {
       vec3 c = texture2D(tDiffuse, vUv).rgb;
-      // Contrast around mid-grey.
-      c = (c - 0.5) * uContrast + 0.5;
+      // Contrast around linear mid-grey.
+      c = (c - 0.18) * uContrast + 0.18;
       // Saturation.
       float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
       c = mix(vec3(l), c, uSaturation);
@@ -44,11 +51,7 @@ const GradeShader = {
       c = mix(c, c * uTint, uTintAmt);
       // Vignette.
       vec2 d = vUv - 0.5;
-      float vig = smoothstep(0.85, uVignette * 0.35, dot(d, d) * 2.2);
-      c *= mix(1.0, vig, 0.6);
-      // Subtle animated film grain.
-      float g = (hash(vUv * vec2(1024.0) + uTime) - 0.5) * uGrain;
-      c += g;
+      c *= 1.0 - uVignette * smoothstep(0.3, 0.9, dot(d, d) * 2.2);
       gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
     }
   `,

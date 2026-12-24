@@ -12,7 +12,7 @@ fades to a soft halo around the board so the scenery shows through. Games that
 draw their own scenery (raft, coaster, sprint, foosball) keep a flat sky; the
 night maze (Night Heist) only uses `dune-4-bg.webp`. The ground halo is sized
 per camera: tight for top-down boards, by width for the climb corridor.
-Portrait pictures get a gentler brightness boost (1.6) than card art (2.6).
+Portrait pictures get a gentler brightness boost (1.35; Floor Is Lava 1.0) than card art (2.2).
 
 ## Portrait (3:4) backgrounds — generated in Higgsfield, all delivered
 
