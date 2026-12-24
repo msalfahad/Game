@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { GameModule, MatchContext } from '../context';
-import { setupRoster, localMove, botMove, collidePlayers, tickRoster, localJump, rankBy } from '../freeroam';
+import { setupRoster, localMove, botMove, botStick, collidePlayers, tickRoster, localJump, rankBy } from '../freeroam';
 import { matchTime } from '../../core/tuning';
 import { SFX } from '../../core/audio';
 import { setScore } from '../../ui/hud';
@@ -9,6 +9,10 @@ import { setScore } from '../../ui/hud';
 // (Paint Panic). Ability = paint bomb: claims a 3x3 splash around you.
 
 const PN = 9;
+const BOT_PACE_BASE = 0.56;
+const BOT_PACE_CAP = 0.42;
+// A bot only throws its paint bomb when at least this many of the 9 tiles are not its own.
+const BOT_BOMB_MIN = 5;
 
 interface PTile { m: THREE.Mesh; owner: number; }
 
@@ -100,23 +104,54 @@ export class PaintGame implements GameModule {
     if (this.timeLeft <= 0) return this.doFinish();
 
     localMove(ctx, dt);
+    // Covering ground is a foot race: bot running pace is set against the
+    // player's (83 / 90 / 96 / 100 % by difficulty), as in the collecting games.
+    const stick = botStick(ctx);
+    const botPace = Math.min(1, BOT_PACE_BASE + ctx.diff.cap * BOT_PACE_CAP) * (stick > 0.9 ? 1 : 1.15) / stick;
     for (const p of ctx.players.slice(1)) {
       const pi = ctx.players.indexOf(p);
       p.retarget -= dt;
-      if (p.retarget <= 0) {
+      const half = ctx.halfSize, step = (half * 2) / PN;
+      // Look again when the think timer runs out, or as soon as the tile being
+      // walked to has been painted in this bot's colour.
+      if (p.retarget <= 0 || this.tiles[this.idxAt(p.tx, p.tz)]?.owner === pi) {
         p.retarget = ctx.diff.lapse * 1.3 + Math.random() * ctx.diff.lapse;
-        // Seek unowned/opponent tiles.
-        let bx = 0, bz = 0, tries = 0;
-        do {
-          bx = (Math.random() - 0.5) * ctx.halfSize * 1.8;
-          bz = (Math.random() - 0.5) * ctx.halfSize * 1.8;
-          tries++;
-        } while (tries < 8 && this.tiles[this.idxAt(bx, bz)]?.owner === pi);
-        p.tx = bx;
-        p.tz = bz;
-        if (ctx.diff.cap > 0.55 && p.cd <= 0 && Math.random() < 0.2) this.bomb(pi);
+        // Walk to the best tile that is not ours yet: near, roughly straight
+        // ahead (turning costs time) and — for better bots — one that takes a
+        // tile off the current leader. Bots used to head for a random spot on
+        // the floor and pick a new one every half second, so they wandered in
+        // circles and a player who walked about at random won every match.
+        const counts = ctx.players.map((_, i) => this.tiles.filter((t) => t.owner === i).length);
+        const vL = Math.hypot(p.vx, p.vz);
+        let best = -1, bs = Infinity;
+        for (let i = 0; i < this.tiles.length; i++) {
+          const o = this.tiles[i].owner;
+          if (o === pi) continue;
+          const cx = -half + ((i % PN) + 0.5) * step, cz = -half + (Math.floor(i / PN) + 0.5) * step;
+          const dx = cx - p.x, dz = cz - p.z, d = Math.hypot(dx, dz);
+          let sc = d / step;
+          if (vL > 2 && d > 0.1) sc += (1 - (dx * p.vx + dz * p.vz) / (d * vL)) * 0.6;
+          if (o != null && o >= 0 && o !== pi && counts[o] >= counts[pi]) sc -= 0.8 * ctx.diff.cap;
+          sc += Math.random() * ctx.diff.err * 12;
+          if (sc < bs) { bs = sc; best = i; }
+        }
+        if (best >= 0) {
+          p.tx = -half + ((best % PN) + 0.5) * step;
+          p.tz = -half + (Math.floor(best / PN) + 0.5) * step;
+        } else { p.tx = 0; p.tz = 0; }
+        // Paint bomb: thrown where it pays (enough of the 3x3 around the bot is
+        // not its own colour). Chance per look: 0.1 + cap x 0.4, every difficulty.
+        if (p.cd <= 0 && Math.random() < 0.1 + ctx.diff.cap * 0.4) {
+          const gx = Math.floor((p.x + half) / step), gy = Math.floor((p.z + half) / step);
+          let gain = 0;
+          for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+            const x = gx + dx, y = gy + dy;
+            if (x >= 0 && y >= 0 && x < PN && y < PN && this.tiles[y * PN + x].owner !== pi) gain++;
+          }
+          if (gain >= BOT_BOMB_MIN) this.bomb(pi);
+        }
       }
-      botMove(ctx, p, p.tx, p.tz, dt);
+      botMove(ctx, p, p.tx, p.tz, dt, { speedMul: botPace });
     }
     collidePlayers(ctx);
 
