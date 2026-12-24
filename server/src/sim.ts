@@ -1,4 +1,5 @@
 import { heroByKey, speedMult, strengthMult, defenseMult, type HeroDef } from './heroes.js';
+import { guardedInterval, teamWinner, tieOrder } from './guard.js';
 import { TICK_RATE, type InputMsg, type MatchEndMsg, type MatchMode, type PlayerState, type SimEvent, type StateMsg } from './protocol.js';
 
 // Authoritative pushout simulation (Ring Rumble / Tree Top Tumble) at 20Hz.
@@ -83,7 +84,7 @@ export class MatchSim {
   }
 
   start() {
-    this.timer = setInterval(() => this.step(1 / TICK_RATE), 1000 / TICK_RATE);
+    this.timer = guardedInterval(() => this.step(1 / TICK_RATE), () => this.finish(), 1000 / TICK_RATE);
   }
 
   stop() {
@@ -99,8 +100,10 @@ export class MatchSim {
       seq: msg.seq,
       ax: Math.max(-1, Math.min(1, msg.ax || 0)),
       ay: Math.max(-1, Math.min(1, msg.ay || 0)),
-      jump: !!msg.jump,
-      ult: !!msg.ult,
+      // One-shot presses stay latched until the next tick consumes them, so a
+      // second packet in the same tick cannot erase a jump / ability press.
+      jump: p.input.jump || !!msg.jump,
+      ult: p.input.ult || !!msg.ult,
     };
   }
 
@@ -334,13 +337,14 @@ export class MatchSim {
         this.players
           .filter((p) => p.team === team)
           .reduce((n, p) => n + (p.dead ? 0 : 100 + Math.max(p.lives, 0)), 0);
-      winnerTeam = score(0) >= score(1) ? 0 : 1;
+      winnerTeam = teamWinner(score(0), score(1));
     }
 
     const value = (p: SimPlayer) =>
       (this.mode === '2v2' && p.team === winnerTeam ? 1000 : 0) + (p.dead ? -1 : p.lives);
+    const tie = tieOrder(this.players.length); // exact ties: random, not lowest seat
     const ranking = [...this.players]
-      .sort((a, b) => value(b) - value(a))
+      .sort((a, b) => value(b) - value(a) || tie[a.slot] - tie[b.slot])
       .map((p) => ({
         slot: p.slot,
         name: p.name,

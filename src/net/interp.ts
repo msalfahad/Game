@@ -31,3 +31,17 @@ export class InterpDelay {
     return this.ms;
   }
 }
+
+/**
+ * Movement axes as the server accepts them: finite, and no longer than a unit
+ * vector. A keyboard diagonal is (1,1) = length 1.41; the server normalises
+ * it (so keys are not 41% faster than a touch stick), and the client must
+ * send and predict with the same vector or the local hero would rubber-band.
+ */
+export function unitAxes(ax: number, ay: number): [number, number] {
+  let x = Number.isFinite(ax) ? Math.max(-1, Math.min(1, ax)) : 0;
+  let y = Number.isFinite(ay) ? Math.max(-1, Math.min(1, ay)) : 0;
+  const len = Math.hypot(x, y);
+  if (len > 1) { x /= len; y /= len; }
+  return [x, y];
+}

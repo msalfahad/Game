@@ -19,6 +19,7 @@ interface Tile {
   size: THREE.Vector3;
   seed: number;
   ready: boolean;
+  requested: boolean; // model download started
 }
 
 let renderer: THREE.WebGLRenderer | null = null;
@@ -28,6 +29,37 @@ let raf = 0;
 let running = false;
 let selectedKey = '';
 let lastFrame = 0;
+// The hero models are ~650 KB each, so nothing is downloaded at boot: the
+// renderer is created the first time the hero screen opens, and the models
+// then load one at a time — the selected hero first — only while the screen is
+// showing. Tiles keep their static portrait until their model arrives.
+let pendingEntries: { key: string; imgEl: HTMLElement }[] | null = null;
+let loading = false;
+
+function loadNextModel() {
+  if (loading || !running) return;
+  const tile = tiles.find((t) => !t.requested && t.key === selectedKey) ?? tiles.find((t) => !t.requested);
+  if (!tile) return;
+  tile.requested = true;
+  loading = true;
+  makeCharInstance(tile.key, 2, (inst) => {
+    loading = false;
+    if (inst) {
+      tile.scene.add(inst.model);
+      tile.model = inst.model;
+      tile.rig = inst.rig;
+      inst.model.updateMatrixWorld(true);
+      const bb = new THREE.Box3().setFromObject(inst.model);
+      bb.getCenter(tile.center);
+      bb.getSize(tile.size);
+      tile.cam.position.set(tile.center.x, tile.center.y, tile.center.z + 10);
+      tile.cam.lookAt(tile.center.x, tile.center.y, tile.center.z);
+      tile.ready = true;
+      tile.imgEl.style.visibility = 'hidden'; // swap the static portrait for the live 3D
+    }
+    loadNextModel();
+  });
+}
 
 export function setCharSelectSelected(key: string) {
   selectedKey = key;
@@ -37,8 +69,15 @@ function onResize() {
   if (renderer) renderer.setSize(innerWidth, innerHeight, false);
 }
 
-/** Build the shared renderer + one scene/camera/model per hero tile. */
+/** Register the hero tiles. Cheap: the renderer and the models wait until the screen is first shown. */
 export function initCharSelect3d(entries: { key: string; imgEl: HTMLElement }[]) {
+  if (renderer || pendingEntries) return; // one-time
+  pendingEntries = entries;
+  selectedKey ||= entries[0]?.key ?? '';
+}
+
+/** Build the shared renderer + one scene/camera per hero tile (models stream in afterwards). */
+function buildCharSelect3d(entries: { key: string; imgEl: HTMLElement }[]) {
   if (renderer) return; // one-time
   try {
     renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'low-power' });
@@ -59,7 +98,7 @@ export function initCharSelect3d(entries: { key: string; imgEl: HTMLElement }[])
   document.body.appendChild(canvas);
   addEventListener('resize', onResize);
 
-  selectedKey = entries[0]?.key ?? '';
+  selectedKey ||= entries[0]?.key ?? '';
   tiles = entries.map((e) => {
     const scene = new THREE.Scene();
     scene.add(new THREE.HemisphereLight(0xffffff, 0x8899aa, 1.05));
@@ -72,29 +111,21 @@ export function initCharSelect3d(entries: { key: string; imgEl: HTMLElement }[])
     const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 100);
     const tile: Tile = {
       key: e.key, imgEl: e.imgEl, scene, cam, model: null, rig: null,
-      center: new THREE.Vector3(), size: new THREE.Vector3(1, 2, 1), seed: e.key.charCodeAt(0) * 0.7, ready: false,
+      center: new THREE.Vector3(), size: new THREE.Vector3(1, 2, 1), seed: e.key.charCodeAt(0) * 0.7, ready: false, requested: false,
     };
-    makeCharInstance(e.key, 2, (inst) => {
-      if (!inst) return; // keep the static portrait
-      scene.add(inst.model);
-      tile.model = inst.model;
-      tile.rig = inst.rig;
-      inst.model.updateMatrixWorld(true);
-      const bb = new THREE.Box3().setFromObject(inst.model);
-      bb.getCenter(tile.center);
-      bb.getSize(tile.size);
-      cam.position.set(tile.center.x, tile.center.y, tile.center.z + 10);
-      cam.lookAt(tile.center.x, tile.center.y, tile.center.z);
-      tile.ready = true;
-      e.imgEl.style.visibility = 'hidden'; // swap the static portrait for the live 3D
-    });
     return tile;
   });
 }
 
 export function startCharSelect3d() {
+  if (!renderer && pendingEntries) {
+    const entries = pendingEntries;
+    pendingEntries = null;
+    buildCharSelect3d(entries);
+  }
   if (running || !renderer) return;
   running = true;
+  loadNextModel();
   if (canvasEl) canvasEl.style.display = 'block';
   const loop = (now: number) => {
     if (!running || !renderer) return;

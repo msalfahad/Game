@@ -1,11 +1,13 @@
 import { createServer } from 'node:http';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import express from 'express';
 import { Server } from 'socket.io';
-import { loadAccounts, hello, leaderboard } from './accounts.js';
+import { loadAccounts, hello, leaderboard, flushAccountsSync } from './accounts.js';
 import { Lobby } from './rooms.js';
-import type { HelloMsg, WelcomeMsg } from './protocol.js';
+import { Bucket } from './guard.js';
+import { cacheControlFor, compressedStatic } from './static.js';
+import type { WelcomeMsg } from './protocol.js';
 
 // Bash Arena multiplayer server. Serves the built client from ../dist (when
 // present, e.g. on Render) and runs accounts + rooms + quick-play + matches
@@ -13,13 +15,24 @@ import type { HelloMsg, WelcomeMsg } from './protocol.js';
 
 const PORT = Number(process.env.PORT ?? 3001);
 
+// Last line of defence: a bug in one handler or one room's timer must never
+// take down every other room. Log it and keep serving.
+process.on('uncaughtException', (e) => console.error('[server] uncaught exception (kept running):', e));
+process.on('unhandledRejection', (e) => console.error('[server] unhandled rejection (kept running):', e));
+
 const app = express();
+app.disable('x-powered-by');
 // The client build lives at repo-root/dist. Depending on where the server is
 // started from (repo root on Render, server/ in dev), probe for index.html.
-const distDir = [join(process.cwd(), 'dist'), join(process.cwd(), '..', 'dist')]
+const distDir = [resolve(process.cwd(), 'dist'), resolve(process.cwd(), '..', 'dist')]
   .find((d) => existsSync(join(d, 'index.html')));
 if (distDir) {
-  app.use(express.static(distDir));
+  // Text assets go out brotli/gzip-compressed; hashed files are cached for a
+  // year, index.html + sw.js are always revalidated (see static.ts).
+  app.use(compressedStatic(distDir));
+  app.use(express.static(distDir, {
+    setHeaders: (res, filePath) => res.setHeader('Cache-Control', cacheControlFor(relative(distDir, filePath))),
+  }));
   console.log('serving client from', distDir);
 }
 app.get('/healthz', (_req, res) => res.json({ ok: true }));
@@ -33,57 +46,118 @@ app.get('/leaderboard', (_req, res) => {
 const http = createServer(app);
 const io = new Server(http, {
   cors: { origin: '*', methods: ['GET', 'POST'] },
+  // The largest legitimate packet is a ~100-byte input or hello message.
+  maxHttpBufferSize: 16 * 1024,
 });
 
 loadAccounts();
 const lobby = new Lobby();
 
+// Per-socket rate limits as [burst, refill per second]. A real client sends
+// 30 inputs/s and a handful of lobby actions per minute; anything over the
+// limit is dropped silently, and a socket that keeps flooding is closed.
+const LIMITS = {
+  input: [90, 60],
+  lobby: [20, 4],
+  join: [8, 0.5], // room-code guesses
+  reaction: [6, 2],
+  hello: [4, 0.2],
+} as const;
+// Over-limit packets are forgiven at 50/s (a burst after a network stall is
+// normal); a socket that runs through this allowance is flooding and is closed.
+const FLOOD_ALLOWANCE = [2000, 50] as const;
+
 io.on('connection', (socket) => {
   let authed = false;
+  let welcome: WelcomeMsg | null = null;
+  const flood = new Bucket(...FLOOD_ALLOWANCE);
+  const buckets = {
+    input: new Bucket(...LIMITS.input),
+    lobby: new Bucket(...LIMITS.lobby),
+    join: new Bucket(...LIMITS.join),
+    reaction: new Bucket(...LIMITS.reaction),
+    hello: new Bucket(...LIMITS.hello),
+  };
 
-  socket.on('hello', (msg: HelloMsg, cb?: (w: WelcomeMsg) => void) => {
-    const acc = hello(msg?.token, msg?.name);
-    lobby.addSession(socket, acc);
-    authed = true;
-    const welcome: WelcomeMsg = {
-      token: acc.token,
-      id: acc.id,
-      name: acc.name,
-      xp: acc.xp,
-      games: acc.games,
-      wins: acc.wins,
-    };
+  /**
+   * Register a handler that is rate-limited, optionally auth-gated, and can
+   * never throw into Socket.IO: a bad payload is logged and ignored.
+   */
+  const on = (event: string, limit: keyof typeof buckets, needAuth: boolean, fn: (...args: unknown[]) => void) => {
+    socket.on(event, (...args: unknown[]) => {
+      if (!buckets[limit].take()) {
+        if (!flood.take()) {
+          console.warn(`[socket ${socket.id}] closed for flooding ('${event}')`);
+          socket.disconnect(true);
+        }
+        return;
+      }
+      if (needAuth && !authed) return;
+      try {
+        fn(...args);
+      } catch (e) {
+        console.error(`[socket ${socket.id}] handler '${event}' threw (ignored):`, e);
+      }
+    });
+  };
+  /** The last argument, when it is a Socket.IO acknowledgement callback. */
+  const ack = (args: unknown[]): ((v: unknown) => void) | null => {
+    const last = args[args.length - 1];
+    return typeof last === 'function' ? (last as (v: unknown) => void) : null;
+  };
+
+  on('hello', 'hello', false, (...args) => {
+    const cb = ack(args);
+    // One account per connection: a repeated hello just gets the same answer
+    // (it must not replace a session that is seated in a room or a match).
+    if (!authed || !welcome) {
+      const msg = args[0] !== null && typeof args[0] === 'object' ? (args[0] as Record<string, unknown>) : {};
+      const acc = hello(msg.token, msg.name);
+      lobby.addSession(socket, acc);
+      authed = true;
+      welcome = { token: acc.token, id: acc.id, name: acc.name, xp: acc.xp, games: acc.games, wins: acc.wins };
+    }
     if (cb) cb(welcome);
     else socket.emit('welcome', welcome);
   });
 
-  const guard = (fn: () => void) => () => { if (authed) fn(); };
-  const guard1 = <T>(fn: (arg: T) => void) => (arg: T) => { if (authed) fn(arg); };
-
-  socket.on('hero', guard1<string>((heroKey) => lobby.setHero(socket.id, heroKey)));
-  socket.on('queue:join', guard(() => lobby.joinQueue(socket.id)));
-  socket.on('queue:leave', guard(() => lobby.leaveQueue(socket.id)));
-  socket.on('room:create', guard1<(code: string | null) => void>((cb) => {
+  on('hero', 'lobby', true, (heroKey) => lobby.setHero(socket.id, heroKey));
+  on('queue:join', 'lobby', true, () => lobby.joinQueue(socket.id));
+  on('queue:leave', 'lobby', true, () => lobby.leaveQueue(socket.id));
+  on('room:create', 'lobby', true, (...args) => {
     const code = lobby.createRoom(socket.id);
-    if (typeof cb === 'function') cb(code);
-  }));
-  socket.on('room:join', (code: string, cb?: (ok: string | null) => void) => {
-    if (!authed) return;
-    const joined = lobby.joinRoom(socket.id, code);
-    if (typeof cb === 'function') cb(joined);
+    ack(args)?.(code);
   });
-  socket.on('room:leave', guard(() => lobby.leaveRoom(socket.id)));
-  socket.on('room:mode', guard1<string>((mode) => lobby.setRoomMode(socket.id, mode as 'ffa' | '2v2')));
-  socket.on('room:game', guard1<string>((gameId) => lobby.setRoomGame(socket.id, String(gameId))));
-  socket.on('room:team', guard(() => lobby.toggleTeam(socket.id)));
-  socket.on('room:start', guard(() => lobby.startRoom(socket.id)));
-  socket.on('input', (msg: unknown) => lobby.handleInput(socket.id, msg));
+  on('room:join', 'join', true, (...args) => {
+    const joined = lobby.joinRoom(socket.id, args[0]);
+    ack(args)?.(joined);
+  });
+  on('room:leave', 'lobby', true, () => lobby.leaveRoom(socket.id));
+  on('room:mode', 'lobby', true, (mode) => lobby.setRoomMode(socket.id, mode));
+  on('room:game', 'lobby', true, (gameId) => lobby.setRoomGame(socket.id, gameId));
+  on('room:team', 'lobby', true, () => lobby.toggleTeam(socket.id));
+  on('room:start', 'lobby', true, () => lobby.startRoom(socket.id));
+  on('input', 'input', true, (msg) => lobby.handleInput(socket.id, msg));
   // Series: between-game reactions, the all-vote rematch, and leaving to find a new game.
-  socket.on('reaction', guard1<string>((emoji) => lobby.sendReaction(socket.id, emoji)));
-  socket.on('rematch:vote', guard(() => lobby.voteRematch(socket.id)));
-  socket.on('series:leave', guard(() => lobby.leaveSeries(socket.id)));
+  on('reaction', 'reaction', true, (emoji) => lobby.sendReaction(socket.id, emoji));
+  on('rematch:vote', 'lobby', true, () => lobby.voteRematch(socket.id));
+  on('series:leave', 'lobby', true, () => lobby.leaveSeries(socket.id));
 
-  socket.on('disconnect', () => lobby.disconnect(socket.id));
+  socket.on('disconnect', () => {
+    try {
+      lobby.disconnect(socket.id);
+    } catch (e) {
+      console.error(`[socket ${socket.id}] disconnect cleanup threw:`, e);
+    }
+  });
 });
+
+// Hosts stop the process with SIGTERM on every redeploy: save results first.
+for (const sig of ['SIGTERM', 'SIGINT'] as const) {
+  process.on(sig, () => {
+    flushAccountsSync();
+    process.exit(0);
+  });
+}
 
 http.listen(PORT, () => console.log(`bash-arena server on :${PORT}`));

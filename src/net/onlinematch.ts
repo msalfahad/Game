@@ -12,7 +12,7 @@ import * as HUD from '../ui/hud';
 import { koTaunt } from '../game/taunt';
 import { characterVoice } from '../core/voice-barks';
 import { net } from './client';
-import { InterpDelay } from './interp';
+import { InterpDelay, unitAxes } from './interp';
 import { INPUT_RATE, type MatchEndMsg, type MatchStartMsg, type StateMsg } from './protocol';
 
 // Online pushout match: the server is authoritative; this controller
@@ -44,6 +44,9 @@ export class OnlineMatch {
   private seq = 0;
   private jumpQueued = false;
   private ultQueued = false;
+  private predictJump = false; // jump press not yet shown by local prediction
+  private ax = 0; // this frame's movement axes, unit-clamped like the server does
+  private ay = 0;
   private inputTimer = 0;
   private running = false;
   private parts: { m: THREE.Mesh; vx: number; vy: number; vz: number; life: number }[] = [];
@@ -176,8 +179,9 @@ export class OnlineMatch {
   private tick(dt: number, elapsed: number) {
     if (!this.running) return;
     this.input.pollGamepad();
-    if (this.input.takeJump()) this.jumpQueued = true;
+    if (this.input.takeJump()) { this.jumpQueued = true; this.predictJump = true; }
     if (this.input.takeAbility()) this.ultQueued = true;
+    [this.ax, this.ay] = unitAxes(this.input.ax, this.input.ay);
 
     // Send input at 30Hz.
     this.inputTimer -= dt;
@@ -186,8 +190,8 @@ export class OnlineMatch {
       this.seq++;
       net.sendInput({
         seq: this.seq,
-        ax: this.input.ax,
-        ay: this.input.ay,
+        ax: this.ax,
+        ay: this.ay,
         jump: this.jumpQueued || undefined,
         ult: this.ultQueued || undefined,
       });
@@ -225,8 +229,8 @@ export class OnlineMatch {
     const top = BASE_SPEED * speedMult(p.hero);
     const accel = top * 2.6;
     if (p.freezeT <= 0) {
-      p.vx += this.input.ax * accel * dt;
-      p.vz += this.input.ay * accel * dt;
+      p.vx += this.ax * accel * dt;
+      p.vz += this.ay * accel * dt;
     }
     const retain = Math.pow(0.02, dt);
     p.vx *= retain;
@@ -243,7 +247,10 @@ export class OnlineMatch {
       p.vy -= GRAVITY * dt;
       if (p.y <= 0) { p.y = 0; p.vy = 0; }
     }
-    if (this.jumpQueued && p.y <= 0 && p.freezeT <= 0) p.vy = JUMP_V;
+    // The press is consumed here, not by the network send (which used to
+    // clear it first, so the local hero rarely showed its own jump).
+    if (this.predictJump && p.y <= 0 && p.freezeT <= 0) p.vy = JUMP_V;
+    this.predictJump = false;
   }
 
   /** Render remote heroes ~120ms in the past, between two snapshots. */
