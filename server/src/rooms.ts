@@ -622,6 +622,10 @@ export class Lobby {
     const slot = this.slotOf(state, socketId);
     if (seat) seat.socketId = null; // seat keeps playing as a bot
     const sess = this.sessions.get(socketId);
+    // Loophole fix: walking out of (or closing the tab on) a game that is being
+    // played used to cost nothing, so a losing game was simply never recorded.
+    // It now counts as a game played and lost. The countdown is still free.
+    if (seat && sess && state.phase === 'playing') recordResult(sess.account.token, false);
     // Mid-game: hand the hero to the bot AI and stop sending this socket state.
     try { state.sim?.dropPlayer(socketId); } catch (e) { console.error('[lobby] dropPlayer failed', e); }
     if (sess) { sess.series = null; sess.match = null; }
