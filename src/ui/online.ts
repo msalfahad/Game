@@ -3,7 +3,8 @@ import { portraitImg, attachPortraitFallback } from './portrait';
 import { characterVoice } from '../core/voice-barks';
 import { GAMES, FAMILIES, gameById } from '../data/maps';
 import { howToCardHtml } from '../data/howto';
-import { net, resolveServerUrl, rememberServerUrl, savedName } from '../net/client';
+import { net, resolveServerUrl, rememberServerUrl, savedName, markLive, isMarkedLive } from '../net/client';
+import { showNetChip } from '../net/netchip';
 import type {
   MatchStartMsg, ReactionShowMsg, RematchUpdateMsg, SeriesEndMsg, SeriesNextMsg,
 } from '../net/protocol';
@@ -37,14 +38,118 @@ let hero: Hero = HEROES[0];
 let seriesPlayers: SeriesNextMsg['players'] = [];
 let mySlot = 0;
 let countdownTimer: ReturnType<typeof setInterval> | null = null;
+/** The party room this device is in ('' = none); survives a series, so a drop can re-join it. */
+let roomCode = '';
+/** The game this device was last put into (to recognise "the same game" after a short drop). */
+let lastStart: MatchStartMsg | null = null;
 
 const ids = ['scrOnlineHome', 'scrQueue', 'scrParty', 'scrSeries', 'scrOnlineOver', 'scrBoard'];
 /** True from match:start until the player is back on an online menu screen. */
 let liveMatch = false;
+const visible = (id: string) => document.getElementById(id)?.classList.contains('hidden') === false;
 function showOnline(id: string) {
   liveMatch = false;
+  showNetChip(false);
+  // Only the series screens mean "this device holds a seat" (see markLive).
+  if (id !== 'scrSeries' && id !== 'scrOnlineOver') markLive(false);
+  if (id === 'scrOnlineHome') { setTv(0); roomCode = ''; }
   hideScreens(); // hides every screen, the online ones included
   document.getElementById(id)?.classList.remove('hidden');
+}
+/** Halt the 3D controller of the running online game (and its connection chip). */
+function haltMatch() {
+  hooks?.stopMatch?.();
+  showNetChip(false);
+}
+
+// --- a TV is attached to the room: it is the speakers ---------------------------
+// Several devices playing the same track out of sync is noise, so while a big
+// screen watches the room the phones mute their MUSIC (effects stay) and show
+// a small chip. The player's own music setting comes back when the TV is gone.
+let tvOn = false;
+let musicBeforeTv: boolean | null = null;
+function setTv(n: number | undefined) {
+  const on = (n ?? 0) > 0;
+  document.getElementById('partyTv')?.classList.toggle('hidden', !on);
+  if (on === tvOn) return;
+  tvOn = on;
+  if (on) { musicBeforeTv = SFX.musicMuted; SFX.musicMuted = true; }
+  else if (musicBeforeTv !== null) { SFX.musicMuted = musicBeforeTv; musicBeforeTv = null; }
+  (window as unknown as { __TV_ATTACHED?: boolean }).__TV_ATTACHED = on; // testing hook
+}
+
+// --- connection lost: hold on, the seat is kept ----------------------------------
+// A drop no longer throws the player back to the title. socket.io re-connects by
+// itself (and at once when the page becomes visible again); the server gives the
+// same seat back. Only after GIVE_UP_MS without a connection do we stop.
+const GIVE_UP_MS = 25000;
+let lostTimer: ReturnType<typeof setInterval> | null = null;
+function showReconnect() {
+  if (lostTimer) return;
+  const t0 = Date.now();
+  const el = document.createElement('div');
+  el.id = 'netLost';
+  el.setAttribute('role', 'status');
+  el.innerHTML = '<div class="box"><b>📡 CONNECTION LOST</b><span id="netLostSub"></span><button id="netLostLeave">✕ LEAVE</button></div>';
+  document.body.appendChild(el);
+  el.querySelector('#netLostLeave')!.addEventListener('click', () => { markLive(false); giveUp(false); });
+  // Only time the page was awake counts: a phone that sat locked for a minute
+  // gets its full chance to re-connect when it wakes up, not an instant give-up.
+  let waited = 0, last = Date.now();
+  const paint = () => {
+    const now = Date.now();
+    waited += Math.min(now - last, 1000);
+    last = now;
+    const sub = document.getElementById('netLostSub');
+    const seat = liveMatch || visible('scrSeries') || visible('scrOnlineOver');
+    if (sub) sub.textContent = `Reconnecting… ${Math.round(waited / 1000)}s${seat ? ' — your seat is being held' : ''}`;
+    if (waited > GIVE_UP_MS) { markLive(false); giveUp(true); }
+  };
+  paint();
+  lostTimer = setInterval(paint, 500);
+  (window as unknown as { __NET_LOST_AT?: number }).__NET_LOST_AT = t0; // testing hook
+}
+function hideReconnect() {
+  if (lostTimer) { clearInterval(lostTimer); lostTimer = null; }
+  document.getElementById('netLost')?.remove();
+}
+function giveUp(say: boolean) {
+  hideReconnect();
+  net.close();
+  stopCountdown();
+  haltMatch(); // stop the 3D match + HUD instead of leaving a zombie running
+  liveMatch = false;
+  setTv(0);
+  hideOnlineScreens();
+  SFX.playMusic('menu');
+  show('scrTitle');
+  if (say) notice('📡 Connection lost — the online game was stopped. Tap PLAY ONLINE to reconnect.');
+}
+
+// --- quick play must never hang on "Waiting for players…" --------------------------
+// The server puts a lone player into a bot-filled series within 5 s. If nothing
+// has started 9 s after asking, the request was lost (a drop at the wrong
+// moment): ask again, and after three tries say so instead of waiting forever.
+let queueWatch: ReturnType<typeof setInterval> | null = null;
+let queueSince = 0;
+function watchQueue() {
+  queueSince = Date.now();
+  let tries = 0;
+  if (queueWatch) clearInterval(queueWatch);
+  queueWatch = setInterval(() => {
+    if (!visible('scrQueue')) { clearInterval(queueWatch!); queueWatch = null; return; }
+    if (!net.connected) { queueSince = Date.now(); return; } // re-connecting: onReady queues again
+    if (Date.now() - queueSince < 9000) return;
+    if (++tries > 2) {
+      clearInterval(queueWatch!); queueWatch = null;
+      net.leaveQueue();
+      showOnline('scrOnlineHome');
+      setErr('No game started — the server did not answer. Please try again.');
+      return;
+    }
+    queueSince = Date.now();
+    net.joinQueue();
+  }, 1000);
 }
 export function hideOnlineScreens() {
   for (const s of ids) document.getElementById(s)?.classList.add('hidden');
@@ -60,13 +165,17 @@ function onlineFlowActive(): boolean {
  */
 export function leaveOnline() {
   stopCountdown();
+  hideReconnect();
   if (onlineFlowActive()) {
     net.leaveQueue();
     net.leaveRoom();
     net.leaveSeries();
-    hooks?.stopMatch?.();
+    haltMatch();
   }
   liveMatch = false;
+  markLive(false); // left on purpose: the seat is not wanted back
+  setTv(0);
+  roomCode = '';
   hideOnlineScreens();
 }
 
@@ -101,6 +210,8 @@ export function buildOnlineScreens(h: OnlineHooks) {
     <h2>🎉 PARTY ROOM</h2>
     <h1 id="partyCode" style="letter-spacing:12px"></h1>
     <p class="tag">Send the invite — friends tap the link and land right in your room. Empty seats become bots.</p>
+    <p class="tvChip hidden" id="partyTv">📺 TV connected — music plays on the TV</p>
+    <p class="tvChip hidden" id="partyWait">⏳ A game is being played — you jump in at the next one</p>
     <button class="big" id="partyInvite">📲 INVITE FRIENDS</button>
     <div class="diffRow" id="modeRow">
       <div class="diff sel" data-mode="ffa">⚔️ FREE-FOR-ALL</div>
@@ -134,6 +245,7 @@ export function buildOnlineScreens(h: OnlineHooks) {
     ${reactBarHtml('endReact')}
     <button class="big" id="onlineRematch">🔁 REMATCH</button>
     <p class="tinyTag" id="rematchStatus"></p>
+    <button class="alt hidden" id="onlineToParty">🎉 BACK TO PARTY ROOM</button>
     <button class="alt" id="onlineFindNew">🔎 FIND NEW GAME</button>
   </div>`;
   root.appendChild(wrap);
@@ -157,7 +269,7 @@ export function buildOnlineScreens(h: OnlineHooks) {
   serLeave.textContent = '✕ LEAVE SERIES';
   serLeave.addEventListener('click', () => {
     net.leaveSeries();
-    hooks.stopMatch?.();
+    haltMatch();
     stopCountdown();
     showOnline('scrOnlineHome');
     refreshWho();
@@ -194,6 +306,7 @@ export function buildOnlineScreens(h: OnlineHooks) {
     net.joinQueue();
     document.getElementById('queueStatus')!.textContent = 'Waiting for players…';
     showOnline('scrQueue');
+    watchQueue();
   });
   document.getElementById('queueCancel')!.addEventListener('click', () => {
     net.leaveQueue();
@@ -235,11 +348,14 @@ export function buildOnlineScreens(h: OnlineHooks) {
   });
   document.getElementById('onlineFindNew')!.addEventListener('click', () => {
     net.leaveSeries();
-    hooks.stopMatch?.();
+    haltMatch();
     stopCountdown();
     showOnline('scrOnlineHome');
     refreshWho();
   });
+  // Party-room series: the room is still there. This takes everyone back to it
+  // (the server answers with a room:update in its lobby phase).
+  document.getElementById('onlineToParty')!.addEventListener('click', () => net.backToLobby());
   // Clickable reactions (delegated) — sent to everyone, shown between games.
   document.getElementById('screens')!.addEventListener('click', (e) => {
     const btn = (e.target as HTMLElement).closest('.reactBtn') as HTMLElement | null;
@@ -276,8 +392,14 @@ export function buildOnlineScreens(h: OnlineHooks) {
   };
   net.cb.onRoom = (m) => {
     document.getElementById('partyCode')!.textContent = m.code;
+    roomCode = m.code;
+    setTv(m.tv);
     const is2v2 = m.mode === '2v2';
-    const meHost = m.players.some((p) => p.you && p.host);
+    // While the room's series runs, the lobby controls are parked: a late
+    // joiner just waits here for the next game.
+    const inSeries = m.phase === 'series';
+    const meHost = m.players.some((p) => p.you && p.host) && !inSeries;
+    document.getElementById('partyWait')!.classList.toggle('hidden', !inSeries);
 
     // Mode toggle: reflect server state; only the host can click it.
     document.querySelectorAll('#modeRow .diff').forEach((d) => {
@@ -334,38 +456,107 @@ export function buildOnlineScreens(h: OnlineHooks) {
 
     const start = document.getElementById('partyStart') as HTMLButtonElement;
     start.style.display = meHost ? '' : 'none';
+    // The room is a lobby again (the results time ran out, or someone tapped
+    // BACK TO PARTY ROOM): everyone lands in the party room, same code.
+    if (m.phase === 'lobby' && (visible('scrOnlineOver') || visible('scrSeries'))) {
+      haltMatch();
+      stopCountdown();
+      showOnline('scrParty');
+    }
   };
   net.cb.onMatchStart = (m) => {
     mySlot = m.youSlot;
     stopCountdown();
+    hideReconnect();
+    setTv(m.tv);
+    markLive(true);
+    // Back in the SAME running game after a short drop: keep the scene on
+    // screen, the controller only clears its snapshot buffer and prediction.
+    const same = lastStart && lastStart.gameId === m.gameId && lastStart.youSlot === m.youSlot;
+    if (m.resume && liveMatch && same && net.cb.onResync) { net.cb.onResync(); return; }
+    lastStart = m;
     hideOnlineScreens();
     hideScreens();
     liveMatch = true;
     hooks.onMatchStart(m);
+    showNetChip(true, tvOn);
   };
   net.cb.onDisconnect = () => {
-    // A connect attempt that has not signed in yet retries by itself.
+    // Closed on purpose, or a first connect attempt (which retries by itself).
     if (!net.socket || !net.me) return;
-    const wasOnline = onlineFlowActive();
-    // Drop the dead socket completely. The server has already removed this
-    // player from its queue / room / series, so there is nothing to resume —
-    // and the next PLAY ONLINE must sign in again BEFORE it may queue (a
-    // queue request sent on a half-reconnected socket was silently ignored,
-    // which left "Waiting for players…" on screen forever).
-    const dead = net.socket;
-    net.socket = null;
-    net.me = null;
-    try { dead.close(); } catch { /* already closed */ }
     if (queueTick) { clearInterval(queueTick); queueTick = null; }
-    stopCountdown();
-    liveMatch = false;
-    // Playing offline or sitting on the title: nothing of the player's to interrupt.
-    if (!wasOnline) return;
-    hooks.stopMatch?.(); // stop the 3D match + HUD instead of leaving a zombie running
-    SFX.playMusic('menu');
-    show('scrTitle');
-    notice('📡 Connection lost — the online game was stopped. Tap PLAY ONLINE to reconnect.');
+    // On the title or playing offline there is nothing to hold on to: drop the
+    // connection quietly; the next PLAY ONLINE signs in again.
+    if (!onlineFlowActive()) { net.close(); return; }
+    // In the online flow: keep everything on screen and wait for the re-connect.
+    // The server holds the seat (a bot plays it) and hands it back in onReady.
+    showReconnect();
   };
+  net.cb.onReady = (w, again) => {
+    if (!again) return; // the first sign-in is handled by enterOnline()
+    hideReconnect();
+    if (w.resumed) return; // the series messages that follow repaint the right screen
+    net.setHero(hero.key);
+    // Not in a series (or the server no longer has it): put the player back
+    // where they were — the queue and a party lobby are simply re-entered.
+    if (visible('scrQueue')) { queueSince = Date.now(); net.joinQueue(); return; }
+    const wasInSeries = liveMatch || visible('scrSeries') || visible('scrOnlineOver');
+    if (visible('scrParty') || (wasInSeries && roomCode)) { rejoinParty(wasInSeries); return; }
+    if (wasInSeries) seriesLost();
+  };
+  // A phone that was locked or switched apps: timers were frozen, so do not wait
+  // for socket.io's next retry — try again the moment the page is back.
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') net.kick(); });
+  addEventListener('online', () => net.kick());
+  addEventListener('pageshow', () => net.kick());
+  setTimeout(resumeOnBoot, 0);
+}
+
+/** The series this device was in is gone (away too long, or an old server): say so, back to the online home. */
+function seriesLost() {
+  haltMatch();
+  stopCountdown();
+  showOnline('scrOnlineHome');
+  refreshWho();
+  notice('📡 You were away too long — that series ended without you. Start a new one!');
+}
+
+/** After a re-connect: walk back into the party room we were in (it keeps its code). */
+async function rejoinParty(wasInSeries: boolean) {
+  const code = roomCode || (document.getElementById('partyCode')!.textContent ?? '');
+  const ok = code ? await net.joinRoom(code) : null;
+  if (ok) {
+    if (wasInSeries) { haltMatch(); stopCountdown(); }
+    showOnline('scrParty');
+    return;
+  }
+  if (wasInSeries) { seriesLost(); return; }
+  showOnline('scrOnlineHome');
+  refreshWho();
+  setErr('The party room closed while you were away.');
+}
+
+/**
+ * The page was reloaded (or closed and opened again) while this device held a
+ * seat in a series: sign in quietly and ask for the seat back. If the server
+ * still has it, the series screens take over; if not, nothing happens.
+ */
+async function resumeOnBoot() {
+  if (!isMarkedLive() || net.socket) return;
+  if (document.documentElement.classList.contains('tv') || document.getElementById('inviteJoin')) return;
+  const server = resolveServerUrl();
+  const name = savedName();
+  if (!server || !name) { markLive(false); return; }
+  const guard = setTimeout(() => net.cancelConnect?.(), 8000); // a sleeping server must not hold the title up
+  try {
+    const w = await net.connect(server, name);
+    if (w.resumed) notice('⚡ Back in your game — your seat was held for you.', 'ok');
+    else { markLive(false); net.close(); }
+  } catch {
+    markLive(false);
+  } finally {
+    clearTimeout(guard);
+  }
 }
 
 function setErr(text: string) {
@@ -469,7 +660,11 @@ export async function enterOnline(joinCode?: string) {
   }, 1000);
   document.getElementById('connCancel')!.addEventListener('click', () => net.cancelConnect?.());
   try {
-    await net.connect(server, name);
+    const w = await net.connect(server, name);
+    // This device still held a seat in a running series (it gave up waiting, or
+    // the page was re-opened): the series messages that follow take over.
+    if (w.resumed && !joinCode) { notice('⚡ Back in your game — your seat was held for you.', 'ok'); return; }
+    if (w.resumed) net.leaveSeries();
     showOnline('scrOnlineHome');
     refreshWho();
     if (joinCode) await joinPartyCode(joinCode);
@@ -542,7 +737,12 @@ function seriesScoreHtml(mode: string, score: number[], players: SeriesNextMsg['
 }
 
 function renderIntermission(m: SeriesNextMsg) {
-  hooks.stopMatch?.(); // halt the just-finished game's 3D during the countdown
+  haltMatch(); // halt the just-finished game's 3D during the countdown
+  hideReconnect();
+  markLive(true);
+  setTv(m.tv);
+  if (m.room) roomCode = m.room;
+  if (typeof m.youSlot === 'number') mySlot = m.youSlot; // back after a drop / reload
   seriesPlayers = m.players;
   const def = gameById(m.nextGameId);
   document.getElementById('serTitle')!.textContent = `GAME ${m.gameNum} / ${m.ofN}`;
@@ -564,8 +764,11 @@ function renderIntermission(m: SeriesNextMsg) {
 }
 
 function renderSeriesEnd(m: SeriesEndMsg) {
-  hooks.stopMatch?.();
+  haltMatch();
   stopCountdown();
+  hideReconnect();
+  markLive(true);
+  if (typeof m.youSlot === 'number') mySlot = m.youSlot; // back after a drop / reload
   seriesPlayers = m.players;
   const myTeam = m.players[mySlot]?.team ?? 0;
   const topSlot = [...m.standings].sort((a, b) => b.wins - a.wins)[0]?.slot;
@@ -594,7 +797,13 @@ function renderSeriesEnd(m: SeriesEndMsg) {
   (list as HTMLElement).style.cssText = 'display:flex;flex-direction:column;gap:8px';
   const rb = document.getElementById('onlineRematch') as HTMLButtonElement;
   rb.disabled = false; rb.textContent = '🔁 REMATCH';
-  document.getElementById('rematchStatus')!.textContent = 'Everyone must accept to run another 5-game series.';
+  // A party room outlives its series: it becomes a lobby again by itself.
+  const inRoom = !!m.room;
+  document.getElementById('onlineToParty')!.classList.toggle('hidden', !inRoom);
+  document.getElementById('onlineFindNew')!.textContent = inRoom ? '🚪 LEAVE PARTY' : '🔎 FIND NEW GAME';
+  document.getElementById('rematchStatus')!.textContent = inRoom
+    ? `Everyone must accept to rematch — or the party returns to its room in ${m.lobbyInSec ?? 30}s.`
+    : 'Everyone must accept to run another 5-game series.';
   showOnline('scrOnlineOver');
 }
 

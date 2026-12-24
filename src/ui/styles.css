@@ -389,3 +389,21 @@ html.tvMatch #tvGesture { right: auto; bottom: auto; left: 2vw; top: 17vh; }
   html.tv .head { min-width: 0; padding: .5vh 1.6vw; } html.tv .head img { height: 9vw; width: 9vw; } html.tv .head .nm { font-size: 2.6vw; max-width: 14vw; } html.tv .head .sc { font-size: 4.4vw; }
   html.tv #hudHeads { gap: 1vw; } html.tv #clock { top: 9vh; right: 3vw; font-size: 4.6vw; } html.tv #objective { font-size: 3vw; } html.tv #banner { font-size: 9vw; }
 }
+
+/* ==========================================================================
+   ONLINE (src/ui/online.ts, src/net/netchip.ts) — connection chip, the
+   "connection lost" overlay and the "TV connected" chip on phones.
+   ========================================================================== */
+#netChip { position: fixed; left: 6px; top: 78px; z-index: 6; pointer-events: none; font: 800 10px/1 'Nunito', system-ui, sans-serif; letter-spacing: .2px; padding: 4px 7px; border-radius: 9px; background: rgba(13, 16, 38, .72); border: 1px solid rgba(255, 255, 255, .18); color: #7EE787; white-space: nowrap; }
+#netChip.ok { color: #FFD23F; }
+#netChip.bad { color: #FF6B6B; border-color: rgba(255, 107, 107, .5); }
+@media (orientation: landscape) and (max-height: 520px) { #netChip { top: 74px; } }
+html.tv #netChip { display: none !important; }
+#netLost { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; background: rgba(8, 10, 26, .55); backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); }
+#netLost .box { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 18px 22px; max-width: min(340px, 88vw); text-align: center; border-radius: 16px; background: rgba(20, 28, 54, .96); border: 1px solid rgba(255, 255, 255, .22); box-shadow: 0 10px 30px rgba(0, 0, 0, .5); }
+#netLost b { font-family: 'Bungee', system-ui, sans-serif; font-size: 18px; color: #FFD23F; animation: pulse 1s infinite alternate; }
+#netLost span { font-size: 13px; font-weight: 700; color: #F4F7FF; line-height: 1.35; }
+#netLost button { pointer-events: auto; font: 800 12px 'Nunito', system-ui, sans-serif; padding: 7px 14px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, .3); background: rgba(255, 255, 255, .08); color: #F4F7FF; cursor: pointer; }
+.tvChip { margin: 0; padding: 6px 12px; border-radius: 12px; font-size: 12px; font-weight: 800; color: #0D1026; background: #5CE1E6; box-shadow: 0 3px 0 #0E9CB2; }
+.tvChip.hidden { display: none; }
+#partyWait { background: #FFD23F; box-shadow: 0 3px 0 #B38E12; }
