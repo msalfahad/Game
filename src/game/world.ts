@@ -55,6 +55,13 @@ function groundHalo(radius: number, innerK: number, outerK: number): THREE.Canva
 // so the arena keeps contrast) rather than the bright foreground.
 let refitBackground: (() => void) | null = null;
 addEventListener('resize', () => refitBackground?.());
+
+// Games that ship their own background picture, public/maps/<gameId>-bg.webp.
+// Add the id here when you add the file (every family has <family>-bg.webp).
+const GAME_BG = new Set(['frost-4', 'inferno-4', 'dune-4']);
+// Bumped per world so a picture that finishes loading after its match was quit
+// is not painted behind the next match (the scene is shared).
+let bgGen = 0;
 function coverFit(tex: THREE.Texture) {
   const img = tex.image as { width: number; height: number };
   const imgAspect = img.width / img.height;
@@ -125,12 +132,17 @@ export function buildWorld(
   // (maps/<family>-bg.webp), then the landscape card art. The night maze only
   // accepts its own picture and otherwise keeps the flat dark sky so map +
   // background read as one continuous night.
+  // Only games listed in GAME_BG have their own picture; asking for the others
+  // was a guaranteed 404 (console error + a wasted round trip) on every match.
+  const ownBg = GAME_BG.has(game.id) ? [`maps/${game.id}-bg.webp`] : [];
   const bgCandidates = flatSky ? [] : night
-    ? [`maps/${game.id}-bg.webp`]
-    : [`maps/${game.id}-bg.webp`, `maps/${family.id}-bg.webp`, `maps/${family.id}.webp`];
+    ? ownBg
+    : [...ownBg, `maps/${family.id}-bg.webp`, `maps/${family.id}.webp`];
+  const gen = ++bgGen;
   const tryBg = (i: number) => {
-    if (i >= bgCandidates.length) return;
+    if (i >= bgCandidates.length || gen !== bgGen) return;
     loader.load(bgCandidates[i], (tex) => {
+      if (gen !== bgGen) { tex.dispose(); return; } // a newer world owns the scene now
       applyBg(tex);
       // The portrait -bg pictures are already well exposed; only the darker
       // card art needs the full boost to survive the cinematic grade.
