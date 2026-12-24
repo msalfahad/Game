@@ -1,3 +1,4 @@
+import { softSpeedLimit } from '../game/physics';
 import * as THREE from 'three';
 import type { Engine } from '../core/engine';
 import type { Input } from '../core/input';
@@ -31,7 +32,8 @@ const PAINT_N = 9;
 const BREAK_N = 11;
 const CLIMB_W = 12;
 const CLIMB_L = 62; // KEEP IN SYNC with climb.ts + server freesim.ts
-const CLIMB_PACE = 0.7;
+const CLIMB_PACE = 0.3;    // KEEP IN SYNC with server freesim.ts + climb.ts
+const VOLCANO_PACE = 0.56;
 // Snowball Smash "SLIPPERY" sign cover. KEEP IN SYNC with throwfight + server.
 const SIGN_HW = 4.6;
 const SIGN_HD = 1.1;
@@ -731,8 +733,10 @@ export class OnlineFreeRoam {
   private predictLocal(dt: number) {
     const p = this.players[this.youSlot];
     if (!p || p.dead) return;
-    const top = BASE_SPEED * speedMult(p.hero) * (p.shoesT > 0 ? 2 : 1) * (this.game.mechanic === 'climb' ? CLIMB_PACE : 1);
+    const volcano = this.game.mechanic === 'climb' && !!this.game.mods?.volcano;
+    const top = BASE_SPEED * speedMult(p.hero) * (p.shoesT > 0 ? 2 : 1) * (this.game.mechanic === 'climb' ? (volcano ? VOLCANO_PACE : CLIMB_PACE) : 1);
     const accel = top * 2.6;
+    const sp0 = Math.hypot(p.vx, p.vz);
     if (p.freezeT <= 0) {
       p.vx += this.ax * accel * dt;
       p.vz += this.ay * accel * dt;
@@ -740,11 +744,13 @@ export class OnlineFreeRoam {
     const retain = Math.pow(this.game.mechanic === 'icepush' ? 0.55 : 0.02, dt);
     p.vx *= retain;
     p.vz *= retain;
+    // Soft speed limit — KEEP IN SYNC with physics.ts softSpeedLimit + server freesim.ts.
+    const lim = softSpeedLimit(top, sp0, dt);
     const sp = Math.hypot(p.vx, p.vz);
-    if (sp > top) { p.vx *= top / sp; p.vz *= top / sp; }
+    if (sp > lim) { p.vx *= lim / sp; p.vz *= lim / sp; }
     p.x += p.vx * dt;
     p.z += p.vz * dt;
-    if (this.game.mechanic === 'climb' && this.game.mods?.volcano) p.x += p.vx * dt * 0.45; // sideways ~normal
+    if (this.game.mechanic === 'climb') p.x += p.vx * dt * (volcano ? 0.45 : 0.9); // sideways ~normal
     if (p.y > 0 || p.vy !== 0) {
       p.y += p.vy * dt;
       p.vy -= GRAVITY * dt;

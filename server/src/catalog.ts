@@ -23,20 +23,20 @@ const g = (id: string, mechanic: Mechanic, duration: number, mods: OnlineGameDef
 // coaster) are NOT online until they get a server simulation.
 export const ONLINE_CATALOG: OnlineGameDef[] = [
   // Frostbite
-  g('frost-1', 'goal', 120),                              // Ice Hockey Brawl
-  g('frost-2', 'icepush', 120),                           // Slip & Slide
-  g('frost-3', 'throwfight', 100, { proj: 'snowball' }),  // Snowball Smash
-  g('frost-4', 'climb', 60),                              // Avalanche Run
+  g('frost-1', 'goal', 75),                               // Ice Hockey Brawl
+  g('frost-2', 'icepush', 90),                            // Slip & Slide
+  g('frost-3', 'throwfight', 75,  { proj: 'snowball' }),  // Snowball Smash
+  g('frost-4', 'climb', 75),                              // Avalanche Run
   // Inferno
-  g('inferno-1', 'goal', 120),                            // Lava Hockey
+  g('inferno-1', 'goal', 75),                             // Lava Hockey
   g('inferno-3', 'throwfight', 90, { proj: 'bomb' }),     // Blast Zone
-  g('inferno-4', 'climb', 60, { volcano: 1 }),            // Volcano Rush
+  g('inferno-4', 'climb', 75, { volcano: 1 }),            // Volcano Rush
   // Wildwood
   g('wild-2', 'dodge', 75, { hz: 'logs' }),               // Rolling Logs
   // Sky
   g('sky-3', 'dodge', 75, { hz: 'wind' }),                // Wind Gauntlet
   // Mech
-  g('mech-1', 'pushout', 90, { edge: 'gears' }),          // Gear Bash
+  g('mech-1', 'pushout', 75, { edge: 'gears' }),          // Gear Bash
   g('mech-2', 'dodge', 75, { hz: 'lasers' }),             // Laser Dodge
   g('mech-3', 'mash', 60, { robots: true }),              // Robot Rumble
   g('mech-4', 'dodge', 75, { hz: 'conveyor' }),           // Conveyor Chaos
@@ -45,7 +45,7 @@ export const ONLINE_CATALOG: OnlineGameDef[] = [
   g('pirate-2', 'breaktiles', 90, { decay: 'side' }),     // Sinking Ship
   g('pirate-3', 'collect', 60, { coin: true }),           // Treasure Scramble
   // Classic
-  g('classic-1', 'pushout', 90),                          // Ring Rumble
+  g('classic-1', 'pushout', 75),                          // Ring Rumble
   g('classic-2', 'collect', 60),                          // Gem Grab
   g('classic-3', 'paint', 60),                            // Paint Panic
   g('classic-4', 'throwfight', 90, { proj: 'crate' }),    // Crate Brawl

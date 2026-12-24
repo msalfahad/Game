@@ -12,7 +12,11 @@ const HITBOX = 3.0;
 const BASE_SPEED = 14;
 const JUMP_V = 22;
 const GRAVITY = 60;
-const DURATION = 90;
+const DURATION = 75; // KEEP IN SYNC with PUSHOUT_TIME in src/game/games/pushout.ts
+// Knock-back (KEEP IN SYNC with src/game/physics.ts).
+const KNOCK_BLEED = 3;
+const KNOCK_TOP = 40;
+const BOT_CAP = 0.66, BOT_ERR = 0.18; // the client's normal difficulty
 const ULT_CD = 14;
 
 export interface SimPlayer {
@@ -159,6 +163,7 @@ export class MatchSim {
   private move(p: SimPlayer, dt: number) {
     const top = BASE_SPEED * speedMult(p.hero);
     const accel = top * 2.6;
+    const sp0 = Math.hypot(p.vx, p.vz); // speed carried in (walking + any knock-back)
     if (p.freezeT <= 0) {
       p.vx += p.input.ax * accel * dt;
       p.vz += p.input.ay * accel * dt;
@@ -170,10 +175,13 @@ export class MatchSim {
     const retain = Math.pow(0.02, dt); // metal grip
     p.vx *= retain;
     p.vz *= retain;
+    // Soft speed limit: own input is held to `top`; a shove is kept and bled off.
+    const lim = sp0 <= top ? top
+      : top + (Math.min(sp0, Math.max(top * 1.2, KNOCK_TOP)) - top) * Math.max(0, 1 - KNOCK_BLEED * dt);
     const sp = Math.hypot(p.vx, p.vz);
-    if (sp > top) {
-      p.vx *= top / sp;
-      p.vz *= top / sp;
+    if (sp > lim) {
+      p.vx *= lim / sp;
+      p.vz *= lim / sp;
     }
     p.x += p.vx * dt;
     p.z += p.vz * dt;
@@ -282,13 +290,24 @@ export class MatchSim {
     if (p.retarget <= 0) {
       p.retarget = 0.4 + Math.random() * 0.4;
       const edge = Math.hypot(p.x, p.z);
-      if (edge > this.ring * 0.72) {
+      if (edge > this.ring * 0.78) {
         p.tx = 0; p.tz = 0;
       } else {
-        const foes = this.players.filter((q) => q !== p && !q.dead && q.team !== p.team);
-        const t = foes[Math.floor(Math.random() * foes.length)];
-        p.tx = t ? t.x : 0;
-        p.tz = t ? t.z : 0;
+        // Mirrors client pushout.ts: usually the rival nearest the rim and
+        // close by, charged from the INSIDE so the bump sends them outward.
+        const foes = this.players.filter((q) => q !== p && !q.dead && q.team !== p.team && q.invulnT <= 0);
+        let t = foes[Math.floor(Math.random() * foes.length)];
+        if (t && Math.random() < BOT_CAP) {
+          let best = -Infinity;
+          for (const q of foes) {
+            const sc = Math.hypot(q.x, q.z) / this.ring * 1.6 - Math.hypot(q.x - p.x, q.z - p.z) / this.ring + Math.random() * 0.5;
+            if (sc > best) { best = sc; t = q; }
+          }
+        }
+        const rq = t ? Math.hypot(t.x, t.z) || 1 : 1;
+        const inside = t ? Math.min(3, rq * 0.5) * BOT_CAP : 0;
+        p.tx = t ? t.x - (t.x / rq) * inside + (Math.random() - 0.5) * BOT_ERR * 20 : 0;
+        p.tz = t ? t.z - (t.z / rq) * inside + (Math.random() - 0.5) * BOT_ERR * 20 : 0;
       }
       if (p.cd <= 0 && Math.random() < 0.2) p.input.ult = true;
     }
