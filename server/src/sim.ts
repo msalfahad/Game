@@ -33,6 +33,7 @@ export interface SimPlayer {
   // bot AI
   retarget: number;
   tx: number; tz: number;
+  outSeq: number; // knock-out order (0 = still in); splits ties at the end
 }
 
 export interface MatchSeat {
@@ -49,6 +50,7 @@ export class MatchSim {
   ring = HALF;
   private events: SimEvent[] = [];
   private ended = false;
+  private outCount = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
@@ -78,6 +80,7 @@ export class MatchSim {
         input: { seq: 0, ax: 0, ay: 0 },
         ackSeq: 0,
         retarget: 0, tx: 0, tz: 0,
+        outSeq: 0,
       };
     });
   }
@@ -259,6 +262,7 @@ export class MatchSim {
       p.lives--;
       if (p.lives <= 0) {
         p.dead = true;
+        p.outSeq = ++this.outCount;
         this.events.push({ t: 'out', slot: p.slot });
       } else {
         p.x = (Math.random() - 0.5) * this.ring * 0.4;
@@ -287,8 +291,9 @@ export class MatchSim {
     }
     const dx = p.tx - p.x, dz = p.tz - p.z;
     const L = Math.hypot(dx, dz) || 1;
-    p.input.ax = (dx / L) * 0.66;
-    p.input.ay = (dz / L) * 0.66;
+    // 0.85 = the client's normal-difficulty bot stick (was 0.66: 57% of a human's pace).
+    p.input.ax = (dx / L) * 0.85;
+    p.input.ay = (dz / L) * 0.85;
   }
 
   private sendState() {
@@ -339,8 +344,10 @@ export class MatchSim {
 
     const value = (p: SimPlayer) =>
       (this.mode === '2v2' && p.team === winnerTeam ? 1000 : 0) + (p.dead ? -1 : p.lives);
+    // Equal scores are split by who fell out LATER (not by seat order).
+    const outOrder = (p: SimPlayer) => (p.dead ? p.outSeq : 1e9);
     const ranking = [...this.players]
-      .sort((a, b) => value(b) - value(a))
+      .sort((a, b) => value(b) - value(a) || outOrder(b) - outOrder(a))
       .map((p) => ({
         slot: p.slot,
         name: p.name,
