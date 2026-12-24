@@ -54,6 +54,8 @@ export class PushoutGame implements GameModule {
   private finished = false;
   /** Seconds each hero has stayed in the middle of the ring without leaving. */
   private campT: number[] = [];
+  /** Which hero each bot is charging right now (-1 = heading back to the middle). Read by the QA check. */
+  private chasing: number[] = [];
 
   init(ctx: MatchContext) {
     this.ctx = ctx;
@@ -144,6 +146,7 @@ export class PushoutGame implements GameModule {
         const edgeDist = Math.hypot(p.x, p.z);
         if (edgeDist > this.ringR * BOT_RECENTRE) {
           p.tx = 0; p.tz = 0; // recover toward center
+          this.chasing[p.index] = -1;
         } else {
           // Pick a fight worth having: usually the rival who is nearest the rim
           // and close by, and charge them from the INSIDE so the bump sends them
@@ -161,6 +164,7 @@ export class PushoutGame implements GameModule {
               if (s > best) { best = s; t = q; }
             }
           }
+          this.chasing[p.index] = t ? t.index : -1;
           const rq = t ? Math.hypot(t.x, t.z) || 1 : 1;
           const inside = t ? Math.min(3, rq * 0.5) * ctx.diff.cap : 0;
           p.tx = t ? t.x - (t.x / rq) * inside + (Math.random() - 0.5) * ctx.diff.err * 20 : 0;
