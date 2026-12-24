@@ -792,7 +792,12 @@ export class OnlineFreeRoam {
     const beams = b.msg.beams;
     if (beams && this.beamMeshes.length) {
       this.beamMeshes.forEach((pivot, i) => {
-        if (typeof beams[i] === 'number') pivot.rotation.y = beams[i];
+        if (typeof beams[i] !== 'number') return;
+        pivot.rotation.y = beams[i];
+        // Draw the beam as long as the server now hits: hub to wall (square floor).
+        const reach = (this.half - 0.5) / Math.max(Math.abs(Math.cos(beams[i])), Math.abs(Math.sin(beams[i])));
+        pivot.children[0].scale.x = reach / (this.half * 0.95);
+        pivot.children[0].position.x = reach / 2;
       });
     }
   }
