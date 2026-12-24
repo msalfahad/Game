@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { IsoCamera } from './camera';
 import { PostFX } from './postfx';
 import { disposeTree, type DisposeStats } from './gpu';
+import { initViewport, matchInsets, onViewportChange, viewport } from './viewport';
 import {
   QualityGovernor, defaultTier, loadAutoTier, loadSavedTier, lowerOf, saveAutoTier, saveTier, setLiveTier, stepDown, syncQualityUI, type Tier,
 } from './quality';
@@ -12,7 +13,7 @@ import {
 // cost, shadow size, automatic downgrade) and freeing GPU memory between
 // matches.
 
-const isMobile = () => matchMedia('(pointer: coarse)').matches || innerWidth < 820;
+const isMobile = () => matchMedia('(pointer: coarse)').matches || viewport.w < 820;
 
 /** What a tier costs. Low is genuinely cheap: 1x resolution, no bloom, small shadow map. */
 function tierSpec(tier: Tier): { pixelRatio: number; shadowMap: number } {
@@ -24,7 +25,7 @@ function tierSpec(tier: Tier): { pixelRatio: number; shadowMap: number } {
   let pixelRatio = Math.min(devicePixelRatio, cap);
   // TV mode (src/ui/tv.ts) on a 4K screen: a viewer screen gains nothing from
   // four times the pixels — never render more than about 1920x1080.
-  if (document.documentElement.classList.contains('tv')) pixelRatio = Math.min(pixelRatio, Math.max(0.4, 1920 / innerWidth), Math.max(0.4, 1080 / innerHeight));
+  if (document.documentElement.classList.contains('tv')) pixelRatio = Math.min(pixelRatio, Math.max(0.4, 1920 / viewport.w), Math.max(0.4, 1080 / viewport.h));
   return { pixelRatio, shadowMap };
 }
 
@@ -61,6 +62,9 @@ export class Engine {
   constructor() {
     // No MSAA on the canvas: the final image is always a full-screen post
     // pass, so canvas antialiasing only cost memory and fill-rate.
+    // The real visible size of the page (toolbars, notch, installed app): the
+    // canvas, the camera and the menus all use it instead of innerWidth / 100vh.
+    initViewport();
     this.renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false });
     this.chosenTier = loadSavedTier() ?? defaultTier(isMobile());
     this.tier = lowerOf(this.chosenTier, loadAutoTier());
@@ -68,7 +72,7 @@ export class Engine {
     // Phones have very high device-pixel-ratios; rendering at full 2x is the
     // biggest cause of mobile frame drops, so every tier caps it.
     this.renderer.setPixelRatio(tierSpec(this.tier).pixelRatio);
-    this.renderer.setSize(innerWidth, innerHeight);
+    this.renderer.setSize(viewport.w, viewport.h);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     document.body.appendChild(this.renderer.domElement);
@@ -89,14 +93,16 @@ export class Engine {
       }
       return protoRemove.apply(this, objects); // several objects: three.js calls remove() again for each
     };
-    this.camera = new IsoCamera();
+    this.camera = new IsoCamera(() => ({ w: viewport.w, h: viewport.h, inset: matchInsets() }));
     this.post = new PostFX(this.renderer, this.scene, this.camera.cam);
     this.post.setTier(this.tier);
 
     // Test hook: free the arena's GPU memory right now, mid-match. Everything
     // still in use is re-uploaded by three.js on the next frame.
     (window as any).__ENGINE_RELEASE = () => { this.releaseGpu(); this.gpuReleased = false; };
-    addEventListener('resize', this.onResize);
+    // Fires for window resizes AND for what a phone does without one: toolbars
+    // sliding away, a late rotation, the safe area changing.
+    onViewportChange(this.onResize);
     // The quality <select> is built after the engine; show the real tier in it.
     setTimeout(() => syncQualityUI(this.tier), 0);
     // Diagnostics for tests and bug reports (read-only).
@@ -115,9 +121,10 @@ export class Engine {
 
   private onResize = () => {
     this.renderer.setPixelRatio(tierSpec(this.tier).pixelRatio);
-    this.renderer.setSize(innerWidth, innerHeight);
+    this.renderer.setSize(viewport.w, viewport.h);
     this.post.setSize();
     this.camera.onResize();
+    // A stopped engine (menus) draws nothing; a match re-frames on its next frame.
   };
 
   /** The quality tier currently in effect (may be below the chosen one after an automatic downgrade). */
@@ -143,7 +150,7 @@ export class Engine {
     setLiveTier(tier);
     const spec = tierSpec(tier);
     this.renderer.setPixelRatio(spec.pixelRatio);
-    this.renderer.setSize(innerWidth, innerHeight);
+    this.renderer.setSize(viewport.w, viewport.h);
     this.post.setTier(tier); // also resizes the post targets to the new pixel ratio
     this.applyShadowBudget();
     syncQualityUI(tier);
