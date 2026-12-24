@@ -16,7 +16,96 @@ export function showHud(on: boolean) {
   document.getElementById('mute')!.classList.toggle('hidden', !on);
   document.getElementById('quit')!.classList.toggle('hidden', !on);
   abilityHintEl.style.display = on ? 'block' : 'none';
-  if (!on) hideClimbMap();
+  if (!on) { hideClimbMap(); hideIntro(); }
+}
+
+// --- Match intro: 3-2-1-GO digits, control ribbon, "YOU" marker ---------------
+// Small DOM overlays the match drives during the first seconds of a game so a
+// new player learns the controls and finds their hero before anything moves.
+
+function introEl(id: string): HTMLElement {
+  let e = document.getElementById(id);
+  if (!e) {
+    e = document.createElement('div');
+    e.id = id;
+    document.body.appendChild(e);
+  }
+  return e;
+}
+
+/** Big centre-screen countdown digit ("3", "2", "1") or the GO call. */
+export function showCount(text: string, go = false) {
+  const e = introEl('countNum');
+  e.textContent = text;
+  e.className = go ? 'go' : '';
+  // Restart the pop-in animation for every new digit.
+  e.style.animation = 'none';
+  void e.offsetWidth;
+  e.style.animation = '';
+  e.style.display = 'block';
+}
+export function hideCount() {
+  const e = document.getElementById('countNum');
+  if (e) e.style.display = 'none';
+}
+
+/**
+ * Control ribbon ("👆 Drag anywhere to run…"). It sits just above whatever
+ * buttons the current game put on screen, so it never covers a control: the
+ * lowest free slot is measured from the live DOM instead of hard-coded.
+ */
+export function showHowLine(icon: string, text: string) {
+  const e = introEl('howLine');
+  e.innerHTML = '';
+  const ic = document.createElement('span');
+  ic.className = 'hi';
+  ic.textContent = icon;
+  const tx = document.createElement('span');
+  tx.textContent = text;
+  e.append(ic, tx);
+  e.style.display = 'flex';
+  e.style.opacity = '1';
+  placeHowLine();
+}
+export function placeHowLine() {
+  const e = document.getElementById('howLine');
+  if (!e || e.style.display === 'none') return;
+  const r = e.getBoundingClientRect();
+  let top = innerHeight - 12; // lowest allowed bottom edge of the ribbon
+  const blockers = Array.from(document.querySelectorAll<HTMLElement>('body > div[id$="UI"] button, #abilityHint'));
+  for (const b of blockers) {
+    const br = b.getBoundingClientRect();
+    if (br.width === 0 || br.height === 0) continue; // hidden button
+    if (br.top < innerHeight * 0.45) continue; // not a bottom control
+    if (br.right < r.left || br.left > r.right) continue; // beside the ribbon
+    top = Math.min(top, br.top - 10);
+  }
+  e.style.bottom = Math.max(12, innerHeight - top) + 'px';
+}
+export function hideHowLine(fade = false) {
+  const e = document.getElementById('howLine');
+  if (!e) return;
+  if (fade) e.style.opacity = '0';
+  else e.style.display = 'none';
+}
+
+/** "YOU ▼" marker above the local hero, at screen position (x, y) in px. */
+export function setYouMark(x: number, y: number) {
+  const e = introEl('youMark');
+  if (!e.firstChild) e.innerHTML = '<span>YOU<br>▼</span>';
+  e.style.display = 'block';
+  e.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px) translate(-50%, -100%)`;
+}
+export function hideYouMark() {
+  const e = document.getElementById('youMark');
+  if (e) e.style.display = 'none';
+}
+
+export function hideIntro() {
+  hideCount();
+  hideHowLine();
+  hideYouMark();
+  document.body.classList.remove('counting');
 }
 
 // --- Climb minimap -----------------------------------------------------------
@@ -103,13 +192,18 @@ export function setObjective(text: string) {
   objectiveEl.textContent = text;
 }
 
+/** `ms` = how long it stays up; 0 keeps it up until the next banner / hideBanner(). */
 export function banner(text: string, col = '#FFD23F', ms = 900) {
   if (!text) return;
   bannerEl.textContent = text;
   bannerEl.style.color = col;
   bannerEl.style.opacity = '1';
   clearTimeout(bannerTimer);
-  bannerTimer = window.setTimeout(() => (bannerEl.style.opacity = '0'), ms);
+  if (ms > 0) bannerTimer = window.setTimeout(() => (bannerEl.style.opacity = '0'), ms);
+}
+export function hideBanner() {
+  clearTimeout(bannerTimer);
+  bannerEl.style.opacity = '0';
 }
 
 let tauntTimer = 0;

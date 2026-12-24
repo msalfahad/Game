@@ -6,7 +6,7 @@ import { characterVoice } from '../core/voice-barks';
 import { Chaos } from './chaos';
 import { koTaunt } from './taunt';
 import { recordDailyResult } from '../data/daily';
-import { Player } from './player';
+import { Player, HITBOX_RADIUS } from './player';
 import { buildWorld } from './world';
 import { Hazards } from './hazards';
 import { HEROES, type Hero } from '../data/characters';
@@ -17,8 +17,21 @@ import { victoryWalk } from './victorywalk';
 import { DIFFICULTY, type Fx, type GameModule, type MatchContext } from './context';
 import * as HUD from '../ui/hud';
 import { FAMILY_GRADE } from '../core/postfx';
+import { howTo, controlLine, isTouchDevice } from '../data/howto';
 
 const ASBASE = 30;
+
+// Match intro. Every offline game opens with a frozen 3-2-1 so a new player can
+// read the control line and find their hero before anything moves.
+const COUNT_STEP = 0.8; // seconds each digit stays up
+const COUNT_FROM = 3;
+const GO_SHOW = 0.75; // how long "GO!" stays on screen (the game is already live)
+const INTRO_AFTER_GO = 4; // control ribbon + YOU marker linger this long after GO
+/** Olympic Sprint runs its own on-your-marks countdown; don't stack a second one. */
+const OWN_COUNTDOWN: Record<string, number> = { sprint: 3.2 };
+/** Buttons that are HELD, so a thumb resting on them through the countdown must
+ *  still count at GO (kart / boat SPEED). Every other button is ignored until GO. */
+const HOLD_BUTTONS = '#kSpeed';
 
 interface StartOpts {
   hero: Hero;
@@ -47,9 +60,29 @@ export class Match {
   private vPrevDash = 0;
   private vPrevDead: boolean[] = [];
 
+  // --- intro state ---
+  /** Seconds of frozen countdown left (0 = the game is live). */
+  private countT = 0;
+  /** Seconds the control ribbon + YOU marker stay up (counts through GO). */
+  private introT = 0;
+  private goT = 0;
+  /** True while the game's own init() runs: its banner is kept for the countdown. */
+  private inInit = false;
+  /** A "GO!…" banner a game fired from init(), replayed at the real GO. */
+  private goBanner: { text: string; col?: string } | null = null;
+  /** The banner held on screen through the countdown (game name or role reveal). */
+  private introBanner: { text: string; col?: string } | null = null;
+  private markV = new THREE.Vector3();
+
   constructor(engine: Engine, input: Input) {
     this.engine = engine;
     this.input = input;
+    // Read-only probe for automated checks (is the countdown really frozen?).
+    (globalThis as any).__baProbe = () => this.ctx && this.running ? {
+      countT: this.countT,
+      introT: this.introT,
+      players: this.ctx.players.map((p) => ({ x: p.x, z: p.z, y: p.y, pos: p.pos, cd: p.cd, score: p.score, lives: p.lives, hp: p.hp, dead: p.dead })),
+    } : null;
   }
 
   setShakeScale(s: number) {
@@ -60,11 +93,24 @@ export class Match {
   }
 
   private fx: Fx = {
-    banner: (t, c) => HUD.banner(t, c),
+    banner: (t, c) => this.banner(t, c),
     shake: (a) => this.engine.camera.shake(a),
     burst: (x, z, col, n = 16) => this.spawnBurst(x, z, col, n),
     hitstop: (s) => this.engine.hitstop(s),
   };
+
+  // Banners fired from a game's init() (role reveals like "YOU ARE THE GUARD!")
+  // stay up for the whole countdown instead of 0.9 s. A start call ("GO! 🏁")
+  // would lie during 3-2-1, so it is held back and shown at the real GO.
+  private banner(text: string, col?: string) {
+    if (this.inInit && text) {
+      if (/^GO\b/i.test(text)) { this.goBanner = { text, col }; return; }
+      this.introBanner = { text, col };
+      HUD.banner(text, col, 0);
+      return;
+    }
+    HUD.banner(text, col);
+  }
 
   private spawnBurst(x: number, z: number, col: string, n: number) {
     for (let i = 0; i < n; i++) {
@@ -161,7 +207,24 @@ export class Match {
     this.engine.post.setGrade(game.mechanic === 'lavafloor'
       ? { ...FAMILY_GRADE[family.id], bloom: 0.35, exposure: 0.92 }
       : FAMILY_GRADE[family.id] ?? {});
+    // Game-name call first, so a role banner from init() replaces it (it used to
+    // be the other way round: "YOU ARE THE GUARD!" was overwritten at once).
+    const ownCount = OWN_COUNTDOWN[game.mechanic] ?? 0;
+    this.countT = ownCount ? 0 : COUNT_FROM * COUNT_STEP;
+    this.goT = 0;
+    this.goBanner = null;
+    this.introBanner = null;
+    HUD.showHud(true);
+    if (!ownCount) {
+      this.introBanner = { text: game.name + '!', col: '#' + new THREE.Color(family.theme.trim).getHexString() };
+      HUD.banner(this.introBanner.text, this.introBanner.col, 0);
+    }
+    this.inInit = !ownCount;
     this.game.init(this.ctx);
+    this.inInit = false;
+    // Bots may not fire an instant ability on the frozen frames: a hair of
+    // cooldown (it does not tick while dt is 0) expires on the first live frame.
+    if (!ownCount) for (const p of players) if (!p.you && p.cd <= 0) p.cd = 1e-3;
     // Snapshot post-init state so the first loop frame doesn't read a stale
     // cooldown as a fresh ability/dash and fire a spurious bark.
     this.chaos = Chaos.supports(game.mechanic) ? new Chaos() : null;
@@ -169,23 +232,110 @@ export class Match {
     this.vPrevDash = players[0].dashCd;
     this.vPrevDead = players.map((p) => p.dead);
     this.vPrevLives = players.map((p) => p.lives);
-    HUD.showHud(true);
-    HUD.setObjective(this.game.objective);
+    // Short rule line under the clock; the role games print their own.
+    HUD.setObjective(howTo(game.id).rule ?? this.game.objective);
     this.input.setEnabled(true);
     this.input.setMode(this.game.stickMode);
     this.running = true;
     SFX.unlock();
-    SFX.start();
     SFX.playMusic(family.id);
-    HUD.banner(game.name + '!', '#' + new THREE.Color(family.theme.trim).getHexString());
     characterVoice.spawn(opts.hero.key).catch(() => {});
 
+    // Intro: control ribbon + YOU marker for every game, frozen 3-2-1 for all
+    // but the games that count themselves in.
+    this.introT = ownCount ? ownCount + INTRO_AFTER_GO / 2 : this.countT + INTRO_AFTER_GO;
+    HUD.showHowLine(isTouchDevice() ? '👆' : '⌨️', controlLine(game.id));
+    if (this.countT > 0) {
+      document.body.classList.add('counting');
+      addEventListener('pointerdown', this.blockButtons, true);
+      HUD.showCount(String(COUNT_FROM));
+      SFX.countdown();
+    } else {
+      SFX.start();
+    }
+
     this.engine.start((dt, elapsed) => this.loop(dt, elapsed));
+  }
+
+  /** Capture-phase guard: game buttons do nothing until GO (✕ / 🔊 still work). */
+  private blockButtons = (e: Event) => {
+    const t = e.target as HTMLElement | null;
+    if (t?.closest?.('#quit, #mute, ' + HOLD_BUTTONS)) return;
+    e.stopPropagation();
+  };
+
+  /**
+   * One frozen countdown frame. The game still ticks — with dt = 0 and the
+   * stick read as centred — so its camera, HUD and idle animations settle, but
+   * no position, timer or cooldown can advance. Taps are thrown away.
+   */
+  private tickCountdown(dt: number, elapsed: number) {
+    if (!this.game || !this.ctx) return;
+    const before = Math.ceil(this.countT / COUNT_STEP - 1e-6);
+    this.countT -= dt;
+    const n = Math.ceil(this.countT / COUNT_STEP - 1e-6);
+    this.input.takeAbility();
+    this.input.takeJump();
+    this.input.hockeyDX = 0;
+    const ax = this.input.ax, ay = this.input.ay;
+    this.input.ax = 0;
+    this.input.ay = 0;
+    this.game.tick(0, elapsed);
+    this.input.ax = ax;
+    this.input.ay = ay;
+    this.ctx.world.tick(dt);
+    if (this.countT <= 0) this.go();
+    else if (n !== before && n > 0) { HUD.showCount(String(n)); SFX.countdown(); }
+  }
+
+  private go() {
+    this.countT = 0;
+    this.goT = GO_SHOW;
+    removeEventListener('pointerdown', this.blockButtons, true);
+    document.body.classList.remove('counting');
+    this.input.takeAbility();
+    this.input.takeJump();
+    this.input.hockeyDX = 0;
+    HUD.showCount('GO!', true);
+    // The big GO! is the start call. A game's own "GO! 🎢 MASH SPEED UP!" keeps
+    // only its instruction part; otherwise the held name / role banner fades.
+    const rest = (this.goBanner?.text ?? '').replace(/^GO!?\s*/i, '').trim();
+    if (/[a-z]/i.test(rest)) HUD.banner(rest, this.goBanner?.col);
+    else if (this.introBanner) HUD.banner(this.introBanner.text, this.introBanner.col, 650);
+    this.goBanner = null;
+    this.introBanner = null;
+    SFX.gem();
+    // The frozen frames kept every bot's cooldown pinned; release it now.
+    if (this.ctx) for (const p of this.ctx.players) if (!p.you && p.cd <= 1e-3) p.cd = 0;
+  }
+
+  /** Control ribbon fade-out and the "YOU ▼" marker that follows the local hero. */
+  private tickIntro(dt: number) {
+    if (this.goT > 0) {
+      this.goT -= dt;
+      if (this.goT <= 0) HUD.hideCount();
+    }
+    if (this.introT <= 0 || !this.ctx) return;
+    this.introT -= dt;
+    if (this.introT <= 0) {
+      HUD.hideHowLine(true);
+      HUD.hideYouMark();
+      return;
+    }
+    const you = this.ctx.players[0];
+    const v = this.markV;
+    you.group.getWorldPosition(v);
+    v.y += HITBOX_RADIUS * 2.15 * 0.9; // just above the hero's head
+    v.project(this.engine.camera.cam);
+    if (you.dead || !you.group.visible || v.z > 1 || Math.abs(v.x) > 1.05 || Math.abs(v.y) > 1.05) HUD.hideYouMark();
+    else HUD.setYouMark((v.x * 0.5 + 0.5) * innerWidth, (-v.y * 0.5 + 0.5) * innerHeight);
   }
 
   private loop(dt: number, elapsed: number) {
     if (!this.running || !this.game || !this.ctx) return;
     this.input.pollGamepad();
+    this.tickIntro(dt);
+    if (this.countT > 0) return this.tickCountdown(dt, elapsed);
 
     if (this.input.takeAbility()) this.game.ability();
     if (this.input.takeJump() && this.game.jump) this.game.jump();
@@ -242,6 +392,7 @@ export class Match {
     this.running = false;
     this.engine.stop();
     this.input.setEnabled(false);
+    this.endIntro();
     HUD.showHud(false);
     SFX.playMusic('menu');
     const you = ranked.find((p) => p.you)!;
@@ -266,10 +417,21 @@ export class Match {
     );
   }
 
+  private endIntro() {
+    if (this.countT > 0) HUD.hideBanner(); // quit mid-countdown: drop the held banner
+    this.countT = 0;
+    this.introT = 0;
+    this.goT = 0;
+    this.goBanner = null;
+    removeEventListener('pointerdown', this.blockButtons, true);
+    HUD.hideIntro();
+  }
+
   stop() {
     this.running = false;
     this.engine.stop();
     this.input.setEnabled(false);
+    this.endIntro();
     HUD.showHud(false);
     // Sweep any per-game button overlay so a match quit mid-play (or a new
     // match) never leaves a previous game's buttons on screen (e.g. the kart's
