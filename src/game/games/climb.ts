@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { GameModule, MatchContext } from '../context';
 import type { Player } from '../player';
 import { HITBOX_RADIUS } from '../player';
-import { setupRoster, localMove, botMove, collidePlayers, tickRoster, localJump } from '../freeroam';
+import { setupRoster, localMove, botMove, botStick, collidePlayers, tickRoster, localJump } from '../freeroam';
 import { matchTime } from '../../core/tuning';
 import { SFX } from '../../core/audio';
 import { setScore, showClimbMap, updateClimbMap, hideClimbMap } from '../../ui/hud';
@@ -16,7 +16,17 @@ import { Player as PlayerClass } from '../player';
 
 export const CLIMB_W = 12; // corridor half-width
 export const CLIMB_L = 62; // slope half-length — a proper mountain to climb
-const CLIMB_PACE = 0.7; // everyone climbs slower
+// Everyone climbs slower than they walk. At 0.7 the 117 m slope took 13 s on
+// the ice by just holding UP (a 60 s clock); the ice run is slowed the most
+// because ice lets you reach full speed, the gritty volcano slope already costs
+// a third of it.
+const CLIMB_PACE = 0.5;
+const VOLCANO_PACE = 0.6;
+// Seconds a boulder leaves you dazed. On the volcano's gritty slope 0.35 s
+// barely cost a step; on the ice you also slide back down while dazed, so the
+// short daze is already a real setback there.
+const ROCK_STUN_ICE = 0.35;
+const ROCK_STUN_VOLCANO = 0.55;
 
 interface Rock { m: THREE.Mesh; x: number; z: number; vz: number; vx: number; }
 interface FreezeBox { m: THREE.Group; x: number; z: number; }
@@ -157,9 +167,9 @@ export class ClimbGame implements GameModule {
     const bot = this.thrower!;
     const alive = ctx.players.filter((p) => !p.dead);
     if (!alive.length) return;
-    // Aim at the CLOSEST climber (highest up) half the time, otherwise anyone.
+    // Aim at the CLOSEST climber (highest up) 70% of the time, otherwise anyone.
     const closest = [...alive].sort((a, b) => a.z - b.z)[0];
-    const target = Math.random() < 0.5 ? closest : alive[Math.floor(Math.random() * alive.length)];
+    const target = Math.random() < 0.7 ? closest : alive[Math.floor(Math.random() * alive.length)];
     const big = Math.random() < 0.3;
     const r = big ? 4.5 : 3; // character-sized; big = 1.5x
     const m = new THREE.Mesh(
@@ -197,7 +207,7 @@ export class ClimbGame implements GameModule {
     }
     this.throwT -= dt;
     if (this.throwT <= 0) {
-      this.throwT = 2.3 + Math.random() * 1.6;
+      this.throwT = 1.8 + Math.random() * 1.2;
       this.throwLava();
     }
     // Lava balls: fly, land, roll downhill, knock climbers back.
@@ -258,7 +268,9 @@ export class ClimbGame implements GameModule {
         : new THREE.MeshStandardMaterial({ color: 0x9db8cc, roughness: 0.8 }),
     );
     m.castShadow = true;
-    const x = (Math.random() - 0.5) * (CLIMB_W - 2) * 2;
+    // Spread wider than the corridor and clamp, so the wall lanes get as many
+    // boulders as the middle (hugging a wall used to halve your hits).
+    const x = Math.max(-(CLIMB_W - 1.5), Math.min(CLIMB_W - 1.5, (Math.random() - 0.5) * (CLIMB_W + 3) * 2));
     m.position.set(x, 2, -(CLIMB_L + 4));
     this.ctx.scene.add(m);
     // Volcano rocks tumble DIAGONALLY and bounce between the walls.
@@ -309,7 +321,7 @@ export class ClimbGame implements GameModule {
     // Boulders from the top.
     this.rockT -= dt;
     if (this.rockT <= 0) {
-      this.rockT = Math.max(this.volcano ? 1.0 : 0.55, (this.volcano ? 1.8 : 1.3) - prog * 0.6);
+      this.rockT = Math.max(this.volcano ? 0.8 : 0.5, (this.volcano ? 1.4 : 1.2) - prog * 0.5);
       this.spawnRock(prog);
     }
     this.rocks = this.rocks.filter((r) => {
@@ -323,10 +335,16 @@ export class ClimbGame implements GameModule {
       r.m.rotation.x += dt * 3;
       for (const p of ctx.players) {
         if (p.dead || p.invulnT > 0 || (p as any)._rockCd > performance.now()) continue;
+        // One knock per boulder per climber. A slow boulder used to ride down
+        // WITH the climber it had just hit and knock them again every 0.7 s,
+        // which is why bots (slower to turn back uphill) never got anywhere.
+        const hitBy = ((r as any)._hit ??= []) as boolean[];
+        if (hitBy[p.index]) continue;
         if (Math.hypot(p.x - r.x, p.z - r.z) < HITBOX_RADIUS + 2.2) {
+          hitBy[p.index] = true;
           (p as any)._rockCd = performance.now() + 700;
           p.vz += 30; // knocked DOWN the mountain
-          p.freezeT = Math.max(p.freezeT, 0.35);
+          p.freezeT = Math.max(p.freezeT, this.volcano ? ROCK_STUN_VOLCANO : ROCK_STUN_ICE);
           SFX.bump();
           ctx.fx.burst(p.x, p.z, '#9DB8CC', 12);
           ctx.fx.shake(1.5);
@@ -367,28 +385,54 @@ export class ClimbGame implements GameModule {
 
     // Volcano: sideways speed normal, only the climb itself is slow.
     const preX = this.volcano ? ctx.players.map((p) => p.x) : null;
-    localMove(ctx, dt, { speedMul: CLIMB_PACE });
+    const pace = this.volcano ? VOLCANO_PACE : CLIMB_PACE;
+    localMove(ctx, dt, { speedMul: pace });
+    // This is a foot race, so a bot's climbing pace is set against the human's
+    // directly (90 / 96 / 100 / 100 % by difficulty) instead of through the
+    // generic bot stick, which left every bot 13-26 % slower than a player who
+    // just holds UP. The two factors undo the stick's own slow-down: no sprint
+    // bonus below hard, and on the grippy volcano slope speed scales with stick.
+    const stick = botStick(ctx);
+    const botPace = pace * Math.min(1, 0.7 + ctx.diff.cap * 0.4)
+      * (stick > 0.9 ? 1 : 1.15) * (this.volcano ? 1 / stick : 1);
     for (const p of ctx.players.slice(1)) {
       if (p.dead) continue;
       p.retarget -= dt;
       if (p.retarget <= 0) {
         p.retarget = ctx.diff.lapse + Math.random() * ctx.diff.lapse;
-        // Climb up, sidestep the nearest incoming rock.
+        // Climb straight up; sidestep the nearest boulder that is actually on
+        // a collision course AND can still be cleared in time (on the ice a
+        // late swerve only bleeds climbing speed). Bots used to weave at every
+        // boulder within 5 units and lose more height than the knocks cost.
         let dodge = 0;
         for (const r of this.rocks) {
-          if (r.z < p.z && p.z - r.z < 14 && Math.abs(r.x - p.x) < 5) {
-            dodge = r.x > p.x ? -6 : 6;
-            break;
+          const dz = p.z - r.z;
+          if (dz <= 0 || dz > 22) continue;
+          const t = dz / (r.vz + 6);                      // s until it reaches the bot
+          // Volcano boulders tumble diagonally and bounce off the corridor walls.
+          const rw = CLIMB_W - 1.5;
+          let rx = r.x + r.vx * t;
+          if (rx > rw) rx = 2 * rw - rx; else if (rx < -rw) rx = -2 * rw - rx;
+          const gap = p.x - rx;                           // sideways miss distance then
+          const need = HITBOX_RADIUS + 2.8 - Math.abs(gap); // how far to step to clear it
+          if (need <= 0) continue;
+          if (need < (this.volcano ? 9 : 5) * t) {
+            dodge = (gap >= 0 ? 1 : -1) * (need + 2);
+            if (Math.abs(p.x + dodge) > CLIMB_W - 2) dodge = -(gap >= 0 ? 1 : -1) * (HITBOX_RADIUS + 2.8 + Math.abs(gap) + 2);
+            if (Math.abs(dodge) > (this.volcano ? 9 : 5) * t + 2) dodge = 0; // the long way round is too far
           }
+          break;
         }
-        p.tx = Math.max(-CLIMB_W + 3, Math.min(CLIMB_W - 3, p.x + dodge + (Math.random() - 0.5) * 3));
+        p.tx = Math.max(-CLIMB_W + 2, Math.min(CLIMB_W - 2, p.x + dodge * 1.6 + (Math.random() - 0.5) * ctx.diff.err * 8));
         p.tz = p.z - 12;
-        if (this.box && Math.random() < ctx.diff.cap * 0.5) {
+        // Only bother with the freeze box when it is on the way up — bots used
+        // to turn round and run back down the mountain for it.
+        if (this.box && this.box.z < p.z + 2 && p.z - this.box.z < 26 && Math.random() < ctx.diff.cap * 0.25) {
           p.tx = this.box.x;
           p.tz = this.box.z;
         }
       }
-      botMove(ctx, p, p.tx, p.tz, dt, { speedMul: CLIMB_PACE });
+      botMove(ctx, p, p.tx, p.tz, dt, { speedMul: botPace });
     }
     if (preX) ctx.players.forEach((p, i) => (p.x = preX[i] + (p.x - preX[i]) * LATERAL_BOOST));
     collidePlayers(ctx);
