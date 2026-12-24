@@ -31,6 +31,8 @@ export class HotPotatoGame implements GameModule {
   private canThrowAt = 0; // elapsed time the holder may throw again
   private outCount = 0;
   private botThrowAt = 0; // this bot-holder's nervous pass time
+  private gotAt = 0; // elapsed time the current holder received the melon
+  private botHold = 1; // how long a bot fumbles with it before it can pass on
 
   private melon!: THREE.Group;
   private spark!: THREE.Mesh;
@@ -124,6 +126,15 @@ export class HotPotatoGame implements GameModule {
     this.fuse = 8 + Math.random() * 7; // explodes somewhere from 8s on
     this.canThrowAt = this.elapsed + 0.6;
     this.botThrowAt = 2.5 + Math.random() * 4;
+    this.gotAt = this.elapsed;
+    this.botHold = this.rollBotHold();
+  }
+
+  /** A bot needs a human-like beat to react and throw (0.83-1.43 s on normal).
+   *  It used to re-pass 0.35 s after the catch once the melon was a few seconds
+   *  old — faster than any player — so the melon lived in the human's hands. */
+  private rollBotHold(): number {
+    return 0.45 + this.ctx.diff.lapse + Math.random() * 0.6;
   }
 
   private pass(toIdx: number) {
@@ -135,6 +146,8 @@ export class HotPotatoGame implements GameModule {
     this.holder = toIdx;
     this.canThrowAt = this.elapsed + THROW_CD;
     this.botThrowAt = 2 + Math.random() * 3.5;
+    this.gotAt = this.elapsed;
+    this.botHold = this.rollBotHold();
     SFX.tick();
     this.ctx.fx.burst(to.x, to.z, '#7ED321', 6);
   }
@@ -162,8 +175,12 @@ export class HotPotatoGame implements GameModule {
     // Players stand still in the circle — the melon does the moving.
     // Bot holder gets nervous and passes — instantly once things feel hot.
     const holderP = ctx.players[this.holder];
-    if (!holderP.you && this.elapsed >= this.canThrowAt && (this.armT > this.botThrowAt || this.armT > 7)) {
-      const t = this.nearestTo(holderP) ?? this.others(this.holder)[0];
+    if (!holderP.you && this.elapsed >= this.canThrowAt && this.elapsed - this.gotAt >= this.botHold
+      && (this.armT > this.botThrowAt || this.armT > 7)) {
+      // Any living rival, picked at random. "Nearest" always resolved to the
+      // human in the 4-player ring (both neighbours tie and seat 0 won the tie).
+      const rivals = this.others(this.holder);
+      const t = rivals[Math.floor(Math.random() * rivals.length)];
       if (t) this.pass(t.index);
     }
 
