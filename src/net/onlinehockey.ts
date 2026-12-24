@@ -89,6 +89,7 @@ export class OnlineHockey {
     HUD.makeHeads(this.players, 10);
     HUD.showHud(true);
     HUD.setObjective(`${game.name} · ONLINE · guard your wall · 10 pts · 0 = OUT`);
+    HUD.beginOnline(game.id, this.players, { spectator: this.spectator, teams: false });
     if (!this.spectator) {
       this.input.setEnabled(true);
       this.input.setMode('hidden');
@@ -217,7 +218,8 @@ export class OnlineHockey {
     this.players.forEach((p, i) => {
       if (!p.dead) p.bob(elapsed, i + p.pos * 6);
     });
-    HUD.setAbilityHint(!you ? '' : you.armed ? 'armed' : you.dead ? '' : 'ready');
+    HUD.setAbilityHint(!you ? '' : you.armed ? 'armed' : you.dead || you.cd > 0 ? '' : 'ready', you?.cd ?? 0);
+    HUD.tickOnline(dt, this.engine.camera.cam, you);
     this.world.tick(dt);
     this.tickParts(dt);
   }

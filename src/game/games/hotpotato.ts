@@ -5,6 +5,7 @@ import { setupRoster, tickRoster, rankBy } from '../freeroam';
 import { matchTime } from '../../core/tuning';
 import { SFX } from '../../core/audio';
 import { markDead } from '../../ui/hud';
+import { tr } from '../../data/i18n';
 
 // WATERMELON BOMB (Wildwood · hot potato). A watermelon with a firecracker gets
 // passed around. Tap a rival to throw it to them. It explodes at a RANDOM time
@@ -276,8 +277,8 @@ export class HotPotatoGame implements GameModule {
       <div id="hpCount" style="position:fixed;top:134px;left:50%;transform:translateX(-50%);font-size:74px;
         color:#fff;text-shadow:0 4px 0 rgba(0,0,0,.5);line-height:1;">0</div>
       <div style="position:fixed;left:0;right:0;bottom:26px;display:flex;justify-content:center;">
-        <button id="hpPass" style="pointer-events:auto;font-family:Bungee,system-ui,sans-serif;font-size:20px;border:none;
-          border-radius:16px;padding:15px 30px;background:#7ED321;color:#12331a;cursor:pointer;box-shadow:0 5px 0 rgba(0,0,0,.35);">🍉 PASS</button>
+        <button id="hpPass" class="ctl" style="pointer-events:auto;font-family:Bungee,system-ui,sans-serif;font-size:20px;border:none;
+          border-radius:16px;padding:15px 30px;min-height:62px;background:#7ED321;color:#12331a;cursor:pointer;box-shadow:0 5px 0 rgba(0,0,0,.35);">🍉 ${tr('PASS')}</button>
       </div>`;
     document.body.appendChild(ui);
     this.countEl = ui.querySelector('#hpCount')!;

@@ -6,7 +6,7 @@ import { characterVoice } from '../core/voice-barks';
 import { Chaos } from './chaos';
 import { koTaunt } from './taunt';
 import { recordDailyResult } from '../data/daily';
-import { Player, HITBOX_RADIUS } from './player';
+import { Player } from './player';
 import { buildWorld } from './world';
 import { fxBurst, fxTick } from './burstfx';
 import { Hazards } from './hazards';
@@ -18,7 +18,10 @@ import { victoryWalk } from './victorywalk';
 import { DIFFICULTY, type Fx, type GameModule, type MatchContext } from './context';
 import * as HUD from '../ui/hud';
 import { FAMILY_GRADE } from '../core/postfx';
-import { howTo, controlLine, isTouchDevice } from '../data/howto';
+import { howTo, controlLine, isTouchDevice, abilityOf } from '../data/howto';
+import { markPlayers } from './cbmarks';
+import { haptic } from '../core/prefs';
+import { Coach, coachWanted } from '../ui/coach';
 
 const ASBASE = 30;
 
@@ -33,6 +36,7 @@ const OWN_COUNTDOWN: Record<string, number> = { sprint: 3.2 };
 /** Buttons that are HELD, so a thumb resting on them through the countdown must
  *  still count at GO (kart / boat SPEED). Every other button is ignored until GO. */
 const HOLD_BUTTONS = '#kSpeed';
+const THROW_SPEC = { label: 'THROW', icon: '🎯' };
 
 interface StartOpts {
   hero: Hero;
@@ -59,6 +63,10 @@ export class Match {
   private vPrevCd = 0;
   private vPrevDash = 0;
   private vPrevDead: boolean[] = [];
+  private vPrevHp = 0;
+  private vPrevStun = 0;
+  /** First-run coach: while it is up the 3-2-1 waits. */
+  private coach: Coach | null = null;
 
   // --- intro state ---
   /** Seconds of frozen countdown left (0 = the game is live). */
@@ -72,7 +80,6 @@ export class Match {
   private goBanner: { text: string; col?: string } | null = null;
   /** The banner held on screen through the countdown (game name or role reveal). */
   private introBanner: { text: string; col?: string } | null = null;
-  private markV = new THREE.Vector3();
 
   constructor(engine: Engine, input: Input) {
     this.engine = engine;
@@ -81,6 +88,7 @@ export class Match {
     (globalThis as any).__baProbe = () => this.ctx && this.running ? {
       countT: this.countT,
       introT: this.introT,
+      coach: !!this.coach,
       players: this.ctx.players.map((p) => ({ x: p.x, z: p.z, y: p.y, pos: p.pos, cd: p.cd, score: p.score, lives: p.lives, hp: p.hp, dead: p.dead })),
     } : null;
   }
@@ -208,6 +216,14 @@ export class Match {
     this.vPrevDash = players[0].dashCd;
     this.vPrevDead = players.map((p) => p.dead);
     this.vPrevLives = players.map((p) => p.lives);
+    this.vPrevHp = players[0].hp;
+    this.vPrevStun = 0;
+    markPlayers(players);
+    // The round action button + JUMP for this game. A game with a role-specific
+    // button (Night Heist) has already set its own from init().
+    const roleSet = game.mechanic === 'maze';
+    HUD.setControls(game.id);
+    if (roleSet) HUD.setAbility(document.getElementById('mzLight')?.getClientRects().length ? 'own' : 'none');
     // Short rule line under the clock; the role games print their own.
     HUD.setObjective(howTo(game.id).rule ?? this.game.objective);
     this.input.setEnabled(true);
@@ -224,8 +240,18 @@ export class Match {
     if (this.countT > 0) {
       document.body.classList.add('counting');
       addEventListener('pointerdown', this.blockButtons, true);
-      HUD.showCount(String(COUNT_FROM));
-      SFX.countdown();
+      // The very first match on this device: a 3-step coach on the real
+      // controls holds the countdown (skippable, then never shown again).
+      if (coachWanted()) {
+        this.coach = new Coach(this.input, this.game.stickMode, abilityOf(game.id), () => {
+          this.coach = null;
+          HUD.showCount(String(COUNT_FROM));
+          SFX.countdown();
+        });
+      } else {
+        HUD.showCount(String(COUNT_FROM));
+        SFX.countdown();
+      }
     } else {
       SFX.start();
     }
@@ -236,7 +262,7 @@ export class Match {
   /** Capture-phase guard: game buttons do nothing until GO (✕ / 🔊 still work). */
   private blockButtons = (e: Event) => {
     const t = e.target as HTMLElement | null;
-    if (t?.closest?.('#quit, #mute, ' + HOLD_BUTTONS)) return;
+    if (t?.closest?.('#quit, #mute, #coach, ' + HOLD_BUTTONS)) return;
     e.stopPropagation();
   };
 
@@ -248,7 +274,8 @@ export class Match {
   private tickCountdown(dt: number, elapsed: number) {
     if (!this.game || !this.ctx) return;
     const before = Math.ceil(this.countT / COUNT_STEP - 1e-6);
-    this.countT -= dt;
+    if (this.coach) this.coach.tick(dt);
+    else this.countT -= dt;
     const n = Math.ceil(this.countT / COUNT_STEP - 1e-6);
     this.input.takeAbility();
     this.input.takeJump();
@@ -292,19 +319,14 @@ export class Match {
       if (this.goT <= 0) HUD.hideCount();
     }
     if (this.introT <= 0 || !this.ctx) return;
+    if (this.coach) return; // the coach has the stage; ribbon + marker wait with the countdown
     this.introT -= dt;
     if (this.introT <= 0) {
       HUD.hideHowLine(true);
       HUD.hideYouMark();
       return;
     }
-    const you = this.ctx.players[0];
-    const v = this.markV;
-    you.group.getWorldPosition(v);
-    v.y += HITBOX_RADIUS * 2.15 * 0.9; // just above the hero's head
-    v.project(this.engine.camera.cam);
-    if (you.dead || !you.group.visible || v.z > 1 || Math.abs(v.x) > 1.05 || Math.abs(v.y) > 1.05) HUD.hideYouMark();
-    else HUD.setYouMark((v.x * 0.5 + 0.5) * innerWidth, (-v.y * 0.5 + 0.5) * innerHeight);
+    HUD.trackYou(this.engine.camera.cam, this.ctx.players[0]);
   }
 
   private loop(dt: number, elapsed: number) {
@@ -317,7 +339,9 @@ export class Match {
     if (this.input.takeJump() && this.game.jump) this.game.jump();
 
     const you = this.ctx.players[0];
-    HUD.setAbilityHint(you.armed ? 'armed' : you.cd <= 0 ? 'ready' : '');
+    // Snowball / bomb / crate games: the button throws what you hold, else it is your hero power.
+    if (this.ctx.game.mechanic === 'throwfight') HUD.setAbilityLabel(you.held ? THROW_SPEC : HUD.POWER_SPEC);
+    HUD.setAbilityHint(you.dead ? '' : you.armed ? 'armed' : you.cd <= 0 ? 'ready' : '', you.held ? 0 : you.cd);
 
     this.chaos?.tick(dt, this.ctx.players, this.engine);
     this.game.tick(dt, elapsed);
@@ -343,6 +367,11 @@ export class Match {
     // Dodge: a dash just started (dash cooldown began).
     if (this.vPrevDash <= 0 && you.dashCd > 0) characterVoice.dodge(key).catch(() => {});
     this.vPrevDash = you.dashCd;
+    // Vibration (SETTINGS): a tap when you are hit or stunned, a longer buzz for a knockout.
+    const stun = Math.max(you.freezeT, you.flinchT);
+    if (you.hp < this.vPrevHp - 0.5 || (stun > 0 && this.vPrevStun <= 0)) haptic(35);
+    this.vPrevHp = you.hp;
+    this.vPrevStun = stun;
     // Knockouts this frame: freeze-frame + shake + spark burst. Bigger when
     // it's you; a rival KO while you're alive also fires your trash bark.
     const players = this.ctx.players;
@@ -356,6 +385,7 @@ export class Match {
         this.engine.camera.shake(isYou ? 0.9 : 0.55);
         this.spawnBurst(p.x, p.z, isYou ? '#ff5a5a' : '#ffffff', isYou ? 22 : 14);
         koTaunt(p, players);
+        if (isYou) haptic([70, 40, 110]);
         this.engine.slowmo(isYou ? 0.4 : 0.45, isYou ? 0.7 : 0.5);
       }
     }
@@ -399,6 +429,8 @@ export class Match {
     this.introT = 0;
     this.goT = 0;
     this.goBanner = null;
+    this.coach?.close();
+    this.coach = null;
     removeEventListener('pointerdown', this.blockButtons, true);
     HUD.hideIntro();
   }

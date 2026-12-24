@@ -5,7 +5,8 @@ import { HITBOX_RADIUS } from '../player';
 import { setupRoster, localMove, botMove, tickRoster, rankBy } from '../freeroam';
 import { matchTime } from '../../core/tuning';
 import { SFX } from '../../core/audio';
-import { setObjective } from '../../ui/hud';
+import { setObjective, setAbility } from '../../ui/hud';
+import { tr } from '../../data/i18n';
 
 // NIGHT HEIST (Dune Clash). A pitch-dark square MAZE, viewed top-down. One of the
 // four is the COP; the other three are ROBBERS. EVERYONE hunts in the dark now —
@@ -562,9 +563,9 @@ export class MazeGame implements GameModule {
     ui.innerHTML = `
       <div class="hudBand" style="font-family:Bungee,system-ui,sans-serif;font-size:19px;
         letter-spacing:1px;text-shadow:0 3px 0 rgba(0,0,0,.6);color:${this.youPolice ? '#ff3b3b' : '#5cf07a'};white-space:nowrap;">
-        ${this.youPolice ? '🚔 AVOID THE LIGHT' : '🔦 LIGHT THE COP'}</div>
+        ${this.youPolice ? `🚔 ${tr('AVOID THE LIGHT')}` : `🔦 ${tr('LIGHT THE COP')}`}</div>
       <div class="hudBand" style="margin-top:32px;text-align:center;">
-        <div style="font-family:Bungee,system-ui,sans-serif;font-size:13px;letter-spacing:1px;text-shadow:0 2px 0 rgba(0,0,0,.6);">🔦 COP BLINDED</div>
+        <div style="font-family:Bungee,system-ui,sans-serif;font-size:13px;letter-spacing:1px;text-shadow:0 2px 0 rgba(0,0,0,.6);">🔦 ${tr('COP BLINDED')}</div>
         <div style="width:200px;height:14px;background:rgba(0,0,0,.5);border-radius:8px;overflow:hidden;margin-top:3px;border:2px solid rgba(255,255,255,.25);">
           <div id="mzExpose" style="height:100%;width:0%;background:linear-gradient(90deg,#ffe66d,#ff9f1c);transition:width .1s;"></div>
         </div>
@@ -574,16 +575,17 @@ export class MazeGame implements GameModule {
         <div style="display:flex;gap:6px;">
           <span class="mzBar"></span><span class="mzBar"></span><span class="mzBar"></span>
         </div>
-        <button id="mzLight" style="pointer-events:auto;">🔦 TORCH</button>
+        <button id="mzLight" class="ctl" style="pointer-events:auto;">🔦 ${tr('TORCH')}</button>
       </div>`;
     document.body.appendChild(ui);
+    setAbility(this.youPolice ? 'none' : 'own');
     this.ui = ui;
     this.exposeFill = ui.querySelector('#mzExpose')!;
     this.infoEl = ui.querySelector('#mzInfo')!;
     this.barsEl = Array.from(ui.querySelectorAll('.mzBar')) as HTMLElement[];
     for (const bar of this.barsEl) bar.style.cssText = 'width:34px;height:12px;border-radius:4px;background:#2fe04a;box-shadow:0 0 8px rgba(47,224,74,.6);';
     this.lightBtn = ui.querySelector('#mzLight')!;
-    this.lightBtn.style.cssText += 'font-family:Bungee,system-ui,sans-serif;font-size:18px;border:none;border-radius:14px;padding:14px 26px;color:#12142e;background:#FFD23F;cursor:pointer;box-shadow:0 5px 0 rgba(0,0,0,.35);';
+    this.lightBtn.style.cssText += 'font-family:Bungee,system-ui,sans-serif;font-size:18px;border:none;border-radius:14px;padding:14px 26px;min-height:62px;color:#12142e;background:#FFD23F;cursor:pointer;box-shadow:0 5px 0 rgba(0,0,0,.35);';
     this.lightBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); this.toggleLight(); });
     if (this.youPolice) {
       (ui.querySelector('#mzInfo') as HTMLElement).style.display = 'block';
@@ -596,7 +598,7 @@ export class MazeGame implements GameModule {
     if (!this.ui) return;
     this.exposeFill.style.width = `${(this.exposure / EXPOSE_LIMIT) * 100}%`;
     if (this.youPolice) {
-      this.infoEl.textContent = `🚔 Survive: ${Math.max(0, Math.ceil(this.timeLeft))}s`;
+      this.infoEl.textContent = `🚔 ${tr('Survive')}: ${Math.max(0, Math.ceil(this.timeLeft))}s`;
     } else {
       const b = this.bars(0);
       const on = this.emitting(0);
@@ -606,7 +608,7 @@ export class MazeGame implements GameModule {
         bar.style.boxShadow = lit ? `0 0 8px ${on ? 'rgba(255,210,63,.7)' : 'rgba(47,224,74,.6)'}` : 'none';
       });
       this.lightBtn.style.opacity = this.battery[0] > 0.1 ? '1' : '0.4';
-      this.lightBtn.textContent = on ? '🔦 ON' : '🔦 TORCH';
+      this.lightBtn.textContent = on ? `🔦 ${tr('ON')}` : `🔦 ${tr('TORCH')}`;
     }
   }
 

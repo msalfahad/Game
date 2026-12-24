@@ -621,7 +621,16 @@ function popReaction(m: ReactionShowMsg) {
 function startCountdown(sec: number) {
   stopCountdown();
   let n = Math.max(1, Math.round(sec));
-  const set = (t: string) => { const e = document.getElementById('serCount'); if (e) e.textContent = t; };
+  const set = (t: string) => {
+    const e = document.getElementById('serCount');
+    if (!e) return;
+    e.textContent = t;
+    // 3-2-1: the big popping digits + beeps of the offline countdown. GO! itself
+    // is shown over the arena when the server's match message arrives.
+    const last3 = n > 0 && n <= 3;
+    e.classList.toggle('count3', last3);
+    if (last3) { e.style.animation = 'none'; void e.offsetWidth; e.style.animation = ''; SFX.countdown(); }
+  };
   set(String(n));
   countdownTimer = setInterval(() => {
     n -= 1;

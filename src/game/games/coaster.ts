@@ -4,6 +4,7 @@ import { setupRoster, tickRoster, rankBy } from '../freeroam';
 import { matchTime } from '../../core/tuning';
 import { SFX } from '../../core/audio';
 import { setScore } from '../../ui/hud';
+import { tr } from '../../data/i18n';
 
 // ROLLER RUSH DUO (Sky tier 4). A 2v2 roller-coaster PUMP RACE. You + an AI
 // teammate share ONE cart, sitting FACING each other, each working a red lever.
@@ -380,9 +381,9 @@ export class CoasterGame implements GameModule {
     ui.innerHTML = `
       <canvas id="coMap" class="hudBand" width="220" height="90" style="
         width:180px;height:74px;background:rgba(10,20,34,.55);border:2px solid rgba(255,255,255,.35);border-radius:12px;"></canvas>
-      <button id="coUse" style="pointer-events:auto;position:fixed;left:20px;bottom:30px;display:none;">🎁 USE</button>
-      <button id="coSwitch" style="pointer-events:auto;position:fixed;left:50%;transform:translateX(-50%);bottom:150px;display:none;">🔀 SWITCH!</button>
-      <button id="coSpeed" style="pointer-events:auto;position:fixed;right:20px;bottom:24px;">⬇️ SPEED UP</button>`;
+      <button id="coUse" class="ctl ctlL" data-key="alt1" style="pointer-events:auto;--l:20px;--b:30px;display:none;">🎁 ${tr('USE')}</button>
+      <button id="coSwitch" class="ctl" data-key="alt2" style="pointer-events:auto;position:fixed;left:50%;transform:translateX(-50%);bottom:170px;display:none;">🔀 ${tr('SWITCH!')}</button>
+      <button id="coSpeed" class="ctl ctlR" style="pointer-events:auto;--r:20px;--b:24px;">⬇️ ${tr('SPEED UP')}</button>`;
     document.body.appendChild(ui);
     const btnCss = 'font-family:Bungee,system-ui,sans-serif;border:none;border-radius:18px;color:#12142e;cursor:pointer;box-shadow:0 6px 0 rgba(0,0,0,.35);touch-action:none;user-select:none;';
     this.speedBtn = ui.querySelector('#coSpeed')!;
@@ -401,7 +402,7 @@ export class CoasterGame implements GameModule {
   private updateItemBtn() {
     if (!this.useBtn) return;
     this.useBtn.style.display = this.held ? 'block' : 'none';
-    if (this.held) this.useBtn.textContent = `${ITEM_EMOJI[this.held]} USE`;
+    if (this.held) this.useBtn.textContent = `${ITEM_EMOJI[this.held]} ${tr('USE')}`;
   }
 
   private updateUI() {
@@ -418,7 +419,7 @@ export class CoasterGame implements GameModule {
       const f = this.dist[t] / FINISH_M;
       g.fillStyle = t === 0 ? '#4DC3FF' : '#ff4da6';
       g.beginPath(); g.arc(x0 + (x1 - x0) * f, y, 7, 0, Math.PI * 2); g.fill();
-      g.fillStyle = '#fff'; g.textAlign = 'left'; g.fillText(t === 0 ? 'YOU' : 'RIVAL', x0, y - 13);
+      g.fillStyle = '#fff'; g.textAlign = 'left'; g.fillText(tr(t === 0 ? 'YOU' : 'RIVAL'), x0, y - 13);
       g.textAlign = 'right'; g.fillText(`${Math.floor(this.dist[t])}m`, x1, y - 13);
     }
     // Shield indicator on the SPEED button tint.

@@ -5,6 +5,7 @@ import { HITBOX_RADIUS } from '../player';
 import { setupRoster, tickRoster, rankBy } from '../freeroam';
 import { SFX } from '../../core/audio';
 import { markDead } from '../../ui/hud';
+import { tr } from '../../data/i18n';
 
 // MUSICAL CHAIRS (Dune Clash). Everyone marches CLOCKWISE around a ring of
 // chairs — you can't steer left/right, you can only tap RUN to dash forward
@@ -553,14 +554,14 @@ export class MusicalChairsGame implements GameModule {
         <span class="mcN">🎵</span><span class="mcN">🎶</span><span class="mcN">🎵</span><span class="mcN">🎶</span>
       </div>
       <div id="mcSit" style="position:fixed;top:130px;left:50%;transform:translateX(-50%);font-family:Bungee,system-ui,sans-serif;
-        font-size:48px;color:#FF4D4D;text-shadow:0 4px 0 rgba(0,0,0,.5);opacity:0;transition:opacity .08s;">SIT!</div>
+        font-size:48px;color:#FF4D4D;text-shadow:0 4px 0 rgba(0,0,0,.5);opacity:0;transition:opacity .08s;">${tr('SIT!')}</div>
       <div style="position:fixed;left:0;right:0;bottom:24px;display:flex;justify-content:center;gap:14px;">
-        <button id="mcRun" style="pointer-events:auto;">🏃 RUN</button>
-        <button id="mcHit" style="pointer-events:auto;display:none;">👊 HIT!</button>
-        <button id="mcSitBtn" style="pointer-events:auto;display:none;">🪑 SIT</button>
+        <button id="mcRun" class="ctl" style="pointer-events:auto;">🏃 ${tr('RUN')}</button>
+        <button id="mcHit" class="ctl" style="pointer-events:auto;display:none;">👊 ${tr('HIT!')}</button>
+        <button id="mcSitBtn" class="ctl" style="pointer-events:auto;display:none;">🪑 ${tr('SIT')}</button>
       </div>`;
     document.body.appendChild(ui);
-    const btnCss = 'font-family:Bungee,system-ui,sans-serif;font-size:18px;border:none;border-radius:14px;padding:14px 24px;color:#12142e;cursor:pointer;box-shadow:0 5px 0 rgba(0,0,0,.35);';
+    const btnCss = 'font-family:Bungee,system-ui,sans-serif;font-size:18px;border:none;border-radius:14px;padding:14px 24px;min-height:62px;color:#12142e;cursor:pointer;box-shadow:0 5px 0 rgba(0,0,0,.35);';
     this.ui = ui;
     this.eqWrap = ui.querySelector('#mcEq')!;
     this.eqNotes = Array.from(ui.querySelectorAll('.mcN')) as HTMLElement[];

@@ -6,6 +6,7 @@ import { setupRoster, localMove, botMove, collidePlayers, tickRoster, rankBy } f
 import { matchTime } from '../../core/tuning';
 import { SFX } from '../../core/audio';
 import { markDead, setScore, setObjective } from '../../ui/hud';
+import { tr } from '../../data/i18n';
 
 // DODGE BRAWL (Sky tier 2). A 2v2 dodgeball court above the clouds, split by a
 // centre line NOBODY can cross — LEFT team vs RIGHT team. Two balls start on the
@@ -493,13 +494,13 @@ export class DodgeBrawlGame implements GameModule {
     ui.innerHTML = `
       <div id="dbScore" class="hudBand" style="display:flex;white-space:nowrap;gap:14px;align-items:center;
         font-size:15px;color:#fff;text-shadow:0 2px 4px #000;background:rgba(10,20,34,.5);padding:6px 14px;border-radius:12px;"></div>
-      <div data-nostick style="position:fixed;right:18px;bottom:24px;display:flex;flex-direction:column;gap:12px;align-items:stretch;">
-        <button id="dbThrow" style="pointer-events:auto;">🏐 THROW</button>
-        <button id="dbCatch" style="pointer-events:auto;">🧤 CATCH</button>
-        <button id="dbDodge" style="pointer-events:auto;">💨 DODGE</button>
+      <div data-nostick class="ctl ctlR" style="--r:18px;--b:24px;display:flex;flex-direction:column;gap:12px;align-items:stretch;">
+        <button id="dbThrow" data-key="ability" style="pointer-events:auto;">🏐 ${tr('THROW')}</button>
+        <button id="dbCatch" data-key="alt1" style="pointer-events:auto;">🧤 ${tr('CATCH')}</button>
+        <button id="dbDodge" data-key="jump" style="pointer-events:auto;">💨 ${tr('DODGE')}</button>
       </div>`;
     document.body.appendChild(ui);
-    const btnCss = 'font-family:Bungee,system-ui,sans-serif;font-size:17px;border:none;border-radius:16px;padding:15px 22px;color:#12142e;cursor:pointer;box-shadow:0 5px 0 rgba(0,0,0,.35);touch-action:none;user-select:none;';
+    const btnCss = 'font-family:Bungee,system-ui,sans-serif;font-size:17px;border:none;border-radius:16px;padding:15px 22px;min-height:62px;color:#12142e;cursor:pointer;box-shadow:0 5px 0 rgba(0,0,0,.35);touch-action:none;user-select:none;';
     this.catchBtn = ui.querySelector('#dbCatch')!;
     this.throwBtn = ui.querySelector('#dbThrow')!;
     this.dodgeBtn = ui.querySelector('#dbDodge')!;
@@ -535,7 +536,7 @@ export class DodgeBrawlGame implements GameModule {
     if (!this.scoreEl) return;
     const hearts = (team: number) => this.ctx.players.filter((p) => this.teamOf(p) === team)
       .map((p) => p.dead ? '🖤' : '❤'.repeat(Math.max(0, p.lives))).join(' ');
-    this.scoreEl.innerHTML = `<span style="color:#8fc0ff">LEFT ${hearts(0)}</span><span style="opacity:.6">VS</span><span style="color:#ff9a8f">${hearts(1)} RIGHT</span>`;
+    this.scoreEl.innerHTML = `<span style="color:#8fc0ff">${tr('LEFT')} ${hearts(0)}</span><span style="opacity:.6">${tr('VS')}</span><span style="color:#ff9a8f">${hearts(1)} ${tr('RIGHT')}</span>`;
     // Charging throw glows the button red as it powers up.
     if (this.throwBtn) this.throwBtn.style.background = this.charging && this.chargeT > 0.45 ? '#ff4d4d' : '#FFD23F';
     // CATCH lights up BLUE + becomes clickable only while a ball is closing in on

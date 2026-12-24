@@ -106,6 +106,7 @@ export class OnlineMatch {
     }
     HUD.showHud(true);
     HUD.setObjective(is2v2 ? `${game.name} · 2 VS 2 · knock the other team off!` : `${game.name} · ONLINE · shove them off!`);
+    HUD.beginOnline(game.id, this.players, { spectator: this.spectator, teams: is2v2 });
     if (!this.spectator) {
       this.input.setEnabled(true);
       this.input.setMode('float');
@@ -225,7 +226,8 @@ export class OnlineMatch {
       }
     }
     const you = this.players[this.youSlot];
-    HUD.setAbilityHint(!you || you.dead ? '' : you.cd <= 0 ? 'ready' : '');
+    HUD.setAbilityHint(!you || you.dead ? '' : you.cd <= 0 ? 'ready' : '', you?.cd ?? 0);
+    HUD.tickOnline(dt, this.engine.camera.cam, you);
 
     this.world.tick(dt);
     this.tickParts(dt);

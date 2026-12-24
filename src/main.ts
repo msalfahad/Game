@@ -16,6 +16,8 @@ import { gameById, familyById } from './data/maps';
 import { startFpsMeter } from './ui/fps';
 import { startTv, tvParam } from './ui/tv';
 import { store, DEBUG } from './core/storage';
+import { bindInput } from './ui/hud';
+import { watchDom, t } from './data/i18n';
 
 // Boot: engine + input + match controller, screen flow, tuning, title.
 
@@ -29,6 +31,7 @@ if (DEBUG) {
 const engine = new Engine();
 const input = new Input();
 const match = new Match(engine, input);
+bindInput(input); // the round action button + JUMP queue their presses here
 
 // In-match tracking so the ✕ button and the phone back button can bail out to
 // the menu (a match has no screen of its own to navigate away from).
@@ -102,12 +105,30 @@ document.getElementById('tvBtn')?.addEventListener('click', () => startTv(online
 document.getElementById('boardBtn')!.addEventListener('click', () => showLeaderboard());
 
 // ✕ quit button (shown during matches) + the browser/phone BACK button both
-// bail the current match back to the menu.
-document.getElementById('quit')!.addEventListener('pointerdown', (e) => {
+// bail the current match back to the menu. ✕ sits where a thumb can brush it,
+// so it asks first: one tap turns it into "LEAVE?" for 3 s, a second tap leaves.
+const quitBtn = document.getElementById('quit')!;
+let quitAsk = 0;
+const quitReset = () => {
+  clearTimeout(quitAsk);
+  quitAsk = 0;
+  quitBtn.classList.remove('ask');
+  quitBtn.textContent = '✕';
+};
+quitBtn.addEventListener('pointerdown', (e) => {
   e.stopPropagation();
-  if (inMatch) history.back(); // pops the pushed state → popstate → quitToMenu
+  if (!inMatch) return;
+  if (!quitAsk) {
+    quitBtn.classList.add('ask');
+    quitBtn.textContent = t('LEAVE?') + ' ✕';
+    quitAsk = window.setTimeout(quitReset, 3000);
+    return;
+  }
+  quitReset();
+  history.back(); // pops the pushed state → popstate → quitToMenu
 });
 addEventListener('popstate', () => {
+  quitReset();
   if (inMatch) { quitToMenu(); return; }
   // BACK on a menu (results, series countdown, queue, party…) returns to the
   // title, so the phone BACK button is never a dead key and never a trap.
@@ -133,6 +154,10 @@ muteBtn.addEventListener('pointerdown', (e) => {
 // Kick off the menu theme on the first user interaction (also unlocks audio on
 // mobile — prime iOS output synchronously in the gesture BEFORE scheduling).
 addEventListener('pointerdown', () => { SFX.unlock(); SFX.playMusic('menu'); }, { once: true });
+
+// Menus and HUD text are written in English; this keeps everything that is put
+// on screen in the chosen language (a no-op while the language is English).
+watchDom(document.body);
 
 document.getElementById('loading')!.style.display = 'none';
 show('scrTitle');

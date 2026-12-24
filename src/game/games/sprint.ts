@@ -4,6 +4,7 @@ import type { GameModule, MatchContext } from '../context';
 import { setupRoster, tickRoster, rankBy } from '../freeroam';
 import { SFX } from '../../core/audio';
 import { setObjective } from '../../ui/hud';
+import { tr } from '../../data/i18n';
 
 // OLYMPIC SPRINT (Pirate Cove tier 4 slot — builds its own stadium). A 4-player
 // FREE-FOR-ALL 200 m dash in a roaring modern Olympic stadium. Build speed by
@@ -714,12 +715,12 @@ export class SprintGame implements GameModule {
     }
     ui.innerHTML = `
       <div class="hudBand dockL" style="background:rgba(10,18,40,.42);padding:8px 10px;border-radius:12px;">
-        <div style="color:#FFD23F;font-size:12px;margin-bottom:3px;">🏁 200 M SPRINT</div>${rowsHtml}</div>
+        <div style="color:#FFD23F;font-size:12px;margin-bottom:3px;">🏁 ${tr('200 M SPRINT')}</div>${rowsHtml}</div>
       <div id="spTimer" style="position:fixed;top:64px;left:50%;transform:translateX(-50%);color:#2EF2FF;font-size:22px;
         background:rgba(13,16,38,.8);border-radius:12px;padding:3px 14px;letter-spacing:1px;white-space:nowrap;">00:00.00</div>
-      <button id="spDash" data-nostick style="pointer-events:auto;position:fixed;left:22px;bottom:30px;">💨<br>DASH</button>
-      <button id="spPunch" data-nostick style="pointer-events:auto;position:fixed;right:36px;bottom:166px;">👊<br>PUNCH</button>
-      <button id="spRun" data-nostick style="pointer-events:auto;position:fixed;right:22px;bottom:22px;">🏃<br>RUN</button>`;
+      <button id="spDash" data-nostick class="ctl ctlL" data-key="alt2" style="pointer-events:auto;--l:22px;--b:30px;">💨<br>${tr('DASH')}</button>
+      <button id="spPunch" data-nostick class="ctl ctlR" data-key="alt1" style="pointer-events:auto;--r:36px;--b:166px;">👊<br>${tr('PUNCH')}</button>
+      <button id="spRun" data-nostick class="ctl ctlR" style="pointer-events:auto;--r:22px;--b:22px;">🏃<br>${tr('RUN')}</button>`;
     document.body.appendChild(ui);
     // The race timer above IS this game's clock: hide the unused global one it
     // used to sit on top of (the next match's showHud() brings it back).
@@ -733,7 +734,7 @@ export class SprintGame implements GameModule {
     }));
     // Mark the local player's row.
     this.rows[0].row.style.outline = '2px solid #FFD23F'; this.rows[0].row.style.borderRadius = '8px';
-    this.rows[0].rank.textContent = 'YOU';
+    this.rows[0].rank.textContent = tr('YOU');
 
     const round = 'font-family:Bungee,system-ui,sans-serif;border:none;color:#12142e;cursor:pointer;box-shadow:0 6px 0 rgba(0,0,0,.35);touch-action:none;user-select:none;text-align:center;line-height:1.05;border-radius:50%;';
     this.runBtn = ui.querySelector('#spRun')!;
@@ -766,7 +767,7 @@ export class SprintGame implements GameModule {
       const frac = Math.max(0, Math.min(1, (START_Z - this.ctx.players[i].z) / RACE_LEN));
       r.fill.style.width = (frac * 100) + '%';
       const label = this.place[i] ? medal[this.place[i] - 1] : medal[rankOf[i] - 1];
-      r.rank.textContent = i === 0 ? `${label} YOU` : label;
+      r.rank.textContent = i === 0 ? `${label} ${tr('YOU')}` : label;
     }
     // Cooldown dimming.
     if (this.dashBtn) this.dashBtn.style.opacity = this.ctx.players[0].dashCd > 0 ? '0.45' : '1';

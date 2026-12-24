@@ -6,6 +6,7 @@ import { setupRoster, tickRoster, rankBy } from '../freeroam';
 import { matchTime } from '../../core/tuning';
 import { SFX } from '../../core/audio';
 import { setScore, setObjective } from '../../ui/hud';
+import { tr } from '../../data/i18n';
 
 // FOOT BRAWL (Wildwood tier 4). A simple, chunky, zoomed-in 2v2 table-football
 // (Mario-Party ice-hockey feel). BLUE (left) vs RED (right); an ATTACKER + a
@@ -497,10 +498,10 @@ export class FoosballGame implements GameModule {
         padding:6px 12px;border-radius:12px;font-size:14px;box-shadow:0 3px 0 rgba(0,0,0,.4);display:flex;gap:6px;align-items:center;">
         ${side === 'Blue' ? label + ' ' : ''}<span class="balls"></span>${side === 'Red' ? ' ' + label : ''}</div>`;
     ui.innerHTML = `
-      ${bar('Blue', '#2f6bd8', 'BLUE')}
-      ${bar('Red', '#d8452f', 'RED')}
-      <button id="fbWiden" data-nostick style="pointer-events:auto;position:fixed;right:158px;bottom:30px;">🥅<br>WIDEN</button>
-      <button id="fbSmash" data-nostick style="pointer-events:auto;position:fixed;right:18px;bottom:22px;">⚡<br>SMASH</button>`;
+      ${bar('Blue', '#2f6bd8', tr('BLUE'))}
+      ${bar('Red', '#d8452f', tr('RED'))}
+      <button id="fbWiden" data-nostick class="ctl ctlR" data-key="alt1" style="pointer-events:auto;--r:158px;--b:30px;">🥅<br>${tr('WIDEN')}</button>
+      <button id="fbSmash" data-nostick class="ctl ctlR" style="pointer-events:auto;--r:18px;--b:22px;">⚡<br>${tr('SMASH')}</button>`;
     document.body.appendChild(ui);
     const round = 'font-family:Bungee,system-ui,sans-serif;border:none;cursor:pointer;box-shadow:0 6px 0 rgba(0,0,0,.35);touch-action:none;user-select:none;text-align:center;line-height:1.05;border-radius:50%;';
     this.smashBtn = ui.querySelector('#fbSmash')!;
@@ -519,12 +520,12 @@ export class FoosballGame implements GameModule {
     if (this.smashBtn) {
       const cd = this.smashCd[0];
       this.smashBtn.style.opacity = cd > 0 ? '0.5' : '1';
-      this.smashBtn.innerHTML = cd > 0 ? `⚡<br>${Math.ceil(cd)}s` : '⚡<br>SMASH';
+      this.smashBtn.innerHTML = cd > 0 ? `⚡<br>${Math.ceil(cd)}s` : `⚡<br>${tr('SMASH')}`;
     }
     if (this.widenBtn) {
       const cd = this.widenCd[0];
       this.widenBtn.style.opacity = cd > 0 ? '0.5' : '1';
-      this.widenBtn.innerHTML = cd > 0 ? `🥅<br>${Math.ceil(cd)}s` : '🥅<br>WIDEN';
+      this.widenBtn.innerHTML = cd > 0 ? `🥅<br>${Math.ceil(cd)}s` : `🥅<br>${tr('WIDEN')}`;
     }
   }
 
