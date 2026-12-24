@@ -28,6 +28,12 @@ const WIDEN_TIME = 3.5;       // how long it stays open
 const WIDEN_MUL = 1.8;        // how much wider
 const MATCH_SECS = 60;        // 1-minute match
 
+// Bot footspeed against a player's: BOT_SPEED + cap x BOT_SPEED_CAP (80 / 87 /
+// 94 / 100 %; it was 73 / 78 / 84 / 88 %, and a player who simply chased the
+// ball won every match).
+const BOT_SPEED = 0.58;
+const BOT_SPEED_CAP = 0.44;
+
 export class FoosballGame implements GameModule {
   readonly stickMode = 'float' as const;
   title = 'Foot Brawl';
@@ -417,7 +423,7 @@ export class FoosballGame implements GameModule {
     const target = lead + err;
     const onMySide = this.teamOf(p) === 0 ? this.bx < 4 : this.bx > -4;
     // Bots move a bit slower than you, so you can out-slide them and score.
-    const spd = MOVE_SPEED * (onMySide ? 0.9 : 0.6) * (0.55 + this.ctx.diff.cap * 0.35);
+    const spd = MOVE_SPEED * (onMySide ? 0.95 : 0.7) * (BOT_SPEED + this.ctx.diff.cap * BOT_SPEED_CAP);
     const dz = target - p.z;
     p.z += Math.max(-spd * dt, Math.min(spd * dt, dz));
     p.vz = Math.sign(dz) * Math.min(Math.abs(dz) / dt, spd); p.vx = 0;

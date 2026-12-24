@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { GameModule, MatchContext } from '../context';
 import { HITBOX_RADIUS } from '../player';
-import { setupRoster, localMove, botMove, collidePlayers, tickRoster, localJump, rankBy } from '../freeroam';
+import { setupRoster, localMove, botMove, botStick, collidePlayers, tickRoster, localJump, rankBy } from '../freeroam';
 import { matchTime } from '../../core/tuning';
 import { SFX } from '../../core/audio';
 import { setScore } from '../../ui/hud';
@@ -19,6 +19,12 @@ interface Target {
   life: number;
   rise: number;
 }
+
+const BOT_PACE_BASE = 0.62;
+const BOT_PACE_CAP = 0.42;
+// Share of the usual bot think time between looks for a new target.
+const BOT_THINK = 0.6;
+const BOT_SMASH_MIN = 2;
 
 export class MashGame implements GameModule {
   readonly stickMode = 'float' as const;
@@ -141,11 +147,16 @@ export class MashGame implements GameModule {
     }
 
     localMove(ctx, dt);
+    // First to the target scores, so bot running pace is set against the
+    // player's (83 / 90 / 96 / 100 % by difficulty) instead of the generic bot
+    // stick, which left bots 26-35 % slower than anyone holding the stick over.
+    const stick = botStick(ctx);
+    const botPace = Math.min(1, BOT_PACE_BASE + ctx.diff.cap * BOT_PACE_CAP) * (stick > 0.9 ? 1 : 1.15) / stick;
     for (const p of ctx.players.slice(1)) {
       const pi = ctx.players.indexOf(p);
       p.retarget -= dt;
       if (p.retarget <= 0) {
-        p.retarget = ctx.diff.lapse + Math.random() * ctx.diff.lapse;
+        p.retarget = (ctx.diff.lapse + Math.random() * ctx.diff.lapse) * BOT_THINK;
         let best: Target | null = null, bd = 1e9;
         for (const g of this.targets) {
           if (g.rise < 0.4) continue;
@@ -155,9 +166,13 @@ export class MashGame implements GameModule {
         }
         p.tx = best ? best.x : 0;
         p.tz = best ? best.z : 0;
-        if (ctx.diff.cap > 0.55 && p.cd <= 0 && Math.random() < 0.12) this.smash(pi);
+        // Shockwave: used when it pays (BOT_SMASH_MIN targets in reach), on every
+        // difficulty. (It was a 12 % roll with nothing in reach needed, and
+        // easy bots never used it at all.)
+        if (p.cd <= 0 && Math.random() < 0.15 + ctx.diff.cap * 0.5 &&
+            this.targets.filter((g) => g.rise >= 0.4 && Math.hypot(g.x - p.x, g.z - p.z) < 15).length >= BOT_SMASH_MIN) this.smash(pi);
       }
-      botMove(ctx, p, p.tx, p.tz, dt);
+      botMove(ctx, p, p.tx, p.tz, dt, { speedMul: botPace });
     }
     collidePlayers(ctx);
 

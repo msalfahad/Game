@@ -10,7 +10,10 @@ import { guardedInterval, tieOrder } from './guard.js';
 
 const HALF = 14.4; // ASBASE 30 * 0.48, matching the client rink
 const HITBOX = 3.0;
-const DURATION = 120;
+const DURATION = 75; // KEEP IN SYNC with HOCKEY_TIME in src/game/games/hockey.ts
+// Bot goalkeeping at the client's normal difficulty (see hockey.ts): think
+// time, how much of the puck's path is anticipated, paddle speed share.
+const BOT_THINK = 0.6, BOT_READ = 0.05 + 0.66 * 0.8, BOT_SLIDE = 0.34 + 0.66 * 0.56;
 const SIDES = ['bottom', 'top', 'left', 'right'] as const;
 type Side = (typeof SIDES)[number];
 
@@ -187,7 +190,7 @@ export class HockeySim {
   private botThink(p: HPlayer, dt: number) {
     p.retarget -= dt;
     if (p.retarget <= 0) {
-      p.retarget = 0.35 + Math.random() * 0.35;
+      p.retarget = (0.38 + Math.random() * 0.38) * BOT_THINK;
       let target: Ball | null = null;
       let best = 1e9;
       for (const b of this.balls) {
@@ -200,13 +203,21 @@ export class HockeySim {
       }
       let w = 0.5;
       if (target) {
-        const tp = p.side === 'top' || p.side === 'bottom' ? target.x : target.z;
+        // Anticipate where the puck will cross this wall (one bounce allowed)
+        // instead of chasing where it is now — mirrors client hockey.ts.
+        const horiz = p.side === 'top' || p.side === 'bottom';
+        const now = horiz ? target.x : target.z;
+        let hit = now + (horiz ? target.vx : target.vz) * best;
+        const m = HALF - 1;
+        if (hit > m) hit = 2 * m - hit; else if (hit < -m) hit = -2 * m - hit;
+        hit = Math.max(-m, Math.min(m, hit));
+        const tp = now + (hit - now) * BOT_READ;
         const err = 0.15 / accuracyMult(p.hero);
         w = (tp / HALF + 1) / 2 + (Math.random() - 0.5) * err;
       }
       p.want = w;
     }
-    const v = this.paddleSpeed(p) * 0.66 * (1 / TICK_RATE) * TICK_RATE * dt;
+    const v = this.paddleSpeed(p) * BOT_SLIDE * dt;
     if (Math.abs(p.want - p.pos) > 0.008) p.pos += Math.sign(p.want - p.pos) * Math.min(v, Math.abs(p.want - p.pos));
   }
 

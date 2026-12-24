@@ -34,9 +34,13 @@ const GRAB_R = 2.8;
 const HIT_R = HITBOX_RADIUS + 0.9;
 const CATCH_R = HITBOX_RADIUS + 1.9;
 const CATCH_PROMPT_R = 11;         // how close an incoming ball lights up CATCH
-const BALL_N = 34, BALL_P = 52;    // normal / power throw speed
-const INVULN = 1.4, STUN = 0.5;
+const BALL_N = 28, BALL_P = 44;    // normal / power throw speed (34 / 52 left no time to dodge: 9 s matches)
+const INVULN = 2.4, STUN = 0.5;
 const CATCH_WINDOW = 0.42;
+// A bot holding a ball waits this long (plus 0-1.2 s) between throws.
+const BOT_THROW_BEAT = 1.1;
+// Share of bot throws aimed at the further rival instead of the nearest.
+const BOT_OTHER_TARGET = 0.3;
 const BALL_Y = 1.5;
 
 export class DodgeBrawlGame implements GameModule {
@@ -161,7 +165,14 @@ export class DodgeBrawlGame implements GameModule {
   private doThrow(p: Player, power: boolean) {
     const b = this.heldBall(p.index);
     if (!b || p.dead || this.finished) return;
-    const tgt = this.nearestEnemy(p);
+    let tgt = this.nearestEnemy(p);
+    if (!p.you) {
+      // Bots mostly throw at the nearest rival, but not always: the nearest
+      // was always the one at the line, so a player who stood at the back of
+      // the court was never thrown at.
+      const foes = this.ctx.players.filter((q) => !q.dead && this.teamOf(q) !== this.teamOf(p));
+      if (foes.length > 1 && tgt && Math.random() < BOT_OTHER_TARGET) tgt = foes.find((q) => q !== tgt) ?? tgt;
+    }
     let dirx: number, dirz: number;
     if (tgt) { const lx = tgt.x + tgt.vx * 0.25, lz = tgt.z + tgt.vz * 0.25; const L = Math.hypot(lx - p.x, lz - p.z) || 1; dirx = (lx - p.x) / L; dirz = (lz - p.z) / L; }
     else { dirx = this.sign(this.teamOf(p) === 0 ? 1 : 0); dirz = 0; } // toward enemy half
@@ -418,7 +429,7 @@ export class DodgeBrawlGame implements GameModule {
         if (foe) { p.tx = p.x + (Math.random() - 0.5) * 6; p.tz = foe.z + (Math.random() - 0.5) * 6; }
       }
       if (this.botAct[i] <= 0) {
-        this.botAct[i] = 0.6 + Math.random() * 0.9;
+        this.botAct[i] = BOT_THROW_BEAT + Math.random() * 1.2;
         // Better bots throw power more and aim truer (handled by lead in doThrow).
         this.doThrow(p, Math.random() < 0.15 + this.ctx.diff.cap * 0.4);
       }
@@ -431,9 +442,13 @@ export class DodgeBrawlGame implements GameModule {
       p.tx = p.x; p.tz = p.z;
     } else if (threat) {
       // Dodge perpendicular to the incoming ball.
+      // Pick a side ONCE per ball and stick to it. (Both signs were re-rolled
+      // every frame, so the bot shuffled on the spot and took the hit.)
       const perp = Math.atan2(threat.vx, threat.vz) + Math.PI / 2;
-      p.tx = p.x + Math.sin(perp) * 6 * (Math.random() < 0.5 ? 1 : -1);
-      p.tz = p.z + Math.cos(perp) * 6 * (Math.random() < 0.5 ? 1 : -1);
+      const sides = ((threat as any)._side ??= []) as number[];
+      const side = (sides[i] ??= Math.random() < 0.5 ? 1 : -1);
+      p.tx = p.x + Math.sin(perp) * 6 * side;
+      p.tz = p.z + Math.cos(perp) * 6 * side;
     } else if (p.retarget <= 0) {
       p.retarget = 0.3 + Math.random() * 0.3;
       // Chase the nearest grabbable ball, else hold mid-court ready.
@@ -546,6 +561,9 @@ export class DodgeBrawlGame implements GameModule {
       const won = this.teamOf(p) === winTeam;
       (p as any)._res = won ? `🏆 ${this.hits[p.index]} hits` : (p.dead ? 'OUT' : `${this.hits[p.index]} hits`);
     });
-    ctx.finish(rankBy(ctx, (p) => (this.teamOf(p) === winTeam ? 1e6 : 0) + Math.max(0, p.lives) * 1000 + this.hits[p.index]), sub);
+    // Inside a team the order follows the HITS shown on the result card, then
+    // lives left. (Lives came first, so a teammate who stood at the back and
+    // never threw finished above the one who won the match.)
+    ctx.finish(rankBy(ctx, (p) => (this.teamOf(p) === winTeam ? 1e6 : 0) + this.hits[p.index] * 1000 + Math.max(0, p.lives)), sub);
   }
 }

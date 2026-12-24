@@ -1,3 +1,4 @@
+import { softSpeedLimit } from '../game/physics';
 import * as THREE from 'three';
 import type { Engine } from '../core/engine';
 import type { Input } from '../core/input';
@@ -236,6 +237,7 @@ export class OnlineMatch {
     if (!p || p.dead) return;
     const top = BASE_SPEED * speedMult(p.hero);
     const accel = top * 2.6;
+    const sp0 = Math.hypot(p.vx, p.vz);
     if (p.freezeT <= 0) {
       p.vx += this.ax * accel * dt;
       p.vz += this.ay * accel * dt;
@@ -243,10 +245,12 @@ export class OnlineMatch {
     const retain = Math.pow(0.02, dt);
     p.vx *= retain;
     p.vz *= retain;
+    // Soft speed limit — KEEP IN SYNC with physics.ts softSpeedLimit + server sim.ts.
+    const lim = softSpeedLimit(top, sp0, dt);
     const sp = Math.hypot(p.vx, p.vz);
-    if (sp > top) {
-      p.vx *= top / sp;
-      p.vz *= top / sp;
+    if (sp > lim) {
+      p.vx *= lim / sp;
+      p.vz *= lim / sp;
     }
     p.x += p.vx * dt;
     p.z += p.vz * dt;

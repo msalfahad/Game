@@ -24,6 +24,18 @@ interface Puck {
   m: THREE.Mesh;
 }
 
+// Clock (s). A match also ends when the player or all three bots are out.
+const HOCKEY_TIME = 75;
+// Bot goalkeeping. THINK: share of the usual bot think time between looks.
+// READ: how much of the puck's path to the wall the bot anticipates (0 = chase
+// where it is now, 1 = go where it will arrive): 45 / 58 / 71 / 81 %.
+// SLIDE: paddle speed against the player's own: 62 / 71 / 80 / 87 %.
+const BOT_THINK = 0.6;
+const BOT_READ = 0.05;
+const BOT_READ_CAP = 0.8;
+const BOT_SLIDE = 0.34;
+const BOT_SLIDE_CAP = 0.56;
+
 export class HockeyGame implements GameModule {
   title = 'Ice Hockey Brawl';
   readonly objective = 'Guard your wall · 10 pts each · 0 = OUT';
@@ -39,7 +51,7 @@ export class HockeyGame implements GameModule {
     this.ctx = ctx;
     this.title = ctx.game.name;
     this.half = ctx.halfSize;
-    this.duration = this.timeLeft = matchTime(120);
+    this.duration = this.timeLeft = matchTime(HOCKEY_TIME);
     this.finished = false;
     this.balls = [];
     for (const p of ctx.players) {
@@ -137,6 +149,7 @@ export class HockeyGame implements GameModule {
     this.ctx.fx.banner(p.you ? 'YOU GOT SCORED ON!' : 'GOAL ON ' + p.hero.name + '!', p.hero.col);
     if (p.pts <= 0) {
       p.dead = true;
+      (p as any)._outAt = this.duration - this.timeLeft;
       p.headEl?.classList.add('dead');
       p.group.visible = false;
       sealStrip(this.deco, p.index);
@@ -151,7 +164,12 @@ export class HockeyGame implements GameModule {
   private doFinish() {
     if (this.finished) return;
     this.finished = true;
-    const ranked = [...this.ctx.players].sort((a, b) => b.pts - a.pts);
+    // Level on points: whoever was knocked out later is ahead, and a coin
+    // splits the rest (seat order used to, so the player won every tie).
+    const coin = this.ctx.players.map(() => Math.random());
+    const outAt = (p: Player) => (p.dead ? ((p as any)._outAt ?? 0) : 1e9);
+    const ranked = [...this.ctx.players].sort((a, b) =>
+      b.pts - a.pts || outAt(b) - outAt(a) || coin[b.index] - coin[a.index]);
     this.ctx.players.forEach((p) => ((p as any)._res = Math.max(p.pts, 0) + ' pts' + (p.dead ? ' · OUT' : '')));
     this.ctx.finish(ranked, 'Highest points wins.');
   }
@@ -203,7 +221,7 @@ export class HockeyGame implements GameModule {
       if (p.freezeT > 0) { p.freezeT = Math.max(0, p.freezeT - dt); continue; }
       p.retarget -= dt;
       if (p.retarget <= 0) {
-        p.retarget = D.lapse + Math.random() * D.lapse;
+        p.retarget = (D.lapse + Math.random() * D.lapse) * BOT_THINK;
         let target: Puck | null = null;
         let best = 1e9;
         for (const b of this.balls) {
@@ -216,14 +234,25 @@ export class HockeyGame implements GameModule {
         }
         let w = 0.5;
         if (target) {
-          const tp = p.side === 'top' || p.side === 'bottom' ? target.x : target.z;
+          // Where the puck is now, and where it will cross this bot's wall
+          // (one bounce off the side boards allowed). A bot reads BOT_READ +
+          // cap x BOT_READ_CAP of the way from the first to the second. Bots
+          // used to chase the puck's current position only, so a paddle that
+          // never moved from the middle out-scored all three of them.
+          const horiz = p.side === 'top' || p.side === 'bottom';
+          const now = horiz ? target.x : target.z;
+          let hit = now + (horiz ? target.vx : target.vz) * best;
+          const m = this.half - 1;
+          if (hit > m) hit = 2 * m - hit; else if (hit < -m) hit = -2 * m - hit;
+          hit = Math.max(-m, Math.min(m, hit));
+          const tp = now + (hit - now) * Math.min(1, BOT_READ + D.cap * BOT_READ_CAP);
           // Accuracy tightens the aim error.
           const err = D.err / accuracyMult(p.hero);
           w = (tp / this.half + 1) / 2 + (Math.random() - 0.5) * err;
         }
         p.want = w;
       }
-      const v = this.paddleSpeed(p) * D.cap * dt;
+      const v = this.paddleSpeed(p) * Math.min(1, BOT_SLIDE + D.cap * BOT_SLIDE_CAP) * dt;
       if (Math.abs(p.want - p.pos) > 0.008) p.pos += Math.sign(p.want - p.pos) * Math.min(v, Math.abs(p.want - p.pos));
       const R = HITBOX_RADIUS / this.half / 2 + 0.02;
       p.pos = Math.max(R, Math.min(1 - R, p.pos));

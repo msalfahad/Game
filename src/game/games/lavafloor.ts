@@ -13,7 +13,7 @@ import { markDead } from '../../ui/hud';
 // clear the growing gaps. Fall in the lava and you're out — last one standing
 // wins. Speed pickups appear on the tiles at random (max 2 out at once).
 
-const N = 11;                // grid size (121 tiles: 81 were eaten in ~15 s by four players)
+const N = 14;                // grid size (196 tiles: four players eat about 5 a second, so 121 lasted ~24 s)
 const BREAK_TIME = 1.0;      // tile drops 1s after it's stepped on
 const LEAP_TIME = 0.42;      // double-jump forward-leap duration
 const TILE_TOP = 0;          // tile surface height

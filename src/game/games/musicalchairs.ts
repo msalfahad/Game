@@ -25,6 +25,22 @@ const CHAIR_R = 8.5;   // radius of the chair ring
 const WALK_R = 14;     // radius of the walk circle (outside the chairs)
 const SEAT_Y = 2.4;
 const SIT_WINDOW = 3.0;
+// Length of each song (s): SONG_MIN to SONG_MIN + SONG_SPREAD. Three rounds of
+// 4-9 s were a 23 s match; the walk (run taps, boxes, the HIT power) had no
+// time to matter.
+const SONG_MIN = 12;
+const SONG_SPREAD = 7;
+// Bot reaction when the music stops: BOT_REACT + lapse x 0.6, plus a random
+// 0 to 0.5 + lapse x 1.4 s. Easy 0.5-1.8 s, normal 0.4-1.4 s, hard 0.25-1.0 s,
+// expert 0.2-0.8 s. (It was 0.25-1.35 s at every difficulty.)
+const BOT_REACT = 0.15;
+// Power boxes: first one after BOX_FIRST..+4 s of a song, then every
+// BOX_NEXT..+4 s; BOX_STUN_SHARE of them are stun boxes, the rest stop the
+// music. (3-5 s, 4-7 s and 55 %: a stop box ended most songs after ~7 s, which
+// is what really made matches 23 s long.)
+const BOX_FIRST = 7;
+const BOX_NEXT = 6;
+const BOX_STUN_SHARE = 0.7;
 const ROUND_CAP = 20;
 
 const WALK_OMEGA = 0.55;  // base clockwise march (rad/s)
@@ -111,9 +127,9 @@ export class MusicalChairsGame implements GameModule {
     this.resolved = false;
     this.roundT = ROUND_CAP;
     this.musicOnT = 0;
-    this.musicStopAt = 4 + Math.random() * 5; // random, unannounced cut-out (snappy rounds)
+    this.musicStopAt = SONG_MIN + Math.random() * SONG_SPREAD; // random, unannounced cut-out
     this.clearBoxes();
-    this.boxT = 3 + Math.random() * 2;
+    this.boxT = BOX_FIRST + Math.random() * 4;
 
     // Space the survivors evenly around the walk ring, all facing clockwise.
     alive.forEach((p, i) => {
@@ -143,8 +159,9 @@ export class MusicalChairsGame implements GameModule {
     this.sitTextEl.style.opacity = '1';
     // Bot reaction times — snappy so they dash to a seat quickly (no dawdling),
     // still staggered so one is left standing. Fallen bots are a touch slower.
+    const D = this.ctx.diff;
     this.botReact = this.ctx.players.map((p, i) =>
-      i === 0 ? Infinity : 0.25 + Math.random() * 1.1 + (p.fallen ? 0.8 : 0));
+      i === 0 ? Infinity : BOT_REACT + D.lapse * 0.6 + Math.random() * (0.5 + D.lapse * 1.4) + (p.fallen ? 0.8 : 0));
     this.ctx.fx.banner('SIT!', '#FF4D4D');
     this.ctx.fx.shake(1.5);
     this.updateButtons();
@@ -245,7 +262,7 @@ export class MusicalChairsGame implements GameModule {
   }
 
   private spawnBox() {
-    const kind: Box['kind'] = Math.random() < 0.55 ? 'stun' : 'stop';
+    const kind: Box['kind'] = Math.random() < BOX_STUN_SHARE ? 'stun' : 'stop';
     const a = Math.random() * Math.PI * 2;
     // ON the walk ring so players pick it up as they march past.
     const x = Math.cos(a) * WALK_R, z = Math.sin(a) * WALK_R;
@@ -354,7 +371,7 @@ export class MusicalChairsGame implements GameModule {
 
     // Secret-weapon spawns on the ring + pickups.
     this.boxT -= dt;
-    if (this.boxT <= 0 && this.boxes.length < 2) { this.boxT = 4 + Math.random() * 3; this.spawnBox(); }
+    if (this.boxT <= 0 && this.boxes.length < 2) { this.boxT = BOX_NEXT + Math.random() * 4; this.spawnBox(); }
     this.checkBoxPickups();
 
     // The song cuts out at its random moment, or the round safety-caps out.

@@ -13,6 +13,16 @@ const JUMP_V = 22;
 const GRAVITY = 60;
 const DASH_V = 42;
 const DASH_CD = 2; // seconds (SPEC section 4)
+// Knock-back. A shove, boulder, blast or ultimate adds an impulse on top of the
+// walking speed. The speed limit used to be a hard clamp, so a 34 u/s shove was
+// cut to walking pace one frame later and nobody could ever be knocked off a
+// ring. Now only the player's OWN input is held to the limit: speed above it
+// (which can only come from an outside impulse) bleeds off at KNOCK_BLEED per
+// second and may never exceed KNOCK_TOP (an absolute speed, so a knock is just
+// as strong on the slow climbing slopes as on a flat arena).
+// KEEP IN SYNC with server/src/freesim.ts, sim.ts and the two online predictors.
+export const KNOCK_BLEED = 3;
+export const KNOCK_TOP = 40;
 
 export interface MoveOpts {
   halfSize: number;
@@ -37,6 +47,8 @@ export function moveFreeRoam(
     BASE_SPEED * speedMult(p.hero) * (opts.sprint ? SPRINT : 1) *
     (p.speedT > 0 ? 1.35 : 1) * (p.shoesT > 0 ? 2 : 1) * TUNING.speedScale * (opts.speedMul ?? 1);
   const accel = topSpeed * 2.6 * surf.accel;
+  // Speed carried in from outside this step (walking + any knock-back impulse).
+  const sp0 = Math.hypot(p.vx, p.vz);
 
   // Direct acceleration from intent (frozen players get no control).
   if (p.freezeT <= 0) {
@@ -62,10 +74,11 @@ export function moveFreeRoam(
 
   // Clamp horizontal speed (higher ceiling while diving for a committed lunge).
   const cap = topSpeed * (p.diveT > 0 ? 1.7 : 1);
+  const lim = softSpeedLimit(cap, sp0, dt);
   const sp = Math.hypot(p.vx, p.vz);
-  if (sp > cap) {
-    p.vx *= cap / sp;
-    p.vz *= cap / sp;
+  if (sp > lim) {
+    p.vx *= lim / sp;
+    p.vz *= lim / sp;
   }
 
   // Integrate plane.
@@ -94,6 +107,18 @@ export function moveFreeRoam(
   if (p.dashCd > 0) p.dashCd = Math.max(0, p.dashCd - dt);
 
   if (!opts.noClamp) clampToArena(p, opts.halfSize);
+}
+
+/**
+ * Speed limit for this step. `cap` is the walking limit; `sp0` is the speed the
+ * player carried into the step. Below the cap nothing changes. Above it (a
+ * knock-back) the excess is kept and bled off, so the shove is felt for a few
+ * body lengths instead of one frame.
+ */
+export function softSpeedLimit(cap: number, sp0: number, dt: number): number {
+  if (sp0 <= cap) return cap;
+  const excess = (Math.min(sp0, Math.max(cap * 1.2, KNOCK_TOP)) - cap) * Math.max(0, 1 - KNOCK_BLEED * dt);
+  return cap + excess;
 }
 
 export function clampToArena(p: Player, halfSize: number) {

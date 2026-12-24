@@ -20,13 +20,23 @@ export const CLIMB_L = 62; // slope half-length — a proper mountain to climb
 // the ice by just holding UP (a 60 s clock); the ice run is slowed the most
 // because ice lets you reach full speed, the gritty volcano slope already costs
 // a third of it.
-const CLIMB_PACE = 0.5;
-const VOLCANO_PACE = 0.6;
+const CLIMB_PACE = 0.3;
+const VOLCANO_PACE = 0.56;
+// Clock. 60 s was shorter than a clean climb once boulders really knock you
+// back, so most matches ended on "highest climber" instead of at the summit.
+const CLIMB_TIME = 75;
+// Speed a hit throws you back DOWN the slope (units/s; it bleeds off in about a
+// body length or two — see physics.ts). The volcano is gritty and its guardian
+// adds fireballs, so each single knock there is gentler than on the ice.
+const ROCK_KNOCK_ICE = 15;
+const ROCK_KNOCK_VOLCANO = 26;
+const FIRE_KNOCK = 20;
+const FIRE_KNOCK_BIG = 32;
 // Seconds a boulder leaves you dazed. On the volcano's gritty slope 0.35 s
 // barely cost a step; on the ice you also slide back down while dazed, so the
 // short daze is already a real setback there.
-const ROCK_STUN_ICE = 0.35;
-const ROCK_STUN_VOLCANO = 0.55;
+const ROCK_STUN_ICE = 0.4;
+const ROCK_STUN_VOLCANO = 0.6;
 
 interface Rock { m: THREE.Mesh; x: number; z: number; vz: number; vx: number; }
 interface FreezeBox { m: THREE.Group; x: number; z: number; }
@@ -36,8 +46,12 @@ interface LavaBall {
   vx: number; vz: number; vy: number;
   r: number; big: boolean; life: number;
 }
-// Volcano Rush: sideways speed is normal, only the CLIMB is slow.
+// Sideways speed is near normal, only the CLIMB is slow: a boulder you saw
+// coming has to be dodgeable. (The ice slope had no boost at all, so stepping
+// out of a lane took longer than the boulder needed to arrive, and a player
+// who just held UP did as well as one who tried to dodge.)
 const LATERAL_BOOST = 1.45;
+const LATERAL_BOOST_ICE = 1.9;
 
 export class ClimbGame implements GameModule {
   readonly stickMode = 'float' as const;
@@ -62,7 +76,7 @@ export class ClimbGame implements GameModule {
     this.ctx = ctx;
     this.title = ctx.game.name;
     this.finished = false;
-    this.timeLeft = matchTime(60);
+    this.timeLeft = matchTime(CLIMB_TIME);
     this.rocks = [];
     this.rockT = 1;
     this.box = null;
@@ -237,7 +251,7 @@ export class ClimbGame implements GameModule {
           // STUN + knocked back down — big balls hit much harder.
           p.freezeT = Math.max(p.freezeT, b.big ? 1.4 : 0.8);
           p.flinchT = 0.6;
-          p.vz += b.big ? 44 : 26;
+          p.vz += b.big ? FIRE_KNOCK_BIG : FIRE_KNOCK;
           p.vx += Math.sign(p.x - b.x) * (b.big ? 16 : 8);
           SFX.hit();
           ctx.fx.burst(p.x, p.z, '#FF6A2E', b.big ? 22 : 12);
@@ -274,7 +288,7 @@ export class ClimbGame implements GameModule {
     m.position.set(x, 2, -(CLIMB_L + 4));
     this.ctx.scene.add(m);
     // Volcano rocks tumble DIAGONALLY and bounce between the walls.
-    const vx = this.volcano ? (Math.random() < 0.5 ? -1 : 1) * (4 + Math.random() * 6) : 0;
+    const vx = this.volcano ? (Math.random() < 0.5 ? -1 : 1) * (1.5 + Math.random() * 3) : 0;
     this.rocks.push({ m, x, z: -(CLIMB_L + 4), vz: 13 + prog * 7 + Math.random() * 5, vx });
   }
 
@@ -316,12 +330,12 @@ export class ClimbGame implements GameModule {
     this.timeLeft -= dt;
     ctx.setClock(this.timeLeft);
     if (this.timeLeft <= 0) return this.doFinish('Time! Highest climber wins.');
-    const prog = 1 - this.timeLeft / matchTime(60);
+    const prog = 1 - this.timeLeft / matchTime(CLIMB_TIME);
 
     // Boulders from the top.
     this.rockT -= dt;
     if (this.rockT <= 0) {
-      this.rockT = Math.max(this.volcano ? 0.8 : 0.5, (this.volcano ? 1.4 : 1.2) - prog * 0.5);
+      this.rockT = Math.max(this.volcano ? 0.85 : 0.75, (this.volcano ? 1.45 : 1.4) - prog * 0.6);
       this.spawnRock(prog);
     }
     this.rocks = this.rocks.filter((r) => {
@@ -343,7 +357,7 @@ export class ClimbGame implements GameModule {
         if (Math.hypot(p.x - r.x, p.z - r.z) < HITBOX_RADIUS + 2.2) {
           hitBy[p.index] = true;
           (p as any)._rockCd = performance.now() + 700;
-          p.vz += 30; // knocked DOWN the mountain
+          p.vz += this.volcano ? ROCK_KNOCK_VOLCANO : ROCK_KNOCK_ICE; // knocked DOWN the mountain
           p.freezeT = Math.max(p.freezeT, this.volcano ? ROCK_STUN_VOLCANO : ROCK_STUN_ICE);
           SFX.bump();
           ctx.fx.burst(p.x, p.z, '#9DB8CC', 12);
@@ -384,7 +398,8 @@ export class ClimbGame implements GameModule {
     }
 
     // Volcano: sideways speed normal, only the climb itself is slow.
-    const preX = this.volcano ? ctx.players.map((p) => p.x) : null;
+    const preX = ctx.players.map((p) => p.x);
+    const lateral = this.volcano ? LATERAL_BOOST : LATERAL_BOOST_ICE;
     const pace = this.volcano ? VOLCANO_PACE : CLIMB_PACE;
     localMove(ctx, dt, { speedMul: pace });
     // This is a foot race, so a bot's climbing pace is set against the human's
@@ -405,7 +420,7 @@ export class ClimbGame implements GameModule {
         // time — on the ice a late swerve only bleeds climbing speed. Bots used
         // to weave at every boulder within 5 units, ignored fireballs entirely,
         // and lost more height than the knocks cost.
-        const reachRate = this.volcano ? 9 : 5; // sideways ground covered per second
+        const reachRate = this.volcano ? 9 : 7; // sideways ground covered per second
         const rw = CLIMB_W - 1.5;
         let dodge = 0, soonest = Infinity;
         const consider = (x: number, z: number, vx: number, vz: number, rad: number, t0: number) => {
@@ -437,7 +452,7 @@ export class ClimbGame implements GameModule {
             consider(fb.x + fb.vx * tl, fb.z + fb.vz * tl, 0, 9 + (fb.big ? 3 : 0), rad, tl);
           } else consider(fb.x, fb.z, fb.vx, fb.vz, rad, 0);
         }
-        p.tx = Math.max(-CLIMB_W + 2, Math.min(CLIMB_W - 2, p.x + dodge * 1.6 + (Math.random() - 0.5) * ctx.diff.err * 8));
+        p.tx = Math.max(-CLIMB_W + 2, Math.min(CLIMB_W - 2, p.x + dodge * 1.6 + (Math.random() - 0.5) * ctx.diff.err * (this.volcano ? 8 : 3)));
         p.tz = p.z - 12;
         if (dodge !== 0) {
           // Commit to the sidestep (mostly sideways, a little up) and look again soon.
@@ -453,7 +468,7 @@ export class ClimbGame implements GameModule {
       }
       botMove(ctx, p, p.tx, p.tz, dt, { speedMul: botPace });
     }
-    if (preX) ctx.players.forEach((p, i) => (p.x = preX[i] + (p.x - preX[i]) * LATERAL_BOOST));
+    ctx.players.forEach((p, i) => (p.x = preX[i] + (p.x - preX[i]) * lateral));
     collidePlayers(ctx);
     if (this.volcano) this.tickVolcano(dt, elapsed);
 

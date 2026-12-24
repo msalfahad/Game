@@ -26,6 +26,14 @@ interface Pad { x: number; z: number; idx: number; }
 
 const CRUISE = 10;
 const BOOST = 17;
+// Share of its speed a boat KEEPS per second while it scrapes a bank: it all
+// but stops, so steering matters. (Written as x0.86 per FRAME before, which
+// gave a different penalty at every frame rate; this is the 60 fps value.)
+const BANK_KEEP = 0.00012;
+// Bots hold the SPEED button this share of the time: 60 / 68 / 76 / 83 %
+// (it was 70 % at every difficulty, re-rolled every frame).
+const BOT_BOOST = 0.35;
+const BOT_BOOST_CAP = 0.5;
 const ACCEL = 2.2;
 const TURN = 2.0;
 const BOAT_R = 2.6;
@@ -735,7 +743,7 @@ export class BoatGame implements GameModule {
       if (i === 0) steer = -this.ctx.input.ax;
       else steer = this.botSteer(p);
       this.head[i] += steer * TURN * dt;
-      const wantBoost = i === 0 ? this.boosting : Math.random() < 0.7;
+      const wantBoost = i === 0 ? this.boosting : this.botBoost(i, dt);
       const cur = this.currentAt(this.idx[i] / (this.N - 1));
       let target = (wantBoost ? BOOST : CRUISE) * this.cruiseMul[i] * cur;
       if (p.speedT > 0) target *= 1.6;
@@ -761,11 +769,23 @@ export class BoatGame implements GameModule {
     if (dist > lim && dist > 0.001) {
       p.x = c.x + (dx / dist) * lim;
       p.z = c.z + (dz / dist) * lim;
-      this.speed[i] *= 0.86;
+      this.speed[i] *= Math.pow(BANK_KEEP, dt); // scraping the bank
       if (p.you && this.speed[i] > 6) SFX.bump();
     }
 
     if (best >= this.N - 6) this.crossFinish(p);
+  }
+
+  private botBoostT: number[] = [];
+  private botBoostOn: boolean[] = [];
+  /** Bots hold SPEED in bursts of 0.4-1 s. */
+  private botBoost(i: number, dt: number): boolean {
+    this.botBoostT[i] = (this.botBoostT[i] ?? 0) - dt;
+    if (this.botBoostT[i] <= 0) {
+      this.botBoostT[i] = 0.4 + Math.random() * 0.6;
+      this.botBoostOn[i] = Math.random() < BOT_BOOST + this.ctx.diff.cap * BOT_BOOST_CAP;
+    }
+    return !!this.botBoostOn[i];
   }
 
   private botSteer(p: Player): number {

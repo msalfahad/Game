@@ -13,6 +13,15 @@ import { setScore, markDead } from '../../ui/hud';
 // Tree Top Tumble, Cactus Chaos, Gear Bash). Edge mods: a cactus ring that
 // bounces and stings, or rotating gear arms that sweep players toward the rim.
 
+// Clock (s). The ring reaches its smallest size when it runs out.
+const PUSHOUT_TIME = 75;
+// Bots turn back for the middle once they are this far out (share of the ring).
+const BOT_RECENTRE = 0.78;
+// Gear Bash: a spinning bar carries you at this many times its own speed at
+// your distance from the hub (never slower than GEAR_MIN).
+const GEAR_CARRY = 1.1;
+const GEAR_MIN = 12;
+
 export class PushoutGame implements GameModule {
   readonly stickMode = 'float' as const;
   title = 'Pushout';
@@ -25,6 +34,7 @@ export class PushoutGame implements GameModule {
   private cacti: THREE.Mesh[] = [];
   private gears: THREE.Mesh[] = [];
   private gearAngle = 0;
+  private gearSpin = 0.6; // rad/s
   private powerups!: Powerups;
   private finished = false;
 
@@ -32,7 +42,7 @@ export class PushoutGame implements GameModule {
     this.ctx = ctx;
     this.title = ctx.game.name;
     this.finished = false;
-    this.duration = this.timeLeft = matchTime(90);
+    this.duration = this.timeLeft = matchTime(PUSHOUT_TIME);
     this.ringR = ctx.halfSize;
     this.cacti = [];
     this.gears = [];
@@ -108,13 +118,28 @@ export class PushoutGame implements GameModule {
       if (p.retarget <= 0) {
         p.retarget = ctx.diff.lapse + Math.random() * ctx.diff.lapse;
         const edgeDist = Math.hypot(p.x, p.z);
-        if (edgeDist > this.ringR * 0.72) {
+        if (edgeDist > this.ringR * BOT_RECENTRE) {
           p.tx = 0; p.tz = 0; // recover toward center
         } else {
-          const foes = ctx.players.filter((q) => q !== p && !q.dead);
-          const t = foes[Math.floor(Math.random() * foes.length)];
-          p.tx = t ? t.x + (Math.random() - 0.5) * ctx.diff.err * 20 : 0;
-          p.tz = t ? t.z + (Math.random() - 0.5) * ctx.diff.err * 20 : 0;
+          // Pick a fight worth having: usually the rival who is nearest the rim
+          // and close by, and charge them from the INSIDE so the bump sends them
+          // outward. (Bots used to run at a random rival from any side, which
+          // shoved people back to the middle as often as off the ring — three
+          // bots could circle for 90 s without anyone losing a life.) The weaker
+          // the bot, the more often it still just picks someone at random.
+          const foes = ctx.players.filter((q) => q !== p && !q.dead && q.invulnT <= 0);
+          let t = foes[Math.floor(Math.random() * foes.length)];
+          if (t && Math.random() < ctx.diff.cap) {
+            let best = -Infinity;
+            for (const q of foes) {
+              const s = Math.hypot(q.x, q.z) / this.ringR * 1.6 - Math.hypot(q.x - p.x, q.z - p.z) / this.ringR + Math.random() * 0.5;
+              if (s > best) { best = s; t = q; }
+            }
+          }
+          const rq = t ? Math.hypot(t.x, t.z) || 1 : 1;
+          const inside = t ? Math.min(3, rq * 0.5) * ctx.diff.cap : 0;
+          p.tx = t ? t.x - (t.x / rq) * inside + (Math.random() - 0.5) * ctx.diff.err * 20 : 0;
+          p.tz = t ? t.z - (t.z / rq) * inside + (Math.random() - 0.5) * ctx.diff.err * 20 : 0;
         }
       }
       botMove(ctx, p, p.tx, p.tz, dt, { noClamp: true });
@@ -151,7 +176,8 @@ export class PushoutGame implements GameModule {
 
     // Gear arms rotate around the center and sweep players outward.
     if (this.gears.length) {
-      this.gearAngle += dt * (0.6 + (1 - this.timeLeft / this.duration) * 0.5);
+      this.gearSpin = 0.6 + (1 - this.timeLeft / this.duration) * 0.5;
+      this.gearAngle += dt * this.gearSpin;
       this.gears.forEach((bar, i) => {
         const a = this.gearAngle + i * Math.PI;
         const mid = this.ringR * 0.48;
@@ -172,8 +198,16 @@ export class PushoutGame implements GameModule {
           if (perp < 2.6) {
             // Push perpendicular to the bar, in its sweep direction.
             const sweepX = -Math.sin(a), sweepZ = Math.cos(a);
-            p.vx += sweepX * 40 * dt * 10;
-            p.vz += sweepZ * 40 * dt * 10;
+            // The bar sweeps you along at a bit more than its own speed. This
+            // used to add 400 u/s² for every frame of contact and rely on the
+            // speed limit to throw the surplus away.
+            const want = Math.max(GEAR_MIN, this.gearSpin * r * GEAR_CARRY);
+            const along = p.vx * sweepX + p.vz * sweepZ;
+            if (along < want) {
+              const add = Math.min(want - along, 400 * dt);
+              p.vx += sweepX * add;
+              p.vz += sweepZ * add;
+            }
           }
         }
       });

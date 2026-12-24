@@ -15,9 +15,9 @@ import { setScore } from '../../ui/hud';
 
 interface Croc { g: THREE.Group; x: number; z: number; biteCd: number; stunT: number; }
 
-const STROKE_THRUST = 3.6;   // forward speed added per paddle stroke
-const MAX_SPEED = 21;
-const DRAG = 1.15;           // speed bleeds off when you stop paddling
+const STROKE_THRUST = 2.3;   // forward speed added per paddle stroke
+const MAX_SPEED = 12; // 21 got a steady paddler to the flag in 19 s of a 50 s clock
+const DRAG = 1.5;            // speed bleeds off when you stop paddling
 const STROKE_TURN = 0.3;     // yaw added by a one-sided stroke
 const HOLD_INTERVAL = 0.24;  // auto-stroke cadence while a paddle is held
 const HALF_W = 12;
@@ -25,6 +25,8 @@ const RAFT_R = 3.8;
 const CROC_SPEED = 10;       // slow & easy
 const FALL_DUR = 1.4;
 const DROP = 7;
+// Clock (s). The run takes about 45 s of steady paddling.
+const RAFT_TIME = 70;
 
 // Seats: 0,1 FRONT (row +z), 2,3 BACK (row -z).
 const SEATS: [number, number][] = [[-1.3, 1.8], [1.3, 1.8], [-1.3, -1.8], [1.3, -1.8]];
@@ -77,7 +79,7 @@ export class RaftGame implements GameModule {
     this.ctx = ctx;
     this.title = ctx.game.name;
     this.finished = false;
-    this.timeLeft = matchTime(50);
+    this.timeLeft = matchTime(RAFT_TIME);
     this.crocs = []; this.crocT = 4;
     this.frame = 0; this.paddlePower = 100; this.rapidsWarned = false;
     this.fallState = 'none'; this.fallT = 0; this.raftY = 0;

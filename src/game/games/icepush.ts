@@ -17,6 +17,12 @@ import { setScore, markDead } from '../../ui/hud';
 // 3 lives · 2 minutes · last basher standing.
 
 const SEGS = 16; // wall segments around the rim
+// Bots turn for the middle when where they will be in BOT_BRAKE_LOOK seconds
+// is further out than this share of the rink.
+const BOT_SAFE_R = 0.74;
+const BOT_BRAKE_LOOK = 0.8;
+// Clock (s).
+const ICEPUSH_TIME = 90;
 
 interface ThunderBox { m: THREE.Group; x: number; z: number; }
 
@@ -37,7 +43,7 @@ export class IcePushGame implements GameModule {
     this.ctx = ctx;
     this.title = ctx.game.name;
     this.finished = false;
-    this.timeLeft = matchTime(120);
+    this.timeLeft = matchTime(ICEPUSH_TIME);
     this.box = null;
     this.boxT = 10;
     this.walls = [];
@@ -157,14 +163,35 @@ export class IcePushGame implements GameModule {
       p.retarget -= dt;
       if (p.retarget <= 0) {
         p.retarget = ctx.diff.lapse + Math.random() * ctx.diff.lapse;
-        if (this.box) {
+        const R = ctx.halfSize;
+        const r = Math.hypot(p.x, p.z);
+        const outward = r > 0 ? (p.vx * p.x + p.vz * p.z) / r : 0; // speed toward the wall
+        const foes = ctx.players.filter((q) => q !== p && !q.dead && q.invulnT <= 0);
+        if (r + Math.max(0, outward) * BOT_BRAKE_LOOK > R * BOT_SAFE_R && Math.random() < 0.35 + ctx.diff.cap * 0.65) {
+          // Sliding toward the wall: steer back to the middle while there is
+          // still ice left to stop on. Bots never did this, so they skated
+          // through the wall on their own and a player who simply stayed in
+          // the centre out-lasted them.
+          p.tx = 0; p.tz = 0;
+        } else if (this.box && Math.random() < 0.45 + ctx.diff.cap * 0.5) {
           p.tx = this.box.x;
           p.tz = this.box.z;
         } else {
-          const foes = ctx.players.filter((q) => q !== p && !q.dead);
-          const t = foes[Math.floor(Math.random() * foes.length)];
-          p.tx = t ? t.x : 0;
-          p.tz = t ? t.z : 0;
+          // Charge the rival who is easiest to put through the wall: stunned,
+          // near the rim, close by — and come at them from the inside.
+          let t = foes[Math.floor(Math.random() * foes.length)];
+          if (t && Math.random() < ctx.diff.cap) {
+            let best = -Infinity;
+            for (const q of foes) {
+              const sc = Math.hypot(q.x, q.z) / R * 1.6 - Math.hypot(q.x - p.x, q.z - p.z) / R
+                + (q.freezeT > 0.5 ? 1 : 0) + Math.random() * 0.5;
+              if (sc > best) { best = sc; t = q; }
+            }
+          }
+          const rq = t ? Math.hypot(t.x, t.z) || 1 : 1;
+          const inside = t ? Math.min(3, rq * 0.5) * ctx.diff.cap : 0;
+          p.tx = t ? t.x - (t.x / rq) * inside + (Math.random() - 0.5) * ctx.diff.err * 16 : 0;
+          p.tz = t ? t.z - (t.z / rq) * inside + (Math.random() - 0.5) * ctx.diff.err * 16 : 0;
         }
       }
       botMove(ctx, p, p.tx, p.tz, dt, { noClamp: true });
