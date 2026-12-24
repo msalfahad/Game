@@ -72,8 +72,9 @@ or stall the link) — **27 / 27 passed**. Recovery times of the last run:
 | party: friend refreshes → match on screen, same seat | 5.1 s |
 | link dead for good → clean give-up with a message, PLAY ONLINE works after | 25.2 s |
 
-An earlier run of the same test under load average 8 gave 2.1 s / 1.9 s /
-1.9 s / 5.9 s / 1.9 s / 7.3 s for the first six rows.
+The table is the run at load average 3. The same test under load 8–9 (the
+last of them on the final build, again 27 / 27) gave 2.1 / 1.9 / 1.9 / 5.9 /
+1.9 / 7.3 s and 0.8 / 1.1 / 3.0 / 5.4 / 2.7 / 8.4 s for the first six rows.
 
 Quick Play can no longer hang: a drop in the queue re-queues after the
 re-connect, and a watchdog repeats the request after 9 s without a start
@@ -140,15 +141,19 @@ short mode with the 4K check — **23 / 23** (run on hockey).
 * Canvas cap: at a 3840x2160 viewport the 3D canvas buffer is 1920x1080 in TV
   mode (3840x2160 without it) and still fills the screen.
 
-## Checks run on the final build
+## Checks run
+
+The final build is commit `ab3cd32` (it adds one field, `gameNum`, to
+`match:start` on top of `c5daf4c`). Marked (f) = run on the final build,
+(c) = run on `c5daf4c`.
 
 | check | result |
 | --- | --- |
-| `node scripts/tv-socket-test.mjs` | **119 passed, 0 failed** (68 from round 1 + 51 new: seat reclaim I/J/N, late join and TV re-attach K, room back to lobby L, ping M) |
-| `node scripts/tv-browser-test.mjs <base> full` | 35 / 35 |
-| `node scripts/tv-browser-test.mjs <base> short` (hockey) | 23 / 23 |
-| `node scripts/reconnect-browser-test.mjs <base>` | 27 / 27 |
-| `node scripts/lag-browser-test.mjs <base> 100` | 11 / 11 (pushout), 11 / 11 (free-roam) |
+| `node scripts/tv-socket-test.mjs` (f) | **119 passed, 0 failed** (68 from round 1 + 51 new: seat reclaim I/J/N, late join and TV re-attach K, room back to lobby L, ping M) |
+| `node scripts/tv-browser-test.mjs <base> full` (c) | 35 / 35 |
+| `node scripts/tv-browser-test.mjs <base> short` on hockey (f) | 23 / 23 |
+| `node scripts/reconnect-browser-test.mjs <base>` (c) and (f) | 27 / 27 both times |
+| `node scripts/lag-browser-test.mjs <base> 100` | 11 / 11 pushout (c); free-roam (f): 10 / 10 + 1 skipped, then 11 / 11 |
 | `QA_BASE=http://localhost:3024/ scripts/qa/all.sh quick` | see below |
 
 QA quick suite, two full runs:
@@ -165,7 +170,7 @@ QA quick suite, two full runs:
   they did happen.
 
 Screenshots of the runs: `/tmp/claude-0/s/691903547355/scratchpad/online/out/`
-(`tv3/` full TV run, `rc2/` reconnect, `tv-hockey/`, `lag1/`).
+(`tv3/` full TV run, `rc2/` and `rc3/` reconnect, `tv-hockey/`, `lag1/`, `lag-free/`).
 
 ## Files outside my assignment that I touched
 
