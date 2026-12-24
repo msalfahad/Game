@@ -23,7 +23,21 @@ interface Box { x: number; z: number; kind: 'shoes' | 'freeze' | 'sling'; group:
 interface Bolt { x: number; z: number; vx: number; vz: number; group: THREE.Group; life: number; target: Player; }
 interface NavNode { x: number; z: number; }
 
-const GUARD_SPEED = 1.4; // guard's flat speed advantage — reels runners in
+const GUARD_SPEED = 1.3; // guard's flat speed advantage — reels runners in
+// The guard sprints to close a big gap (more than 20 / 12 units to the nearest
+// runner), then eases off for the tag.
+const GUARD_SPRINT_FAR = 1.3;
+const GUARD_SPRINT_MID = 1.15;
+// A PLAYER guard runs at this share of guard speed. A bot guard already runs
+// at cap / stick of it (78 % on normal); a player got all of it — twice a
+// runner's pace — and tagged all three bots in 6-9 s. A player guard also gets
+// no automatic sprint: closing the gap is the player's job.
+const GUARD_YOU = 0.67;
+// Head start after GO, and the pause after each tag, before the guard can tag (s).
+const START_GRACE = 3.5;
+const TAG_GRACE = 2.5;
+const RUNNER_PACE = 0.6;
+const RUNNER_PACE_CAP = 0.4;
 const SHOES_SPEED = 1.62; // escaper speed while shod (still beats the guard)
 const CATCH_R = HITBOX_RADIUS * 2 + 3.2; // stick reach
 
@@ -79,7 +93,7 @@ export class ChaseGame implements GameModule {
   private boxT = 3;
   private caughtOrder = 0;
   private guardSlowT = 0;
-  private startGrace = 1.6;
+  private startGrace = START_GRACE;
   private nav: NavNode[] = [];
   private navEdges: number[][] = [];
   private fleeGoalIdx: number[] = []; // per-escaper hideout nav node they're running to
@@ -95,7 +109,7 @@ export class ChaseGame implements GameModule {
     this.boxT = 2 + Math.random() * 3;
     this.caughtOrder = 0;
     this.guardSlowT = 0;
-    this.startGrace = 1.6;
+    this.startGrace = START_GRACE;
     this.guardTarget = null;
     this.guardTargetT = 0;
     this.fleeGoalIdx = [];
@@ -335,9 +349,9 @@ export class ChaseGame implements GameModule {
       if (prey.length) {
         let d = Infinity;
         for (const q of prey) d = Math.min(d, Math.hypot(q.x - p.x, q.z - p.z));
-        boost = d > 20 ? 1.42 : d > 12 ? 1.2 : 1;
+        if (!p.you) boost = d > 20 ? GUARD_SPRINT_FAR : d > 12 ? GUARD_SPRINT_MID : 1;
       }
-      return GUARD_SPEED * boost * (this.guardSlowT > 0 ? 0.5 : 1);
+      return GUARD_SPEED * (p.you ? GUARD_YOU : 1) * boost * (this.guardSlowT > 0 ? 0.5 : 1);
     }
     return p.shoesT > 0 ? SHOES_SPEED : 1;
   }
@@ -409,7 +423,12 @@ export class ChaseGame implements GameModule {
       const [nx, nz] = this.navTo(p, tx, tz);
       p.tx = nx; p.tz = nz;
     }
-    botMove(this.ctx, p, p.tx, p.tz, dt, { noClamp: true, speedMul: this.speedMul(p) });
+    // Bot runners run at RUNNER_PACE + cap x RUNNER_PACE_CAP of a player's
+    // sprint (80 / 87 / 93 / 98 %). Through the generic bot stick they managed
+    // 65-82 %, slower than even a bot guard, so each was run down in seconds.
+    const stick = botStick(this.ctx);
+    const pace = Math.min(1, RUNNER_PACE + this.ctx.diff.cap * RUNNER_PACE_CAP) * (stick > 0.9 ? 1 : 1.15) / stick;
+    botMove(this.ctx, p, p.tx, p.tz, dt, { noClamp: true, speedMul: this.speedMul(p) * pace });
   }
 
   /** Choose an outer-corridor hideout (nav nodes 5–12) for an escaper to run
@@ -559,7 +578,7 @@ export class ChaseGame implements GameModule {
     this.ctx.fx.shake(2);
     this.ctx.fx.banner(p.you ? 'YOU GOT CAUGHT!' : `${p.hero.name} caught!`, '#FF4D4D');
     setObjective(`Escapers left: ${this.aliveEscapers().length}`);
-    this.startGrace = 0.6; // brief beat before the next can be tagged
+    this.startGrace = TAG_GRACE; // a beat before the next can be tagged
   }
 
   // --- crates / walls --------------------------------------------------------
