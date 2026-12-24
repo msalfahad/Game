@@ -26,7 +26,7 @@ for step in "${steps[@]}"; do
   if node "scripts/qa/$s.mjs" "$@" > "$QA_OUT/$s.log" 2>&1; then r=PASS; else r=FAIL; fail=1; fi
   grep -E "^FAIL" "$QA_OUT/$s.log" | head -20
   # Indented detail lines of failing games, new HUD problems and balance information.
-  grep -E "^ +(FRAME BUDGET|PAGE ERROR|HTTP |CONSOLE |REQUEST FAILED|LEFTOVER|NEW  |did not|HARNESS)" "$QA_OUT/$s.log" | head -30
+  grep -E "^ +(FRAME BUDGET|PAGE ERROR|HTTP |CONSOLE |REQUEST FAILED|LEFTOVER|NEW  |SPREAD|did not|HARNESS)" "$QA_OUT/$s.log" | head -30
   grep -E "^\(balance" "$QA_OUT/$s.log"
   echo "$r  $(grep -E "checks passed|games passed|dist/" "$QA_OUT/$s.log" | tail -n 1 | sed -E 's/^(PASS|FAIL) +//')  [$(( $(date +%s) - t0 )) s]"
 done

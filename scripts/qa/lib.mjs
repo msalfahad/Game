@@ -108,6 +108,7 @@ const PROBE_PATCH = () => {
 // a 60 fps match could not run faster than about real time; this one runs a
 // match 5-10x faster. Time flows naturally while the test is not fast-forwarding.
 //   window.__advance(ms)   fire every timer / animation frame due in the next ms
+//   window.__natural=false freeze the natural flow: time then moves only through __advance()
 const FAST_CLOCK = () => {
   const realNow = performance.now.bind(performance);
   window.__realNow ??= realNow;
@@ -154,6 +155,7 @@ const FAST_CLOCK = () => {
     if (busy) return;
     const t = realNow(), d = Math.min(t - last, FRAME + 0.01);
     last = t;
+    if (window.__natural === false) return; // frozen: only __advance() moves time (repeatable runs)
     busy = true;
     const keep = window.__skipDraw;
     if (!window.__naturalDraw) window.__skipDraw = true;
@@ -164,6 +166,7 @@ const FAST_CLOCK = () => {
 // Deterministic Math.random (mulberry32) for tests that compare numbers between runs.
 const SEED_PATCH = (seed) => {
   let a = seed >>> 0;
+  window.__reseed = (n) => { a = n >>> 0; }; // restart the sequence (e.g. before each match)
   Math.random = () => {
     a = (a + 0x6d2b79f5) >>> 0;
     let t = a;
@@ -310,7 +313,9 @@ export function checker(name) {
  *   off      — a control or HUD text that sticks out of the viewport,
  *   overlaps — two controls on top of each other, or HUD text / a control from
  *              one HUD part covering another part (clock over a button, …),
- *   small    — a touch control under 40x40 CSS px (thumbs miss it on a phone).
+ *   small    — a touch control under 40x40 CSS px (thumbs miss it on a phone),
+ *   covered  — (information) a faint hint that lies under a real control,
+ *   sigs     — one stable name per problem, for comparing with a baseline.
  * Transient centre-screen callouts (banner, 3-2-1, the control ribbon, the YOU
  * marker, taunt bubbles) and the stick are not compared with each other.
  */
@@ -330,10 +335,14 @@ export async function hudCheck(page, { minTap = 40 } = {}) {
         const pic = el.tagName === 'IMG' || el.tagName === 'CANVAS' || el.tagName === 'svg';
         if (control || ownText || pic) {
           const r = el.getBoundingClientRect();
+          const short = (el.id || (typeof el.className === 'string' && el.className.split(' ')[0]) || el.tagName).slice(0, 24);
+          let opacity = 1;
+          for (let p = el; p && p !== document.body; p = p.parentElement) opacity *= +getComputedStyle(p).opacity;
           boxes.push({
-            group: group.id || group.className || group.tagName, el,
-            name: (el.id || (typeof el.className === 'string' && el.className) || el.tagName).slice(0, 24) + (el.innerText ? `"${el.innerText.replace(/\s+/g, ' ').slice(0, 14)}"` : ''),
-            control, transient: TRANSIENT.has(group.id), x: r.left, y: r.top, w: r.width, h: r.height,
+            group: group.id || group.className || group.tagName, el, short,
+            name: short + (el.innerText ? `"${el.innerText.replace(/\s+/g, ' ').slice(0, 14)}"` : ''),
+            control, faint: !control && opacity < 0.5,
+            transient: TRANSIENT.has(group.id), x: r.left, y: r.top, w: r.width, h: r.height,
           });
           if (control) return; // a control is one box: its label is part of it
         }
@@ -342,8 +351,8 @@ export async function hudCheck(page, { minTap = 40 } = {}) {
       walk(group);
     }
     const fmt = (b) => `${b.name}[${Math.round(b.x)},${Math.round(b.y)} ${Math.round(b.w)}x${Math.round(b.h)}]`;
-    const off = boxes.filter((b) => !['stickBase', 'stickKnob'].includes(b.group) && (b.x < -1 || b.y < -1 || b.x + b.w > W + 1 || b.y + b.h > H + 1)).map(fmt);
-    const overlaps = [];
+    const offBoxes = boxes.filter((b) => !['stickBase', 'stickKnob'].includes(b.group) && (b.x < -1 || b.y < -1 || b.x + b.w > W + 1 || b.y + b.h > H + 1));
+    const overlaps = [], covered = [], sigs = new Set();
     for (let i = 0; i < boxes.length; i++) {
       for (let j = i + 1; j < boxes.length; j++) {
         const a = boxes[i], b = boxes[j];
@@ -353,10 +362,17 @@ export async function hudCheck(page, { minTap = 40 } = {}) {
         const ix = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), iy = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
         if (ix <= 2 || iy <= 2) continue;
         const area = ix * iy, small = Math.min(a.w * a.h, b.w * b.h);
-        if (area >= 36 && area >= small * 0.12) overlaps.push(`${fmt(a)} x ${fmt(b)}`);
+        if (area < 36 || area < small * 0.12) continue;
+        // A faint, untouchable hint (the ⚡ corner mark) lying under a real button is untidy, not a blocker.
+        if (a.faint || b.faint) { covered.push(`${fmt(a)} x ${fmt(b)}`); continue; }
+        overlaps.push(`${fmt(a)} x ${fmt(b)}`);
+        // Stable name for baselines: which HUD parts collide (not which label, not where).
+        sigs.add(a.group === b.group ? `overlap: ${a.short} x ${b.short}` : `overlap: ${[a.group, b.group].sort().join(' x ')}`);
       }
     }
-    const small = boxes.filter((b) => b.control && !b.transient && (b.w < minTap || b.h < minTap)).map(fmt);
-    return { off, overlaps, small, count: boxes.length, viewport: [W, H] };
+    const smallBoxes = boxes.filter((b) => b.control && !b.transient && (b.w < minTap || b.h < minTap));
+    for (const b of offBoxes) sigs.add(`off-screen: ${b.group === b.short ? b.short : b.group + ' ' + b.short}`);
+    for (const b of smallBoxes) sigs.add(`small: ${b.group === b.short ? b.short : b.group + ' ' + b.short}`);
+    return { off: offBoxes.map(fmt), overlaps, small: smallBoxes.map(fmt), covered, sigs: [...sigs], count: boxes.length, viewport: [W, H] };
   }, minTap);
 }

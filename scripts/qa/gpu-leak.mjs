@@ -15,15 +15,16 @@
 //
 //   node scripts/qa/gpu-leak.mjs [matches=10] [id,id,…]
 //   node scripts/qa/gpu-leak.mjs 30        # long session (the list repeats)
+//   node scripts/qa/gpu-leak.mjs 66 all    # every game twice: which game leaves something behind
 // Output: PASS/FAIL lines, a table, <QA_OUT>/gpu-leak.json
 import fs from 'node:fs';
-import { launch, newPage, turbo, runFor, shot, gotoTitle, pickGame, screens, checker, OUT } from './lib.mjs';
+import { launch, newPage, turbo, runFor, shot, gotoTitle, pickGame, screens, checker, GAMES, OUT } from './lib.mjs';
 
 // Different mechanics and arena builders; the first two come back at the end so
 // "the same game, later in the session" can be compared like for like.
 const MIX = ['classic-2', 'pirate-2', 'frost-3', 'frost-1', 'dune-1', 'wild-1', 'inferno-2', 'dune-4', 'classic-2', 'pirate-2'];
 const N = Number(process.argv[2] ?? 10);
-const list = process.argv[3] ? process.argv[3].split(',') : MIX;
+const list = process.argv[3] === 'all' ? GAMES : process.argv[3] ? process.argv[3].split(',') : MIX;
 const games = Array.from({ length: N }, (_, i) => list[i % list.length]);
 const KINDS = ['Buffer', 'Texture', 'Framebuffer', 'Program'];
 // The eight hero models are cached for the whole session on purpose (6 buffers
