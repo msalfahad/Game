@@ -10,7 +10,7 @@ import * as HUD from '../ui/hud';
 import { koTaunt } from '../game/taunt';
 import { characterVoice } from '../core/voice-barks';
 import { net } from './client';
-import { InterpDelay } from './interp';
+import { InterpDelay, unitAxes } from './interp';
 import { ET, INPUT_RATE, type MatchEndMsg, type MatchStartMsg, type StateMsg } from './protocol';
 import { spawnBolt, tickBolts, type Bolt } from '../game/boltfx';
 import { victoryWalk } from '../game/victorywalk';
@@ -56,6 +56,9 @@ export class OnlineFreeRoam {
   private seq = 0;
   private jumpQueued = false;
   private ultQueued = false;
+  private predictJump = false; // jump press not yet shown by local prediction
+  private ax = 0; // this frame's movement axes, unit-clamped like the server does
+  private ay = 0;
   private inputTimer = 0;
   private running = false;
   private youScoreShown = -1;
@@ -629,8 +632,9 @@ export class OnlineFreeRoam {
   private tick(dt: number, elapsed: number) {
     if (!this.running) return;
     this.input.pollGamepad();
-    if (this.input.takeJump()) this.jumpQueued = true;
+    if (this.input.takeJump()) { this.jumpQueued = true; this.predictJump = true; }
     if (this.input.takeAbility()) this.ultQueued = true;
+    [this.ax, this.ay] = unitAxes(this.input.ax, this.input.ay);
 
     this.inputTimer -= dt;
     if (this.inputTimer <= 0) {
@@ -638,8 +642,8 @@ export class OnlineFreeRoam {
       this.seq++;
       net.sendInput({
         seq: this.seq,
-        ax: this.input.ax,
-        ay: this.input.ay,
+        ax: this.ax,
+        ay: this.ay,
         jump: this.jumpQueued || undefined,
         ult: this.ultQueued || undefined,
       });
@@ -707,8 +711,8 @@ export class OnlineFreeRoam {
     const top = BASE_SPEED * speedMult(p.hero) * (p.shoesT > 0 ? 2 : 1) * (this.game.mechanic === 'climb' ? CLIMB_PACE : 1);
     const accel = top * 2.6;
     if (p.freezeT <= 0) {
-      p.vx += this.input.ax * accel * dt;
-      p.vz += this.input.ay * accel * dt;
+      p.vx += this.ax * accel * dt;
+      p.vz += this.ay * accel * dt;
     }
     const retain = Math.pow(this.game.mechanic === 'icepush' ? 0.55 : 0.02, dt);
     p.vx *= retain;
@@ -723,7 +727,10 @@ export class OnlineFreeRoam {
       p.vy -= GRAVITY * dt;
       if (p.y <= 0) { p.y = 0; p.vy = 0; }
     }
-    if (this.jumpQueued && p.y <= 0 && p.freezeT <= 0) p.vy = JUMP_V;
+    // The press is consumed here, not by the network send (which used to
+    // clear it first, so the local hero rarely showed its own jump).
+    if (this.predictJump && p.y <= 0 && p.freezeT <= 0) p.vy = JUMP_V;
+    this.predictJump = false;
     if (this.game.mechanic === 'climb') {
       const w = CLIMB_W - 1;
       p.x = Math.max(-w, Math.min(w, p.x));
