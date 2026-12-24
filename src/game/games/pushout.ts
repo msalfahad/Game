@@ -22,6 +22,20 @@ const BOT_RECENTRE = 0.78;
 // your distance from the hub (never slower than GEAR_MIN).
 const GEAR_CARRY = 1.1;
 const GEAR_MIN = 12;
+// Loophole fixes (round 3).
+// 1. Gear Bash: the bars skipped anyone within 1 unit of the hub, so standing on
+//    the hub was safe from the only hazard. The hub is a solid post now: nobody
+//    can stand inside GEAR_HUB of the centre, and the bars reach right up to it.
+const GEAR_HUB = 2.6;
+// 2. Bots only ever charged the rival nearest the RIM, so a player who walked to
+//    the middle and stood there was never touched: 20 Ring Rumble matches, not
+//    one life lost, 14 wins. A rival who has sat inside CAMP_ZONE of the ring
+//    for more than CAMP_AFTER seconds now draws the bots (up to CAMP_PULL on the
+//    target score, the same scale as the rim term), so holding the middle is a
+//    fight (Ring Rumble: 14/20 wins -> 7/30).
+const CAMP_ZONE = 0.3;
+const CAMP_AFTER = 3;
+const CAMP_PULL = 1.8;
 
 export class PushoutGame implements GameModule {
   readonly stickMode = 'float' as const;
@@ -38,6 +52,8 @@ export class PushoutGame implements GameModule {
   private gearSpin = 0.6; // rad/s
   private powerups!: Powerups;
   private finished = false;
+  /** Seconds each hero has stayed in the middle of the ring without leaving. */
+  private campT: number[] = [];
 
   init(ctx: MatchContext) {
     this.ctx = ctx;
@@ -47,6 +63,7 @@ export class PushoutGame implements GameModule {
     this.ringR = ctx.halfSize;
     this.cacti = [];
     this.gears = [];
+    this.campT = ctx.players.map(() => 0);
 
     setupRoster(ctx, 3, 0.5);
     // Circle spawn positions.
@@ -71,6 +88,14 @@ export class PushoutGame implements GameModule {
         ctx.scene.add(bar);
         this.gears.push(bar);
       }
+      // The axle the bars turn on: a solid post (see GEAR_HUB).
+      const hub = new THREE.Mesh(
+        new THREE.CylinderGeometry(GEAR_HUB - 0.9, GEAR_HUB - 0.5, 3.2, 14),
+        new THREE.MeshStandardMaterial({ color: 0x59626e, metalness: 0.6, roughness: 0.45, emissive: 0x1a2a33 }),
+      );
+      hub.position.y = 1.6;
+      hub.castShadow = true;
+      ctx.scene.add(hub);
     }
 
     this.powerups = new Powerups(ctx, ['speed', 'shield', 'giant'], () => this.leader());
@@ -107,6 +132,10 @@ export class PushoutGame implements GameModule {
     if (ctx.world.ringMesh) ctx.world.ringMesh.scale.set(s, s, 1);
 
     localMove(ctx, dt, { noClamp: true });
+    for (const q of ctx.players) {
+      const mid = !q.dead && Math.hypot(q.x, q.z) < this.ringR * CAMP_ZONE;
+      this.campT[q.index] = mid ? this.campT[q.index] + dt : 0;
+    }
     for (const p of ctx.players.slice(1)) {
       if (p.dead) continue;
       p.retarget -= dt;
@@ -127,7 +156,8 @@ export class PushoutGame implements GameModule {
           if (t && Math.random() < ctx.diff.cap) {
             let best = -Infinity;
             for (const q of foes) {
-              const s = Math.hypot(q.x, q.z) / this.ringR * 1.6 - Math.hypot(q.x - p.x, q.z - p.z) / this.ringR + Math.random() * 0.5;
+              const camp = Math.min(1, Math.max(0, this.campT[q.index] - CAMP_AFTER) / 3) * CAMP_PULL;
+              const s = Math.hypot(q.x, q.z) / this.ringR * 1.6 - Math.hypot(q.x - p.x, q.z - p.z) / this.ringR + camp + Math.random() * 0.5;
               if (s > best) { best = s; t = q; }
             }
           }
@@ -141,6 +171,7 @@ export class PushoutGame implements GameModule {
       botMaybeUltimate(ctx, p, dt);
     }
     collidePlayers(ctx);
+    if (this.gears.length) this.keepOffHub();
     this.tickEdgeMods(dt);
     this.checkFalls();
     tickRoster(ctx, dt, elapsed);
@@ -180,14 +211,16 @@ export class PushoutGame implements GameModule {
         bar.rotation.y = -a;
         bar.scale.x = this.ringR / this.ctx.halfSize;
         for (const p of ctx.players) {
-          if (p.dead || p.y > 2.2) continue; // jumpable
+          if (p.dead) continue;
           // Distance from bar's long axis.
           const relX = p.x - 0, relZ = p.z - 0;
           const r = Math.hypot(relX, relZ);
-          if (r > this.ringR || r < 1) continue;
+          if (r > this.ringR) continue;
+          // (The hub itself is solid now — see GEAR_HUB — so nobody is at r < 1.)
           let diff = Math.atan2(relZ, relX) - a;
           while (diff > Math.PI) diff -= Math.PI * 2;
           while (diff < -Math.PI) diff += Math.PI * 2;
+          if (p.y > 2.2) continue; // jumpable
           if (Math.abs(diff) > Math.PI / 2) continue;
           const perp = Math.abs(Math.sin(diff)) * r;
           if (perp < 2.6) {
@@ -206,6 +239,22 @@ export class PushoutGame implements GameModule {
           }
         }
       });
+    }
+  }
+
+  /** Gear Bash: the hub is a solid post — slide anyone inside it back out. */
+  private keepOffHub() {
+    for (const p of this.ctx.players) {
+      if (p.dead) continue;
+      const r = Math.hypot(p.x, p.z);
+      if (r >= GEAR_HUB) continue;
+      // Dead centre has no direction: use the way the hero is facing.
+      const nx = r > 0.01 ? p.x / r : (p.face.x || 1), nz = r > 0.01 ? p.z / r : p.face.z;
+      const L = Math.hypot(nx, nz) || 1;
+      p.x = (nx / L) * GEAR_HUB;
+      p.z = (nz / L) * GEAR_HUB;
+      const inward = p.vx * (nx / L) + p.vz * (nz / L);
+      if (inward < 0) { p.vx -= inward * (nx / L); p.vz -= inward * (nz / L); } // no pushing through it
     }
   }
 
