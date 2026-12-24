@@ -15,6 +15,7 @@ import { ET, INPUT_RATE, type MatchEndMsg, type MatchStartMsg, type StateMsg } f
 import { spawnBolt, tickBolts, type Bolt } from '../game/boltfx';
 import { victoryWalk } from '../game/victorywalk';
 import { FAMILY_GRADE } from '../core/postfx';
+import { tvZoom } from '../ui/tv';
 
 // Universal online controller for the free-roam mechanics (collect, mash,
 // paint, breaktiles, throwfight, race, dodge). The server owns all game
@@ -45,6 +46,9 @@ export class OnlineFreeRoam {
   private game!: GameDef;
   private players: Player[] = [];
   private youSlot = 0;
+  // TV mode: youSlot is -1 — a viewer with no hero, no input and no prediction.
+  private spectator = false;
+  private humans = new Set<number>();
   private half = 30;
   private interp = new InterpDelay();
   private snaps: Snap[] = [];
@@ -80,6 +84,8 @@ export class OnlineFreeRoam {
     this.game = gameById(msg.gameId);
     const family = familyById(this.game.familyId);
     this.youSlot = msg.youSlot;
+    this.spectator = msg.youSlot < 0;
+    this.humans = new Set(msg.players.filter((pi) => !pi.bot).map((pi) => pi.slot));
     this.half = this.game.mechanic === 'icepush' ? 21 : 30; // ice push = small round rink
     const isClimb = this.game.mechanic === 'climb';
     this.snaps = [];
@@ -101,7 +107,8 @@ export class OnlineFreeRoam {
       isClimb ? { w: CLIMB_W, l: CLIMB_L } : undefined,
     );
     // Ice push pulls back a touch so the FULL circular rink fits on phones.
-    this.engine.camera.frame(isClimb ? 17 : this.half, this.game.mechanic === 'icepush' ? 1.18 : 1.0);
+    const zoom = this.game.mechanic === 'icepush' ? 1.18 : 1.0;
+    this.engine.camera.frame(isClimb ? 17 : this.half, this.spectator && !isClimb ? tvZoom(zoom) : zoom);
     this.engine.post.setGrade(FAMILY_GRADE[family.id] ?? {});
 
     const is2v2 = msg.mode === '2v2';
@@ -140,8 +147,10 @@ export class OnlineFreeRoam {
     HUD.showHud(true);
     HUD.setObjective(`${this.game.name} · ONLINE${is2v2 ? ' · 2 VS 2' : ''} — ${this.game.blurb}`);
     if (isClimb) HUD.showClimbMap(this.players.map((p) => p.hero.col), this.players.findIndex((p) => p.you));
-    this.input.setEnabled(true);
-    this.input.setMode('float');
+    if (!this.spectator) {
+      this.input.setEnabled(true);
+      this.input.setMode('float');
+    }
 
     net.cb.onState = (m) => this.onState(m);
     net.cb.onMatchEnd = (m) => this.end(m);
@@ -572,7 +581,8 @@ export class OnlineFreeRoam {
         SFX.power();
         this.burst(p.x, p.z, p.hero.col, 16);
         this.engine.camera.shake(1.5);
-        if (p.you) characterVoice.ability(p.hero.key).catch(() => {});
+        // The TV is the room's speakers: it voices every human player's ability.
+        if (p.you || (this.spectator && this.humans.has(ev.slot))) characterVoice.ability(p.hero.key).catch(() => {});
         if (p.you) HUD.banner(mech === 'paint' ? 'PAINT BOMB!' : p.hero.ultName.toUpperCase() + '!', p.hero.col);
       } else if (ev.t === 'fall') {
         SFX.fall();
@@ -582,7 +592,7 @@ export class OnlineFreeRoam {
         koTaunt(p, this.players);
         this.engine.slowmo(p.you ? 0.4 : 0.5, p.you ? 0.6 : 0.4);
       } else if (ev.t === 'pick') {
-        if (p.you) SFX.gem();
+        if (p.you || (this.spectator && this.humans.has(ev.slot))) SFX.gem();
       } else if (ev.t === 'hit') {
         SFX.hit();
         p.flinchT = 0.5; // visible stagger on the one who got smacked
@@ -610,7 +620,7 @@ export class OnlineFreeRoam {
             this.bolts.push(spawnBolt(this.engine.scene, q.x, q.z));
           }
           this.engine.camera.shake(2);
-          HUD.banner(p.you ? '⚡ ZAP THEM ALL!' : `⚡ ${p.hero.name} ZAPPED YOU!`, '#FFD23F');
+          HUD.banner(p.you ? '⚡ ZAP THEM ALL!' : this.spectator ? `⚡ ${p.hero.name} ZAPPED EVERYONE!` : `⚡ ${p.hero.name} ZAPPED YOU!`, '#FFD23F');
         } else {
           SFX.power();
           this.engine.camera.shake(2);
@@ -637,7 +647,7 @@ export class OnlineFreeRoam {
     [this.ax, this.ay] = unitAxes(this.input.ax, this.input.ay);
 
     this.inputTimer -= dt;
-    if (this.inputTimer <= 0) {
+    if (!this.spectator && this.inputTimer <= 0) {
       this.inputTimer = 1 / INPUT_RATE;
       this.seq++;
       net.sendInput({
@@ -651,7 +661,7 @@ export class OnlineFreeRoam {
       this.ultQueued = false;
     }
 
-    this.predictLocal(dt);
+    if (!this.spectator) this.predictLocal(dt);
     this.interpolate();
 
     for (const p of this.players) {
@@ -664,7 +674,7 @@ export class OnlineFreeRoam {
     }
 
     // Race gate highlight for your own next gate.
-    if (this.game.mechanic === 'race') {
+    if (this.game.mechanic === 'race' && this.players[this.youSlot]) {
       const you = this.players[this.youSlot];
       const next = Math.max(0, Math.round(you.score)) % WPS;
       const trim = familyById(this.game.familyId).theme.trim;
@@ -678,7 +688,7 @@ export class OnlineFreeRoam {
       void this.youScoreShown;
     }
 
-    const you = this.players[this.youSlot];
+    const you: Player | undefined = this.players[this.youSlot];
     if (this.guardian) {
       const g = this.guardian;
       g.x += (this.guardianTX - g.x) * 0.03;
@@ -692,22 +702,36 @@ export class OnlineFreeRoam {
       }
     }
     if (this.game.mechanic === 'climb') {
-      this.engine.camera.follow(you.z, -(CLIMB_L - 13), CLIMB_L - 13);
+      this.engine.camera.follow(you ? you.z : this.viewerClimbZ(), -(CLIMB_L - 13), CLIMB_L - 13);
       const total = CLIMB_L - 4 + (CLIMB_L - 3.5);
       HUD.updateClimbMap(
         this.players.map((p) => (CLIMB_L - 4 - p.z) / total),
         this.players.map((p) => p.dead),
       );
     }
-    HUD.setAbilityHint(you.dead ? '' : you.cd <= 0 ? 'ready' : '');
+    HUD.setAbilityHint(!you || you.dead ? '' : you.cd <= 0 ? 'ready' : '');
     this.world.tick(dt);
     this.tickParts(dt);
     this.bolts = tickBolts(this.engine.scene, this.bolts, dt);
   }
 
+  /**
+   * TV camera for the climbs: nobody is "you", so follow the pack — the middle
+   * of the climbers still in it (real players first), never further than 10
+   * units behind the leader so the front of the race is always on screen.
+   */
+  private viewerClimbZ(): number {
+    let pack = this.players.filter((p) => !p.dead && this.humans.has(p.index));
+    if (!pack.length) pack = this.players.filter((p) => !p.dead);
+    if (!pack.length) return 0;
+    const lead = Math.min(...pack.map((p) => p.z)); // they climb toward -z
+    const last = Math.max(...pack.map((p) => p.z));
+    return Math.min((lead + last) / 2, lead + 10);
+  }
+
   private predictLocal(dt: number) {
     const p = this.players[this.youSlot];
-    if (p.dead) return;
+    if (!p || p.dead) return;
     const top = BASE_SPEED * speedMult(p.hero) * (p.shoesT > 0 ? 2 : 1) * (this.game.mechanic === 'climb' ? CLIMB_PACE : 1);
     const accel = top * 2.6;
     if (p.freezeT <= 0) {
@@ -854,9 +878,9 @@ export class OnlineFreeRoam {
     this.engine.stop();
     this.input.setEnabled(false);
     HUD.showHud(false);
-    const won = m.mode === '2v2'
+    const won = this.spectator || (m.mode === '2v2'
       ? m.ranking.find((r) => r.slot === this.youSlot)?.team === m.winnerTeam
-      : m.ranking[0]?.slot === this.youSlot;
+      : m.ranking[0]?.slot === this.youSlot); // a TV always cheers the winner
     if (won) SFX.win();
     else SFX.lose();
     // Finishing-order parade before the results screen.

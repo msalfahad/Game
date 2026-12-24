@@ -1,9 +1,10 @@
 import { createServer } from 'node:http';
 import { existsSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
+import { networkInterfaces } from 'node:os';
 import express from 'express';
 import { Server } from 'socket.io';
-import { loadAccounts, hello, leaderboard, flushAccountsSync } from './accounts.js';
+import { loadAccounts, hello, leaderboard, flushAccountsSync, type Account } from './accounts.js';
 import { Lobby } from './rooms.js';
 import { Bucket } from './guard.js';
 import { cacheControlFor, compressedStatic } from './static.js';
@@ -112,10 +113,14 @@ io.on('connection', (socket) => {
     // (it must not replace a session that is seated in a room or a match).
     if (!authed || !welcome) {
       const msg = args[0] !== null && typeof args[0] === 'object' ? (args[0] as Record<string, unknown>) : {};
-      const acc = hello(msg.token, msg.name);
-      lobby.addSession(socket, acc);
+      // TV mode: a big screen is a viewer, not a player — it gets a throwaway
+      // identity (never stored, never on the leaderboard, never renames an account).
+      const tv = msg.tv === true;
+      const acc = tv ? tvAccount() : hello(msg.token, msg.name);
+      lobby.addSession(socket, acc, tv);
       authed = true;
-      welcome = { token: acc.token, id: acc.id, name: acc.name, xp: acc.xp, games: acc.games, wins: acc.wins };
+      welcome = { token: acc.token, id: acc.id, name: acc.name, xp: acc.xp, games: acc.games, wins: acc.wins, features: ['tv'] };
+      if (tv) { const lan = lanUrlFor(socket.handshake.headers.host); if (lan) welcome.lanUrl = lan; }
     }
     if (cb) cb(welcome);
     else socket.emit('welcome', welcome);
@@ -143,6 +148,18 @@ io.on('connection', (socket) => {
   on('rematch:vote', 'lobby', true, () => lobby.voteRematch(socket.id));
   on('series:leave', 'lobby', true, () => lobby.leaveSeries(socket.id));
 
+  // TV mode: a big screen opens (or attaches to) a room as a non-playing viewer.
+  on('tv:create', 'join', true, (...args) => {
+    const cb = ack(args);
+    const code = lobby.createTvRoom(socket.id);
+    if (cb) cb(code);
+  });
+  on('tv:join', 'join', true, (...args) => {
+    const cb = ack(args);
+    const res = lobby.watchRoom(socket.id, args[0]);
+    if (cb) cb(res);
+  });
+
   socket.on('disconnect', () => {
     try {
       lobby.disconnect(socket.id);
@@ -158,6 +175,27 @@ for (const sig of ['SIGTERM', 'SIGINT'] as const) {
     flushAccountsSync();
     process.exit(0);
   });
+}
+
+// --- TV mode helpers -----------------------------------------------------------
+let tvSeq = 0;
+function tvAccount(): Account {
+  tvSeq = (tvSeq + 1) % 1e6;
+  return { id: 'tv' + tvSeq, token: 'tv-' + tvSeq + '-' + Date.now().toString(36), name: 'TV', xp: 0, games: 0, wins: 0, createdAt: new Date().toISOString() };
+}
+/**
+ * When the TV page was opened as http://localhost:PORT (a laptop running the
+ * server at home), a QR code saying "localhost" is useless to a phone. Report
+ * this machine's home-network address instead. Only answered for localhost.
+ */
+function lanUrlFor(host: string | undefined): string | undefined {
+  if (!host || !/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host)) return undefined;
+  for (const list of Object.values(networkInterfaces())) {
+    for (const ni of list ?? []) {
+      if (ni.family === 'IPv4' && !ni.internal) return `http://${ni.address}:${PORT}`;
+    }
+  }
+  return undefined;
 }
 
 http.listen(PORT, () => console.log(`bash-arena server on :${PORT}`));

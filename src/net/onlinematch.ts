@@ -14,6 +14,7 @@ import { characterVoice } from '../core/voice-barks';
 import { net } from './client';
 import { InterpDelay, unitAxes } from './interp';
 import { INPUT_RATE, type MatchEndMsg, type MatchStartMsg, type StateMsg } from './protocol';
+import { tvZoom } from '../ui/tv';
 
 // Online pushout match: the server is authoritative; this controller
 //  - sends the local input at 30Hz,
@@ -37,6 +38,9 @@ export class OnlineMatch {
   private world!: World;
   private players: Player[] = [];
   private youSlot = 0;
+  // TV mode: youSlot is -1 — a viewer with no hero, no input and no prediction.
+  private spectator = false;
+  private humans = new Set<number>();
   private ring = 30;
   private half = 30;
   private interp = new InterpDelay();
@@ -62,6 +66,8 @@ export class OnlineMatch {
     const game = gameById(msg.gameId);
     const family = familyById(game.familyId);
     this.youSlot = msg.youSlot;
+    this.spectator = msg.youSlot < 0;
+    this.humans = new Set(msg.players.filter((pi) => !pi.bot).map((pi) => pi.slot));
     this.half = 30;
     this.ring = 30;
     this.snaps = [];
@@ -70,7 +76,7 @@ export class OnlineMatch {
 
     this.engine.clearScene();
     this.world = buildWorld(this.engine.scene, family, game, this.half);
-    this.engine.camera.frame(this.half, 1.0);
+    this.engine.camera.frame(this.half, this.spectator ? tvZoom(1.0) : 1.0);
     this.engine.post.setGrade(FAMILY_GRADE[family.id] ?? {});
 
     const is2v2 = msg.mode === '2v2';
@@ -100,8 +106,10 @@ export class OnlineMatch {
     }
     HUD.showHud(true);
     HUD.setObjective(is2v2 ? `${game.name} · 2 VS 2 · knock the other team off!` : `${game.name} · ONLINE · shove them off!`);
-    this.input.setEnabled(true);
-    this.input.setMode('float');
+    if (!this.spectator) {
+      this.input.setEnabled(true);
+      this.input.setMode('float');
+    }
 
     net.cb.onState = (m) => this.onState(m);
     net.cb.onMatchEnd = (m) => this.end(m);
@@ -163,7 +171,8 @@ export class OnlineMatch {
         SFX.power();
         this.burst(p.x, p.z, p.hero.col, 16);
         this.engine.camera.shake(1.5);
-        if (p.you) characterVoice.ability(p.hero.key).catch(() => {});
+        // The TV is the room's speakers: it voices every human player's ability.
+        if (p.you || (this.spectator && this.humans.has(ev.slot))) characterVoice.ability(p.hero.key).catch(() => {});
         if (p.you) HUD.banner(p.hero.ultName.toUpperCase() + '!', p.hero.col);
       } else if (ev.t === 'fall') {
         SFX.fall();
@@ -183,9 +192,9 @@ export class OnlineMatch {
     if (this.input.takeAbility()) this.ultQueued = true;
     [this.ax, this.ay] = unitAxes(this.input.ax, this.input.ay);
 
-    // Send input at 30Hz.
+    // Send input at 30Hz (a viewer sends nothing).
     this.inputTimer -= dt;
-    if (this.inputTimer <= 0) {
+    if (!this.spectator && this.inputTimer <= 0) {
       this.inputTimer = 1 / INPUT_RATE;
       this.seq++;
       net.sendInput({
@@ -199,7 +208,7 @@ export class OnlineMatch {
       this.ultQueued = false;
     }
 
-    this.predictLocal(dt);
+    if (!this.spectator) this.predictLocal(dt);
     this.interpolateRemotes();
 
     // Ring shrink visual.
@@ -216,7 +225,7 @@ export class OnlineMatch {
       }
     }
     const you = this.players[this.youSlot];
-    HUD.setAbilityHint(you.dead ? '' : you.cd <= 0 ? 'ready' : '');
+    HUD.setAbilityHint(!you || you.dead ? '' : you.cd <= 0 ? 'ready' : '');
 
     this.world.tick(dt);
     this.tickParts(dt);
@@ -225,7 +234,7 @@ export class OnlineMatch {
   /** Mirror of the server's movement step for the local hero. */
   private predictLocal(dt: number) {
     const p = this.players[this.youSlot];
-    if (p.dead) return;
+    if (!p || p.dead) return;
     const top = BASE_SPEED * speedMult(p.hero);
     const accel = top * 2.6;
     if (p.freezeT <= 0) {
@@ -316,7 +325,7 @@ export class OnlineMatch {
     this.engine.stop();
     this.input.setEnabled(false);
     HUD.showHud(false);
-    const won = m.ranking[0]?.slot === this.youSlot;
+    const won = this.spectator || m.ranking[0]?.slot === this.youSlot; // a TV always cheers the winner
     if (won) SFX.win();
     else SFX.lose();
     // Finishing-order parade before the results screen.

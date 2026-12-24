@@ -188,3 +188,112 @@ button.daily { font-family: 'Bungee', cursive; display: flex; flex-direction: co
   background: linear-gradient(180deg, #FF5C8A, #C93A6B); color: #fff; border: 0; border-radius: 16px; box-shadow: 0 5px 0 #8E2450; cursor: pointer; font-size: 14px; }
 button.daily small { font-family: 'Nunito', sans-serif; font-weight: 800; font-size: 11px; opacity: .92; }
 button.daily.done { background: linear-gradient(180deg, #3DBE6C, #25894A); box-shadow: 0 5px 0 #17612F; }
+
+/* ==========================================================================
+   TV MODE (src/ui/tv.ts) — big-screen spectator. Everything here is scoped to
+   html.tv / .tv* so phones are untouched. Sizes are in vh so a 720p laptop and
+   a 4K TV get the same layout; nothing readable is under 2.2vh (24px at 1080p).
+   KEEP THIS BLOCK AT THE END OF THE FILE.
+   ========================================================================== */
+html.tv #quit, html.tv #mute, html.tv #abilityHint, html.tv #stickBase, html.tv #stickKnob { display: none !important; }
+html.tv { cursor: default; }
+
+/* Title-screen entry (#tvBtn). On wide screens it is a normal button in the
+   column. On phones the title column is already full height, so there it is a
+   small corner chip (where apps put their "cast" button) and costs no height. */
+@media (max-width: 819px), (max-height: 699px) {
+  #tvBtn { position: absolute; top: 8px; right: 8px; width: auto; max-width: none; font-size: 11px; padding: 7px 10px; border-radius: 12px; box-shadow: 0 3px 0 #0E9CB2; z-index: 1; }
+}
+
+/* In-match HUD: names on the score cards, everything ~2.3x. Clock moves to the
+   top-right corner and the objective to the bottom so the arena stays clear. */
+html.tv #hudHeads { top: 2.4vh; gap: 1.2vw; }
+html.tv .head { display: grid; grid-template-columns: auto auto; grid-template-areas: 'img nm' 'img sc'; column-gap: .9vw; align-items: center; justify-items: start;
+  padding: .7vh 1.3vw .7vh .7vw; border-radius: 1.8vh; border-width: .45vh; border-style: solid; min-width: 13.5vw; background: rgba(13, 16, 38, .84); }
+html.tv .head img { grid-area: img; height: 8.6vh; width: 8.6vh; }
+html.tv .head .nm { grid-area: nm; font-family: 'Bungee', system-ui, sans-serif; font-size: 2.3vh; line-height: 1.1; max-width: 13vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-shadow: 0 .2vh 0 rgba(0, 0, 0, .5); }
+html.tv .head .sc { grid-area: sc; font-size: 4.8vh; }
+html.tv #clock { top: 3.2vh; left: auto; right: 3.5vw; transform: none; font-size: 4.6vh; padding: .7vh 1.6vw; border-radius: 1.8vh; }
+html.tv #objective { top: auto; bottom: 3vh; font-size: 2.4vh; padding: .7vh 1.8vw; border-radius: 1.6vh; max-width: 80vw; background: rgba(13, 16, 38, .72); }
+html.tv #banner { top: 34%; font-size: 9vh; text-shadow: 0 .7vh 0 rgba(0, 0, 0, .55); }
+html.tv #taunt { top: 24%; font-size: 3.2vh; max-width: 60vw; padding: 1.4vh 2.2vw; border-radius: 2.6vh; }
+
+/* Lobby / intermission / series-end screens */
+.tvScreen { padding: 4vh 5vw; gap: 1.5vh; overflow: hidden; touch-action: none; }
+.tvTop { position: absolute; top: 3.5vh; left: 5vw; right: 5vw; display: flex; justify-content: space-between; align-items: center; }
+.tvLogo { font-family: 'Bungee', system-ui, sans-serif; font-size: 5vh; line-height: 1; background: linear-gradient(180deg, var(--aqua), #7EF9FF 45%, var(--gold));
+  -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 .5vh 0 rgba(0, 0, 0, .45)); }
+.tvBadge { font-family: 'Bungee', system-ui, sans-serif; font-size: 2.5vh; color: var(--gold); background: var(--panel); border: .3vh solid var(--panel2); border-radius: 1.6vh; padding: .8vh 1.6vw; }
+.tvMain { display: flex; align-items: center; justify-content: center; gap: 5vw; margin-top: 7vh; }
+.tvQrBox { background: #fff; border-radius: 2.2vh; padding: 1vh; box-shadow: 0 1vh 0 rgba(0, 0, 0, .35); line-height: 0; }
+.tvQrBox canvas { width: 41vh; height: 41vh; image-rendering: pixelated; }
+.tvJoin { display: flex; flex-direction: column; align-items: flex-start; gap: 1.6vh; max-width: 50vw; }
+.tvJoinH { font-family: 'Bungee', system-ui, sans-serif; font-size: 5.2vh; color: var(--aqua); line-height: 1; }
+.tvStep { display: flex; align-items: center; gap: 1.2vw; font-size: 2.9vh; font-weight: 800; line-height: 1.25; text-align: left; }
+.tvStep b { flex: none; width: 4.8vh; height: 4.8vh; border-radius: 50%; background: var(--gold); color: var(--night); font-family: 'Bungee', system-ui, sans-serif; font-size: 2.8vh; display: flex; align-items: center; justify-content: center; }
+.tvStep u { text-decoration: none; color: var(--gold); word-break: break-all; }
+.tvCode { font-family: 'Bungee', system-ui, sans-serif; font-size: 17vh; line-height: 1; color: var(--gold); text-shadow: 0 1vh 0 rgba(0, 0, 0, .45); white-space: nowrap; }
+.tvPlayers, .tvScoreRow { display: flex; gap: 1.4vw; justify-content: center; }
+.tvCard, .tvScore { display: grid; grid-template-columns: auto 1fr; column-gap: 1vw; align-items: center; justify-items: start; text-align: left;
+  width: 20vw; min-height: 12.5vh; padding: 1vh 1.2vw; background: var(--panel); border: .45vh solid var(--panel2); border-radius: 2.2vh; }
+.tvCard img, .tvScore img { grid-row: 1 / span 2; height: 10vh; width: 10vh; object-fit: contain; filter: drop-shadow(0 .5vh .5vh rgba(0, 0, 0, .45)); }
+.tvCard.empty { border-style: dashed; opacity: .55; }
+.tvCardPlus { grid-row: 1 / span 2; width: 10vh; text-align: center; font-family: 'Bungee', system-ui, sans-serif; font-size: 7vh; color: var(--aqua); line-height: 1; }
+.tvCard.empty .tvCardHero { grid-row: 1 / span 2; align-self: center; }
+.tvCardName, .tvScoreName { font-family: 'Bungee', system-ui, sans-serif; font-size: 2.7vh; line-height: 1.1; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; align-self: end; }
+.tvCardHero { font-size: 2.3vh; font-weight: 800; opacity: .85; align-self: start; }
+.tvScoreWins { font-family: 'Bungee', system-ui, sans-serif; font-size: 4.2vh; color: var(--gold); line-height: 1; align-self: start; }
+.tvScore.team { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .5vh; width: 30vw; text-align: center; }
+.tvScore.team > *, .tvOverRow > .tvCardHero { align-self: center; }
+.tvNotice { font-size: 2.4vh; font-weight: 800; color: var(--gold); text-align: center; min-height: 0; }
+.tvStatus { font-family: 'Bungee', system-ui, sans-serif; font-size: 3.6vh; color: var(--aqua); text-align: center; line-height: 1.15; }
+.tvHint { font-size: 2.4vh; font-weight: 800; opacity: .85; text-align: center; max-width: 90vw; }
+.tvExit { position: absolute; left: 2vw; bottom: 2vh; font-size: 1.7vh; padding: .8vh 1.2vw; border-radius: 1.2vh; background: transparent; color: var(--ink); opacity: .45; box-shadow: none; border: .2vh solid rgba(244, 247, 255, .35); }
+.tvExit:hover, .tvExit:focus { opacity: 1; }
+
+.tvSerTitle { font-family: 'Bungee', system-ui, sans-serif; font-size: 4vh; color: var(--aqua); }
+.tvSerGame { display: flex; align-items: center; gap: 2vw; }
+.tvSerIcon { font-size: 12vh; line-height: 1; }
+.tvSerName { font-family: 'Bungee', system-ui, sans-serif; font-size: 9vh; line-height: 1; color: var(--gold); text-shadow: 0 .8vh 0 rgba(0, 0, 0, .45); }
+.tvSerBlurb { font-size: 3.3vh; font-weight: 800; text-align: center; max-width: 82vw; line-height: 1.25; }
+.tvSerLast { font-size: 2.7vh; font-weight: 800; opacity: .85; }
+.tvSerCount { font-family: 'Bungee', system-ui, sans-serif; font-size: 16vh; line-height: 1; color: var(--gold); text-shadow: 0 1vh 0 rgba(0, 0, 0, .45); }
+.tvOverTitle { font-family: 'Bungee', system-ui, sans-serif; font-size: 7.5vh; line-height: 1.05; color: var(--gold); text-align: center; text-shadow: 0 .8vh 0 rgba(0, 0, 0, .45); }
+.tvOverList { display: flex; flex-direction: column; gap: 1.2vh; width: 58vw; }
+.tvOverRow { display: flex; align-items: center; gap: 1.6vw; background: var(--panel); border: .45vh solid transparent; border-radius: 2.2vh; padding: .8vh 2vw; }
+.tvOverRow.first { border-color: var(--gold); background: var(--panel2); }
+.tvOverRow img { height: 8.5vh; width: 8.5vh; object-fit: contain; }
+.tvOverName { flex: 1; text-align: left; font-family: 'Bungee', system-ui, sans-serif; font-size: 3.8vh; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tvOverWins { font-family: 'Bungee', system-ui, sans-serif; font-size: 4.2vh; color: var(--gold); }
+
+#tvGesture, #tvMuted { position: fixed; z-index: 50; pointer-events: none; font-weight: 900; font-size: 2.4vh; background: rgba(13, 16, 38, .88); border: .3vh solid var(--gold); color: var(--gold); border-radius: 1.6vh; padding: 1vh 1.8vw; }
+#tvGesture { right: 2vw; bottom: 2vh; animation: pulse 1s infinite alternate; }
+#tvMuted { left: 2vw; top: 10vh; }
+html.tvMatch #tvGesture { right: auto; bottom: auto; left: 2vw; top: 17vh; }
+#tvPops { position: fixed; inset: 0; z-index: 45; pointer-events: none; overflow: hidden; }
+.tvPop { position: absolute; bottom: 18%; font-family: 'Bungee', system-ui, sans-serif; font-size: 7vh; color: #fff; text-shadow: 0 .5vh 1vh rgba(0, 0, 0, .7); white-space: nowrap; transition: transform 2.2s ease-out, opacity 2.2s ease-out; }
+.tvPop.go { transform: translateY(-45vh); opacity: 0; }
+
+/* Someone tapped WATCH ON TV on a phone / upright tablet: stack it so it still works. */
+@media (orientation: portrait) {
+  .tvScreen { padding: 3vh 4vw; overflow-y: auto; touch-action: auto; justify-content: flex-start; }
+  .tvTop { position: static; width: 100%; }
+  .tvLogo { font-size: 6vw; } .tvBadge { font-size: 3.2vw; }
+  .tvMain { flex-direction: column; gap: 2vh; margin-top: 0; }
+  .tvQrBox canvas { width: 56vw; height: 56vw; }
+  .tvJoin { max-width: 92vw; align-items: center; }
+  .tvJoinH { font-size: 6.4vw; } .tvStep { font-size: 3.8vw; } .tvStep b { width: 7vw; height: 7vw; font-size: 4vw; }
+  .tvCode { font-size: 20vw; }
+  .tvPlayers, .tvScoreRow { flex-wrap: wrap; gap: 2vw; }
+  .tvCard, .tvScore { width: 44vw; min-height: 0; }
+  .tvCard img, .tvScore img, .tvCardPlus { height: 14vw; width: 14vw; font-size: 10vw; }
+  .tvCardName, .tvScoreName { font-size: 4vw; } .tvCardHero { font-size: 3.2vw; } .tvScoreWins { font-size: 6vw; }
+  .tvStatus { font-size: 4.6vw; } .tvHint, .tvNotice { font-size: 3.4vw; }
+  .tvExit { position: static; font-size: 3.2vw; padding: 1.4vw 3vw; opacity: .8; }
+  .tvSerTitle { font-size: 5vw; } .tvSerIcon { font-size: 16vw; } .tvSerName { font-size: 9vw; } .tvSerBlurb { font-size: 4vw; } .tvSerLast { font-size: 3.4vw; }
+  .tvSerGame { flex-direction: column; } .tvSerCount { font-size: 24vw; }
+  .tvOverTitle { font-size: 8vw; } .tvOverList { width: 92vw; } .tvOverName { font-size: 4.4vw; } .tvOverWins { font-size: 5vw; } .tvOverRow img { height: 12vw; width: 12vw; }
+  #tvGesture, #tvMuted { font-size: 3.2vw; }
+  html.tv .head { min-width: 0; padding: .5vh 1.6vw; } html.tv .head img { height: 9vw; width: 9vw; } html.tv .head .nm { font-size: 2.6vw; max-width: 14vw; } html.tv .head .sc { font-size: 4.4vw; }
+  html.tv #hudHeads { gap: 1vw; } html.tv #clock { top: 9vh; right: 3vw; font-size: 4.6vw; } html.tv #objective { font-size: 3vw; } html.tv #banner { font-size: 9vw; }
+}
