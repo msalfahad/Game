@@ -391,7 +391,7 @@ try {
     const wb = await b.ready;
     const mb = await msb;
     check('I4 same token + resume: welcome says resumed', wb.resumed === true && wb.token === w.token);
-    check('I5 the same seat in the same game comes back (match:start resume)', !!mb && mb.resume === true && mb.youSlot === m.youSlot && mb.gameId === m.gameId, JSON.stringify(mb && { r: mb.resume, s: mb.youSlot }));
+    check('I5 the same seat in the same game comes back (match:start resume)', !!mb && mb.resume === true && mb.youSlot === m.youSlot && mb.gameId === m.gameId && m.gameNum === 1 && mb.gameNum === 1, JSON.stringify(mb && { r: mb.resume, s: mb.youSlot, n: mb.gameNum }));
     check('I6 the seat is a human seat again in the player list', !!mb && mb.players[m.youSlot].bot === false);
     await b.waitFor('state', 2000);
     const recover = b.firstStateAt - t0;

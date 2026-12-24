@@ -72,6 +72,7 @@ export interface MatchStartMsg {
   duration: number;
   resume?: boolean; // joining a game that is already running (reconnect, or a TV re-attaching)
   tv?: number; // big screens watching (phones then leave the music to the TV)
+  gameNum?: number; // 1..5 within the series: tells a returning player whether it is still the game they left
 }
 
 export interface InputMsg {

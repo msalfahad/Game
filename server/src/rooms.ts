@@ -214,7 +214,7 @@ export class Lobby {
   private sendPhase(sess: Session, state: SeriesState, slot: number) {
     const tv = this.screens(state).length;
     if (state.phase === 'playing' && state.sim && state.game) {
-      const msg: MatchStartMsg = { gameId: state.game.gameId, mode: state.mode, youSlot: slot, duration: state.game.duration, players: this.playersInfo(state), resume: true, tv };
+      const msg: MatchStartMsg = { gameId: state.game.gameId, mode: state.mode, youSlot: slot, duration: state.game.duration, players: this.playersInfo(state), resume: true, tv, gameNum: state.index + 1 };
       sess.socket.emit('match:start', msg);
     } else if (state.phase === 'countdown' && state.next) {
       sess.socket.emit('series:next', { ...this.nextNow(state), youSlot: slot });
@@ -707,11 +707,11 @@ export class Lobby {
     const tv = this.screens(state).length;
     seats.forEach((seat, slot) => {
       if (!seat.socketId) return;
-      const msg: MatchStartMsg = { gameId, mode, youSlot: slot, duration: def.duration, players: this.playersInfo(state), tv };
+      const msg: MatchStartMsg = { gameId, mode, youSlot: slot, duration: def.duration, players: this.playersInfo(state), tv, gameNum: state.index + 1 };
       this.sessions.get(seat.socketId)?.socket.emit('match:start', msg);
     });
     if (tv > 0) {
-      const msg: MatchStartMsg = { gameId, mode, youSlot: -1, duration: def.duration, players: this.playersInfo(state), tv };
+      const msg: MatchStartMsg = { gameId, mode, youSlot: -1, duration: def.duration, players: this.playersInfo(state), tv, gameNum: state.index + 1 };
       for (const id of this.screens(state)) this.sessions.get(id)?.socket.emit('match:start', msg);
     }
     sim.start();

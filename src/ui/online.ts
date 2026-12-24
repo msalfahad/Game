@@ -472,7 +472,7 @@ export function buildOnlineScreens(h: OnlineHooks) {
     markLive(true);
     // Back in the SAME running game after a short drop: keep the scene on
     // screen, the controller only clears its snapshot buffer and prediction.
-    const same = lastStart && lastStart.gameId === m.gameId && lastStart.youSlot === m.youSlot;
+    const same = lastStart && lastStart.gameId === m.gameId && lastStart.youSlot === m.youSlot && lastStart.gameNum === m.gameNum;
     if (m.resume && liveMatch && same && net.cb.onResync) { net.cb.onResync(); return; }
     lastStart = m;
     hideOnlineScreens();
