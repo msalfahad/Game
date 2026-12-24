@@ -36,6 +36,11 @@ const LOG_HOP_BASE = 0.47;
 
 interface Log { m: THREE.Mesh; x: number; z: number; vx: number; vz: number; }
 
+/** Length of a beam from the hub to the arena wall it points at (square floor). */
+export function beamReach(half: number, angle: number): number {
+  return (half - 0.5) / Math.max(Math.abs(Math.cos(angle)), Math.abs(Math.sin(angle)));
+}
+
 export class DodgeGame implements GameModule {
   readonly stickMode = 'float' as const;
   title = 'Dodge';
@@ -336,11 +341,20 @@ export class DodgeGame implements GameModule {
         const w = (0.7 + prog * 0.8) * (i === 0 ? 1 : -0.8); // beam turn rate (rad/s)
         this.beamAngles[i] += dt * w;
         pivot.rotation.y = this.beamAngles[i];
+        // Loophole fix: the beam was a fixed 0.95 x half long, and anyone further
+        // than `half` from the hub was skipped — but the floor is SQUARE, so all
+        // four corners were out of reach for the whole match (walk into a corner,
+        // never get zapped: 6 wins out of 6). The beam now always ends at the
+        // wall it points at, so it sweeps every spot a hero can stand on.
+        const reach = beamReach(ctx.halfSize, this.beamAngles[i]);
+        this.beams[i].scale.x = reach / (ctx.halfSize * 0.95);
+        this.beams[i].position.x = reach / 2;
         for (const p of ctx.players) {
           if (p.dead) continue;
           const r = Math.hypot(p.x, p.z);
-          if (r > ctx.halfSize || r < 1) continue;
-          let diff = Math.atan2(p.z, p.x) - -this.beamAngles[i];
+          // Standing ON the hub (r < 1) was skipped as well, a second safe spot:
+          // both beams start there, so it counts as inside the beam.
+          let diff = r < 1 ? 0 : Math.atan2(p.z, p.x) - -this.beamAngles[i];
           while (diff > Math.PI) diff -= Math.PI * 2;
           while (diff < -Math.PI) diff += Math.PI * 2;
           // Bots hop the beam like they hop logs: one committed call per pass
