@@ -2,9 +2,17 @@
 # Creates a single web service that runs the multiplayer server AND serves
 # the game client, so the whole thing lives at one URL.
 #
-# How to use: push this repo, then in Render choose "New +" -> "Blueprint",
-# pick this repo, and deploy. Free plan works for playtesting (the instance
-# sleeps after idle periods and account data resets on redeploy).
+# How to use (step by step, with pictures-in-words): docs/SERVER-SETUP.md
+# Short version: in Render choose "New +" -> "Blueprint", pick this repo, deploy.
+#
+# The free plan is enough for a family: it sleeps after 15 quiet minutes (the
+# game shows "waking the server" for up to a minute on the next visit) and has
+# no disk, so scores reset whenever it restarts. docs/SERVER-SETUP.md lists
+# the ways to fix both.
+#
+# Keep it at ONE instance: rooms and matches live in the memory of a single
+# process. (Two instances would put friends with the same room code on
+# different machines.)
 
 services:
   - type: web
@@ -14,9 +22,38 @@ services:
     # Frankfurt is the closest Render region to the Gulf — ~3x lower ping
     # from Kuwait than the default US-Oregon region.
     region: frankfurt
-    buildCommand: npm ci && npm run build && cd server && npm ci && npm run build
+    # --include=dev: Render sets NODE_ENV=production while building, which
+    # makes a plain "npm ci" skip TypeScript and Vite and the build fail.
+    buildCommand: npm ci --include=dev && npm run build && cd server && npm ci --include=dev && npm run build
     startCommand: node server/dist/index.js
     healthCheckPath: /healthz
     envVars:
       - key: NODE_VERSION
-        value: '20'
+        value: '24'
+      # Render's proxy puts the player's real address first in X-Forwarded-For.
+      # Check with <your-address>/health?whoami=1 — it must show your own IP.
+      - key: TRUST_PROXY
+        value: first
+      # The GitHub Pages site of this repo is always allowed. Add more sites
+      # here (comma-separated) if the game is also published somewhere else:
+      # - key: ALLOWED_ORIGINS
+      #   value: https://play.example.com
+      #
+      # Keep scores on the FREE plan (no disk): a free Upstash Redis database,
+      # see "Keep the scores" in docs/SERVER-SETUP.md. Set both values in the
+      # Render dashboard (Environment), never in this file:
+      # - key: STORE_URL
+      #   sync: false
+      # - key: STORE_TOKEN
+      #   sync: false
+
+    # Keep scores on a PAID plan (Starter or higher): give the service a disk
+    # and point DATA_DIR at it. Remove the "#" from the lines below, change
+    # "plan: free" above to "plan: starter", and add
+    #   - key: DATA_DIR
+    #     value: /var/data
+    # to envVars.
+    # disk:
+    #   name: bash-arena-data
+    #   mountPath: /var/data
+    #   sizeGB: 1

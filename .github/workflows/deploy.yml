@@ -27,8 +27,21 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
+      # A wrong server address breaks online play for everyone without any
+      # error in the build, so say so here. Warnings only: never stops the deploy.
+      - name: Check GAME_SERVER_URL
+        env:
+          URL: ${{ vars.GAME_SERVER_URL }}
+        run: |
+          if [ -z "$URL" ]; then
+            echo "::warning::GAME_SERVER_URL is not set — PLAY ONLINE will ask every player for a server address. See docs/SERVER-SETUP.md."
+          elif ! printf '%s' "$URL" | grep -Eq '^https://[A-Za-z0-9.-]+(:[0-9]+)?/?$'; then
+            echo "::warning::GAME_SERVER_URL should look like https://your-server.onrender.com (https, no spaces, nothing after the name). It is: '$URL'"
+          else
+            echo "Game server: $URL"
+          fi
       - run: npm ci
       - run: npm run build
         env:
