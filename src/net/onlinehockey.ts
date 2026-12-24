@@ -67,7 +67,7 @@ export class OnlineHockey {
     this.engine.clearScene();
     this.world = buildWorld(this.engine.scene, family, game, HALF);
     // Extra pull-back on portrait phones so the whole rink + paddles fit.
-    this.engine.camera.frame(HALF, innerWidth < innerHeight ? 1.62 : 1.28);
+    this.engine.camera.frame(HALF, (portrait) => (portrait ? 1.62 : 1.28));
     this.engine.post.setGrade(FAMILY_GRADE[family.id] ?? {});
 
     const sides = ['bottom', 'top', 'left', 'right'] as const;
