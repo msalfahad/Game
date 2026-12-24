@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { IsoCamera } from './camera';
 import { PostFX } from './postfx';
 import { disposeTree, type DisposeStats } from './gpu';
-import { initViewport, matchInsets, onViewportChange, viewport } from './viewport';
+import { initViewport, matchBlocks, matchInsets, onViewportChange, viewport } from './viewport';
 import {
   QualityGovernor, defaultTier, loadAutoTier, loadSavedTier, lowerOf, saveAutoTier, saveTier, setLiveTier, stepDown, syncQualityUI, type Tier,
 } from './quality';
@@ -93,7 +93,7 @@ export class Engine {
       }
       return protoRemove.apply(this, objects); // several objects: three.js calls remove() again for each
     };
-    this.camera = new IsoCamera(() => ({ w: viewport.w, h: viewport.h, inset: matchInsets() }));
+    this.camera = new IsoCamera(() => ({ w: viewport.w, h: viewport.h, inset: matchInsets(), blocks: matchBlocks() }));
     this.post = new PostFX(this.renderer, this.scene, this.camera.cam);
     this.post.setTier(this.tier);
 

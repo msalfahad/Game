@@ -146,19 +146,56 @@ function update(fromNativeResize = false) {
 /**
  * The part of the canvas a match can use for the arena: what is left between
  * the score HUD on top and the thumbs at the bottom, inside the safe area.
- * Returned as the px to keep clear on each side (all 0 in TV mode).
+ * Returned as the px to keep clear on each side.
  */
 export function matchInsets(): Insets {
   const root = document.documentElement;
-  if (root.classList.contains('tv')) return { top: 0, right: 0, bottom: 0, left: 0 };
   const { w, h, safe, tablet } = state;
+  // The big screen has no thumbs: only its scoreboard row and the caption at the bottom.
+  if (root.classList.contains('tv')) return { top: Math.round(h * 0.13), right: 0, bottom: Math.round(h * 0.08), left: 0 };
   const hud = tablet ? 1.4 : 1;
   // Phones on their side show the HUD as one row in the two top corners and
   // the buttons in the bottom corners: the middle of the screen is free.
   const compact = w > h && h <= 480;
-  const top = compact ? 34 : 128 * hud;
+  // 128 = the score row (6 + 58, or taller: see watchHud) + the clock and the objective under it.
+  const top = compact ? 34 : 6 * hud + Math.max(58 * hud, headsH * 1.09 + 1) + 64 * hud;
   const bottom = compact ? 6 : w > h ? 24 : 104 * (tablet ? 1.25 : 1);
   return { top: safe.top + top, right: safe.right, bottom: safe.bottom + bottom, left: safe.left };
+}
+
+/** Height of the score-card row in px (0 while it is hidden). */
+let headsH = 0;
+
+/**
+ * The score cards are not always the same height (long scores such as "32M",
+ * lives, laps), and the clock hangs right under them: publish the real height
+ * of the row as --heads-h so the clock and the objective move down with it.
+ */
+function watchHud() {
+  const heads = document.getElementById('hudHeads');
+  if (!heads || typeof ResizeObserver === 'undefined') return;
+  new ResizeObserver(() => {
+    const h = Math.ceil(heads.getBoundingClientRect().height);
+    if (h === headsH) return;
+    headsH = h;
+    document.documentElement.style.setProperty('--heads-h', h + 'px');
+  }).observe(heads);
+}
+
+/**
+ * The thumb buttons on screen right now (every control carries the class
+ * `ctl`), in CSS px. The camera keeps the board out from under them.
+ */
+export function matchBlocks(): { x0: number; y0: number; x1: number; y1: number }[] {
+  const out: { x0: number; y0: number; x1: number; y1: number }[] = [];
+  if (document.documentElement.classList.contains('tv')) return out;
+  for (const el of document.querySelectorAll<HTMLElement>('.ctl')) {
+    const r = el.getBoundingClientRect();
+    if (r.width < 8 || r.height < 8 || r.bottom < state.h * 0.35) continue;
+    if (getComputedStyle(el).visibility === 'hidden') continue;
+    out.push({ x0: r.left, y0: r.top, x1: r.right, y1: r.bottom });
+  }
+  return out;
 }
 
 // --- Menus that always fit ------------------------------------------------------
@@ -338,4 +375,5 @@ export function initViewport() {
 
   lockGestures();
   watchScreens();
+  watchHud();
 }

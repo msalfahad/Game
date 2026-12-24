@@ -36,11 +36,12 @@ export interface TvHooks {
   stopMatch: () => void;
 }
 
-// Landscape big screens have room to spare around the arena, so the TV camera
-// sits closer than a phone's. Used by the three online controllers for a viewer.
-const TV_ZOOM = 0.76;
+// The camera now brings the board as close as the screen allows by itself
+// (core/camera.ts fits it between the HUD bands, on a TV as on a phone), so a
+// viewer needs no extra zoom: asking for less than the board would crop it.
+// Kept so the three online controllers still mark their viewer framing.
 export function tvZoom(zoom: number): number {
-  return innerWidth / innerHeight >= 1.3 ? zoom * TV_ZOOM : zoom;
+  return zoom;
 }
 
 export function isTvMode(): boolean {

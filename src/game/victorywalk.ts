@@ -35,7 +35,7 @@ export function victoryWalk(
   });
   // Camera: frame the WHOLE line-up (4 heroes span ~22 units) with headroom
   // for the medals + the winner's jump — not a tight zoom on the middle two.
-  engine.camera.frame(30, 1);
+  engine.camera.frameStage(16, 5);
 
   let t = 0;
   engine.start((dt, elapsed) => {
@@ -99,7 +99,7 @@ function kartVictory(engine: Engine, ranked: Player[], labels: string[], laneZ: 
     p.group.scale.setScalar(1);
     p.setStatusIcon(`${MEDALS[i] ?? i + 1 + '.'} ${labels[i] ?? ''}`.trim(), 6);
   });
-  engine.camera.frame(30, 1);
+  engine.camera.frameStage(15, laneZ);
   let t = 0;
   engine.start((dt, elapsed) => {
     t += dt;

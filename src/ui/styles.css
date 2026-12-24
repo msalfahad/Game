@@ -820,8 +820,11 @@ h1.logo { font-size: calc(clamp(40px, min(17.5vw, var(--vh) * 11.5), 84px * var(
 .head .sc { font-size: calc(17px * var(--hud)); margin-top: calc(-9px * var(--hud)); min-width: calc(32px * var(--hud)); }
 .head .sc.long { font-size: calc(12px * var(--hud)); line-height: calc(17px * var(--hud)); }
 .head.dead::after { font-size: calc(30px * var(--hud)); top: calc(6px * var(--hud)); }
-#clock { top: calc(var(--sat) + 64px * var(--hud)); font-size: calc(19px * var(--hud)); padding: calc(4px * var(--hud)) calc(14px * var(--hud)); }
-#objective { top: calc(var(--sat) + 100px * var(--hud)); font-size: calc(14px * var(--hud)); max-width: calc(var(--app-w) * .92 - var(--sal) - var(--sar)); }
+/* The clock hangs under the score cards, whatever their height is (--heads-h is measured, see viewport.ts). */
+/* (x 1.09: the leader's card is drawn a little bigger) */
+:root { --hud-row: max(58px * var(--hud), var(--heads-h, 0px) * 1.09 + 1px); }
+#clock { top: calc(var(--sat) + 6px * var(--hud) + var(--hud-row)); font-size: calc(19px * var(--hud)); padding: calc(4px * var(--hud)) calc(14px * var(--hud)); }
+#objective { top: calc(var(--sat) + 42px * var(--hud) + var(--hud-row)); font-size: calc(14px * var(--hud)); max-width: calc(var(--app-w) * .92 - var(--sal) - var(--sar)); }
 #mute { top: calc(var(--sat) + 28px * var(--hud)); right: calc(var(--sar) + 6px); width: calc(44px * var(--hud)); height: calc(44px * var(--hud)); font-size: calc(18px * var(--hud)); }
 #quit { top: calc(var(--sat) + 28px * var(--hud)); left: calc(var(--sal) + 6px); width: calc(44px * var(--hud)); height: calc(44px * var(--hud)); font-size: calc(18px * var(--hud)); }
 #quit.ask { width: auto; }
