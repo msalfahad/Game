@@ -9,20 +9,23 @@ import { Lobby } from './rooms.js';
 import { Bucket } from './guard.js';
 import { cacheControlFor, compressedStatic } from './static.js';
 import type { WelcomeMsg } from './protocol.js';
+import { config } from './config.js';
+import { log } from './metrics.js';
+import { installHealth } from './health.js';
+import { installGate, installLifecycle, socketOptions } from './lifecycle.js';
+import { restoreAccounts, startBackup } from './backup.js';
 
 // Bash Arena multiplayer server. Serves the built client from ../dist (when
 // present, e.g. on Render) and runs accounts + rooms + quick-play + matches
-// over Socket.IO. GitHub Pages clients connect cross-origin, so CORS is open.
+// over Socket.IO. GitHub Pages clients connect cross-origin; which sites may do
+// so, the crash policy and the graceful stop live in config.ts / lifecycle.ts.
 
-const PORT = Number(process.env.PORT ?? 3001);
-
-// Last line of defence: a bug in one handler or one room's timer must never
-// take down every other room. Log it and keep serving.
-process.on('uncaughtException', (e) => console.error('[server] uncaught exception (kept running):', e));
-process.on('unhandledRejection', (e) => console.error('[server] unhandled rejection (kept running):', e));
+const PORT = config.port;
 
 const app = express();
 app.disable('x-powered-by');
+// Behind Render / Caddy the real client address is in X-Forwarded-For.
+app.set('trust proxy', config.trustProxy === 'first' ? true : config.trustProxy);
 // The client build lives at repo-root/dist. Depending on where the server is
 // started from (repo root on Render, server/ in dev), probe for index.html.
 const distDir = [resolve(process.cwd(), 'dist'), resolve(process.cwd(), '..', 'dist')]
@@ -34,9 +37,8 @@ if (distDir) {
   app.use(express.static(distDir, {
     setHeaders: (res, filePath) => res.setHeader('Cache-Control', cacheControlFor(relative(distDir, filePath))),
   }));
-  console.log('serving client from', distDir);
+  log.info('client.serving', { dir: distDir });
 }
-app.get('/healthz', (_req, res) => res.json({ ok: true }));
 // The static client (GitHub Pages) fetches this cross-origin, so CORS is open.
 app.get('/leaderboard', (_req, res) => {
   res.set('Access-Control-Allow-Origin', '*');
@@ -45,14 +47,13 @@ app.get('/leaderboard', (_req, res) => {
 });
 
 const http = createServer(app);
-const io = new Server(http, {
-  cors: { origin: '*', methods: ['GET', 'POST'] },
-  // The largest legitimate packet is a ~100-byte input or hello message.
-  maxHttpBufferSize: 16 * 1024,
-});
+const io = new Server(http, socketOptions());
+installGate(io); // allowed sites, connection limits, traffic counters
 
+await restoreAccounts(); // only does something when an online backup is configured
 loadAccounts();
 const lobby = new Lobby();
+installHealth(app, io, () => lobby.stats()); // GET /health and /healthz
 
 // Per-socket rate limits as [burst, refill per second]. A real client sends
 // 30 inputs/s and a handful of lobby actions per minute; anything over the
@@ -169,13 +170,10 @@ io.on('connection', (socket) => {
   });
 });
 
-// Hosts stop the process with SIGTERM on every redeploy: save results first.
-for (const sig of ['SIGTERM', 'SIGINT'] as const) {
-  process.on(sig, () => {
-    flushAccountsSync();
-    process.exit(0);
-  });
-}
+// Hosts stop the process with SIGTERM on every redeploy: tell the players,
+// save results, close every socket (lifecycle.ts). Also the crash policy.
+installLifecycle(http, io, flushAccountsSync);
+startBackup();
 
 // --- TV mode helpers -----------------------------------------------------------
 let tvSeq = 0;
@@ -198,4 +196,12 @@ function lanUrlFor(host: string | undefined): string | undefined {
   return undefined;
 }
 
-http.listen(PORT, () => console.log(`bash-arena server on :${PORT}`));
+http.on('error', (e) => { log.error('server.listen_failed', { port: PORT, err: e }); process.exit(1); });
+http.listen(PORT, () => {
+  log.info('server.start', {
+    port: PORT, version: config.version, commit: config.commit, node: process.version,
+    dataDir: config.dataDir, trustProxy: config.trustProxy, origins: config.origins.join(','),
+  });
+  // Kept word for word: scripts/tv-socket-test.mjs and the QA harness wait for this line.
+  console.log(`bash-arena server on :${PORT}`);
+});
