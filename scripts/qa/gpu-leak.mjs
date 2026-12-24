@@ -119,7 +119,8 @@ try {
       `in play: ${r.id} in match ${r.i} is no heavier than in match ${first.get(r.id).i}`,
       `buffers ${a.Buffer} -> ${b.Buffer}, textures ${a.Texture} -> ${b.Texture}, framebuffers ${a.Framebuffer} -> ${b.Framebuffer}, programs ${a.Program} -> ${b.Program}`);
     const prev = rows[r.i - 2].menu.live.Program;
-    c.ok(r.menu.live.Program <= prev + 1, `menu: playing ${r.id} again (match ${r.i}) adds no shader programs`, `${prev} -> ${r.menu.live.Program}`);
+    // (+3: three.js caches a shadow-pass shader per material variant, and the random rivals bring a few new variants.)
+    c.ok(r.menu.live.Program <= prev + 3, `menu: playing ${r.id} again (match ${r.i}) adds (almost) no shader programs`, `${prev} -> ${r.menu.live.Program}`);
   }
   // 4. Absolute ceiling in the menu (a phone should hold almost nothing while idle).
   const last = rows[rows.length - 1].menu;

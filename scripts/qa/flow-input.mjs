@@ -54,7 +54,8 @@ const frame = (page, ms = 50) => page.clock.runFor(ms);
   const p1 = await you();
   c.ok(p1.x > p0.x + 0.5, 'the hero really moved right', `${p0.x.toFixed(1)} -> ${p1.x.toFixed(1)}`);
   await turbo(page, 1500); const p2 = await you(); await turbo(page, 1500); const p3 = await you();
-  c.ok(Math.abs(p3.x - p2.x) < 0.3, 'and stays put afterwards', `${p2.x.toFixed(2)} -> ${p3.x.toFixed(2)}`);
+  // A stuck key would carry the hero ~13 units in 1.5 s; a rival bumping into the idle hero moves it well under 1.
+  c.ok(Math.abs(p3.x - p2.x) < 2 && (await inp(page)).ax === 0, 'and stays put afterwards', `${p2.x.toFixed(2)} -> ${p3.x.toFixed(2)}`);
 
   // 2. Caps Lock: letters arrive upper case.
   await page.evaluate(() => dispatchEvent(new KeyboardEvent('keydown', { key: 'A', code: 'KeyA', bubbles: true })));
