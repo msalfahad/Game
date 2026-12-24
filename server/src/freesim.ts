@@ -1224,31 +1224,48 @@ export class FreeSim {
         p.tz = t ? t.z : 0;
       }
     } else if (this.mech === 'climb') {
-      // Climb straight up; sidestep only a boulder that is on a collision
-      // course and can still be cleared in time (mirrors client climb.ts).
-      let dodge = 0, bestDz = Infinity;
-      for (const e of this.ents.values()) {
-        if (e.type !== ET.LOG) continue;
-        const dz = p.z - e.z;
-        if (dz <= 0 || dz > 22 || dz > bestDz) continue;
-        const t = dz / (e.vz + 6);
-        const rw = CLIMB_W - 1.5;
-        let rx = e.x + e.vx * t;
+      // Climb straight up; sidestep only the soonest boulder or guardian
+      // fireball that is on a collision course and can still be cleared in
+      // time (mirrors client climb.ts).
+      const reachRate = this.mods.volcano ? 9 : 5; // sideways ground covered per second
+      const rw = CLIMB_W - 1.5;
+      let dodge = 0, soonest = Infinity;
+      const consider = (x: number, z: number, vx: number, vz: number, rad: number, t0: number) => {
+        const dz = p.z - 6 * t0 - z; // t0 = s until it lands (fireballs in the air)
+        if (dz < -rad || dz > 30) return;
+        const t = t0 + Math.max(0, dz) / (vz + 6);
+        if (t >= soonest) return;
+        let rx = x + vx * (t - t0);
         if (rx > rw) rx = 2 * rw - rx; else if (rx < -rw) rx = -2 * rw - rx;
         const gap = p.x - rx;
-        const need = HITBOX + 2.8 - Math.abs(gap);
-        if (need <= 0) continue;
-        bestDz = dz;
+        const need = rad - Math.abs(gap);
+        if (need <= 0) return;
+        soonest = t;
         dodge = 0;
-        const reach = (this.mods.volcano ? 9 : 5) * t; // sideways ground the bot can cover in time
-        if (need < reach) {
-          dodge = (gap >= 0 ? 1 : -1) * (need + 2);
-          if (Math.abs(p.x + dodge) > CLIMB_W - 2) dodge = -(gap >= 0 ? 1 : -1) * (HITBOX + 2.8 + Math.abs(gap) + 2);
-          if (Math.abs(dodge) > reach + 2) dodge = 0;
+        if (need < reachRate * t) {
+          const side = gap >= 0 ? 1 : -1;
+          dodge = side * (need + 2);
+          if (Math.abs(p.x + dodge) > CLIMB_W - 2) dodge = -side * (rad + Math.abs(gap) + 2);
+          if (Math.abs(dodge) > reachRate * t + 2) dodge = 0;
+        }
+      };
+      for (const e of this.ents.values()) {
+        if (e.type === ET.LOG) consider(e.x, e.z, e.vx, e.vz, HITBOX + 2.8, 0);
+        else if (e.type === ET.MISSILE) {
+          const big = (e.extra & 4) !== 0;
+          const r = big ? 4.5 : 3, ground = r * 0.7, rad = HITBOX + r * 0.8 + 0.8;
+          if (e.y > ground + 0.05) {
+            const tl = (e.vy + Math.sqrt(e.vy * e.vy + 60 * (e.y - ground))) / 30;
+            consider(e.x + e.vx * tl, e.z + e.vz * tl, 0, 9 + (big ? 3 : 0), rad, tl);
+          } else consider(e.x, e.z, e.vx, e.vz, rad, 0);
         }
       }
       p.tx = Math.max(-CLIMB_W + 2, Math.min(CLIMB_W - 2, p.x + dodge * 1.6 + (Math.random() - 0.5) * BOT_ERR * 8));
       p.tz = p.z - 12;
+      if (dodge !== 0) {
+        p.tz = p.z - 4; // commit to the sidestep and look again soon
+        p.retarget = Math.min(p.retarget, 0.12 + BOT_LAPSE * 0.5);
+      }
     } else if (this.mods.hz === 'lasers') {
       // Laser Dodge: hold a ring in the outer half (a beam crawls near the hub
       // and a hop cannot outlast it there) and shuffle along it.
