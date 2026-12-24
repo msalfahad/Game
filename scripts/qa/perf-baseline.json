@@ -1,0 +1,303 @@
+{
+ "note": "Per-game frame budget baseline (Medium tier, 390x780, seed 12345). Rewritten by `node scripts/qa/games.mjs --update`.",
+ "tier": "medium",
+ "games": {
+  "frost-1": {
+   "calls": 94,
+   "triangles": 79589,
+   "textures": 27,
+   "geometries": 61,
+   "programs": 25,
+   "objects": 187,
+   "cpu": 0.25
+  },
+  "frost-2": {
+   "calls": 104,
+   "triangles": 72760,
+   "textures": 27,
+   "geometries": 62,
+   "programs": 25,
+   "objects": 197,
+   "cpu": 0.283
+  },
+  "frost-3": {
+   "calls": 95,
+   "triangles": 77138,
+   "textures": 27,
+   "geometries": 74,
+   "programs": 26,
+   "objects": 189,
+   "cpu": 0.273
+  },
+  "frost-4": {
+   "calls": 53,
+   "triangles": 70615,
+   "textures": 26,
+   "geometries": 43,
+   "programs": 23,
+   "objects": 174,
+   "cpu": 0.311
+  },
+  "inferno-1": {
+   "calls": 82,
+   "triangles": 76529,
+   "textures": 26,
+   "geometries": 64,
+   "programs": 24,
+   "objects": 171,
+   "cpu": 0.2
+  },
+  "inferno-2": {
+   "calls": 257,
+   "triangles": 63337,
+   "textures": 26,
+   "geometries": 39,
+   "programs": 27,
+   "objects": 270,
+   "cpu": 0.396
+  },
+  "inferno-3": {
+   "calls": 76,
+   "triangles": 67636,
+   "textures": 26,
+   "geometries": 74,
+   "programs": 27,
+   "objects": 168,
+   "cpu": 0.159
+  },
+  "inferno-4": {
+   "calls": 85,
+   "triangles": 88165,
+   "textures": 28,
+   "geometries": 68,
+   "programs": 28,
+   "objects": 209,
+   "cpu": 0.273
+  },
+  "dune-1": {
+   "calls": 492,
+   "triangles": 76169,
+   "textures": 28,
+   "geometries": 311,
+   "programs": 32,
+   "objects": 441,
+   "cpu": 0.822
+  },
+  "dune-2": {
+   "calls": 113,
+   "triangles": 64512,
+   "textures": 26,
+   "geometries": 96,
+   "programs": 33,
+   "objects": 207,
+   "cpu": 0.178
+  },
+  "dune-3": {
+   "calls": 171,
+   "triangles": 63242,
+   "textures": 27,
+   "geometries": 153,
+   "programs": 32,
+   "objects": 325,
+   "cpu": 0.25
+  },
+  "dune-4": {
+   "calls": 85,
+   "triangles": 94066,
+   "textures": 30,
+   "geometries": 68,
+   "programs": 36,
+   "objects": 181,
+   "cpu": 0.222
+  },
+  "wild-1": {
+   "calls": 669,
+   "triangles": 83904,
+   "textures": 29,
+   "geometries": 633,
+   "programs": 37,
+   "objects": 1116,
+   "cpu": 1.955
+  },
+  "wild-2": {
+   "calls": 97,
+   "triangles": 73712,
+   "textures": 27,
+   "geometries": 80,
+   "programs": 36,
+   "objects": 214,
+   "cpu": 0.31
+  },
+  "wild-3": {
+   "calls": 226,
+   "triangles": 72763,
+   "textures": 26,
+   "geometries": 215,
+   "programs": 35,
+   "objects": 380,
+   "cpu": 0.422
+  },
+  "wild-4": {
+   "calls": 120,
+   "triangles": 86416,
+   "textures": 25,
+   "geometries": 114,
+   "programs": 39,
+   "objects": 224,
+   "cpu": 0.277
+  },
+  "sky-1": {
+   "calls": 554,
+   "triangles": 90632,
+   "textures": 25,
+   "geometries": 426,
+   "programs": 42,
+   "objects": 771,
+   "cpu": 1.067
+  },
+  "sky-2": {
+   "calls": 76,
+   "triangles": 64070,
+   "textures": 26,
+   "geometries": 74,
+   "programs": 39,
+   "objects": 180,
+   "cpu": 0.229
+  },
+  "sky-3": {
+   "calls": 61,
+   "triangles": 72840,
+   "textures": 26,
+   "geometries": 57,
+   "programs": 40,
+   "objects": 168,
+   "cpu": 0.217
+  },
+  "sky-4": {
+   "calls": 68,
+   "triangles": 79554,
+   "textures": 25,
+   "geometries": 102,
+   "programs": 40,
+   "objects": 729,
+   "cpu": 0.333
+  },
+  "mech-1": {
+   "calls": 78,
+   "triangles": 66177,
+   "textures": 25,
+   "geometries": 72,
+   "programs": 37,
+   "objects": 179,
+   "cpu": 0.222
+  },
+  "mech-2": {
+   "calls": 78,
+   "triangles": 64455,
+   "textures": 25,
+   "geometries": 75,
+   "programs": 37,
+   "objects": 184,
+   "cpu": 0.2
+  },
+  "mech-3": {
+   "calls": 88,
+   "triangles": 65451,
+   "textures": 25,
+   "geometries": 104,
+   "programs": 37,
+   "objects": 186,
+   "cpu": 0.208
+  },
+  "mech-4": {
+   "calls": 80,
+   "triangles": 71279,
+   "textures": 25,
+   "geometries": 76,
+   "programs": 37,
+   "objects": 184,
+   "cpu": 0.2
+  },
+  "pirate-1": {
+   "calls": 90,
+   "triangles": 74047,
+   "textures": 26,
+   "geometries": 89,
+   "programs": 40,
+   "objects": 187,
+   "cpu": 0.25
+  },
+  "pirate-2": {
+   "calls": 190,
+   "triangles": 65602,
+   "textures": 25,
+   "geometries": 195,
+   "programs": 39,
+   "objects": 307,
+   "cpu": 0.341
+  },
+  "pirate-3": {
+   "calls": 84,
+   "triangles": 64609,
+   "textures": 26,
+   "geometries": 93,
+   "programs": 40,
+   "objects": 189,
+   "cpu": 0.239
+  },
+  "pirate-4": {
+   "calls": 157,
+   "triangles": 374290,
+   "textures": 36,
+   "geometries": 164,
+   "programs": 45,
+   "objects": 323,
+   "cpu": 0.455
+  },
+  "classic-1": {
+   "calls": 82,
+   "triangles": 66873,
+   "textures": 26,
+   "geometries": 83,
+   "programs": 42,
+   "objects": 181,
+   "cpu": 0.217
+  },
+  "classic-2": {
+   "calls": 94,
+   "triangles": 65386,
+   "textures": 26,
+   "geometries": 98,
+   "programs": 42,
+   "objects": 190,
+   "cpu": 0.238
+  },
+  "classic-3": {
+   "calls": 160,
+   "triangles": 66202,
+   "textures": 25,
+   "geometries": 162,
+   "programs": 41,
+   "objects": 265,
+   "cpu": 0.391
+  },
+  "classic-4": {
+   "calls": 91,
+   "triangles": 65383,
+   "textures": 26,
+   "geometries": 105,
+   "programs": 42,
+   "objects": 190,
+   "cpu": 0.222
+  },
+  "classic-5": {
+   "calls": 89,
+   "triangles": 66024,
+   "textures": 26,
+   "geometries": 122,
+   "programs": 42,
+   "objects": 190,
+   "cpu": 0.229
+  }
+ }
+}

@@ -1,0 +1,49 @@
+{
+ "390x780": {},
+ "360x640": {
+  "overlap: hudHeads x quit": [
+   "dune-1"
+  ],
+  "overlap: hudHeads x mute": [
+   "dune-1"
+  ]
+ },
+ "640x360": {
+  "overlap: mute x objective": [
+   "frost-1",
+   "frost-2",
+   "frost-3",
+   "frost-4",
+   "inferno-1",
+   "inferno-2",
+   "inferno-3",
+   "inferno-4",
+   "dune-1",
+   "dune-2",
+   "dune-4",
+   "wild-1",
+   "wild-2",
+   "wild-3",
+   "wild-4",
+   "sky-1",
+   "sky-2",
+   "sky-3",
+   "sky-4",
+   "mech-1",
+   "mech-2",
+   "mech-3",
+   "mech-4",
+   "pirate-1",
+   "pirate-3",
+   "pirate-4",
+   "classic-1",
+   "classic-2",
+   "classic-3",
+   "classic-4",
+   "classic-5"
+  ],
+  "overlap: mzUI x objective": [
+   "dune-4"
+  ]
+ }
+}

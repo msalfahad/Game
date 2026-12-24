@@ -7,9 +7,14 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:debug": "tsc --noEmit && BA_SOURCEMAP=1 vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "build:single": "npm run build && node scripts/build-single.mjs"
+    "build:single": "npm run build && node scripts/build-single.mjs",
+    "qa": "scripts/qa/all.sh merged",
+    "qa:quick": "scripts/qa/all.sh quick",
+    "qa:full": "scripts/qa/all.sh full",
+    "qa:perf": "scripts/qa/all.sh perf"
   },
   "dependencies": {
     "socket.io-client": "^4.8.3",

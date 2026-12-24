@@ -46,9 +46,9 @@ for (const f of readdirSync(charDir)) {
 const animDir = join(charDir, 'anim');
 const anims = {};
 for (const f of readdirSync(animDir)) {
-  if (!f.endsWith('.png')) continue;
-  const key = f.replace('.png', '');
-  anims[key] = 'data:image/png;base64,' + readFileSync(join(animDir, f)).toString('base64');
+  if (!f.endsWith('.webp')) continue;
+  const key = f.replace('.webp', '');
+  anims[key] = 'data:image/webp;base64,' + readFileSync(join(animDir, f)).toString('base64');
 }
 html = html.replace(
   '<script type="module">',

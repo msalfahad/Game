@@ -441,6 +441,7 @@ export class Match {
     this.input.setEnabled(false);
     this.endIntro();
     HUD.showHud(false);
+    this.game?.dispose?.();
     // Sweep any per-game button overlay so a match quit mid-play (or a new
     // match) never leaves a previous game's buttons on screen (e.g. the kart's
     // SPEED / ITEM buttons bleeding into another game).

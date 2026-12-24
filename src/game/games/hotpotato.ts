@@ -303,6 +303,11 @@ export class HotPotatoGame implements GameModule {
     document.addEventListener('pointerdown', this.onDown);
   }
 
+  /** The ✕ button skips doFinish(): without this the tap listener stayed on the page for good. */
+  dispose() {
+    document.removeEventListener('pointerdown', this.onDown);
+  }
+
   private updateCount() {
     if (!this.countEl) return;
     this.countEl.textContent = String(Math.floor(this.armT));

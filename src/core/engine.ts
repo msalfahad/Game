@@ -3,7 +3,7 @@ import { IsoCamera } from './camera';
 import { PostFX } from './postfx';
 import { disposeTree, type DisposeStats } from './gpu';
 import {
-  QualityGovernor, defaultTier, loadAutoTier, loadSavedTier, lowerOf, saveAutoTier, saveTier, stepDown, syncQualityUI, type Tier,
+  QualityGovernor, defaultTier, loadAutoTier, loadSavedTier, lowerOf, saveAutoTier, saveTier, setLiveTier, stepDown, syncQualityUI, type Tier,
 } from './quality';
 
 // Owns the renderer, scene, isometric camera and the animation loop.
@@ -37,6 +37,8 @@ export class Engine {
   readonly camera: IsoCamera;
   readonly post: PostFX;
   private clock = new THREE.Clock();
+  /** Seconds of running game loop this session (frames are capped at 50 ms, so a hidden tab adds nothing). */
+  private elapsed = 0;
   private raf = 0;
   private update: ((dt: number, elapsed: number) => void) | null = null;
   private hitstopT = 0;
@@ -46,6 +48,8 @@ export class Engine {
   private tier: Tier;
   private governor = new QualityGovernor();
   private lastFrameAt = 0;
+  /** The tier the governor last stepped down from, while that step is still on trial. */
+  private tierBeforeDrop: Tier | null = null;
   /** Objects taken out of the scene during a match; their GPU memory is freed with the arena. */
   private removed = new Set<THREE.Object3D>();
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -60,6 +64,7 @@ export class Engine {
     this.renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false });
     this.chosenTier = loadSavedTier() ?? defaultTier(isMobile());
     this.tier = lowerOf(this.chosenTier, loadAutoTier());
+    setLiveTier(this.tier);
     // Phones have very high device-pixel-ratios; rendering at full 2x is the
     // biggest cause of mobile frame drops, so every tier caps it.
     this.renderer.setPixelRatio(tierSpec(this.tier).pixelRatio);
@@ -69,13 +74,20 @@ export class Engine {
     document.body.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    // Remember everything removed from the scene mid-match (spent particles,
-    // projectiles, pickups, broken tiles): three.js keeps their buffers on the
-    // GPU until they are disposed, which clearScene() does for the whole match.
-    const sceneRemove = this.scene.remove.bind(this.scene);
-    this.scene.remove = (...objects: THREE.Object3D[]) => {
-      for (const o of objects) if (o && o.parent === this.scene) this.removed.add(o);
-      return sceneRemove(...objects);
+    // Remember everything detached from the scene graph mid-match (spent
+    // particles, projectiles, pickups, an item leaving a hero's hand): three.js
+    // keeps their buffers on the GPU until they are disposed, which
+    // releaseGpu() does for the whole match. Hooked on Object3D.remove so it
+    // also sees children of nested groups, not only the scene's own children.
+    const scene = this.scene, removed = this.removed;
+    const protoRemove = THREE.Object3D.prototype.remove;
+    THREE.Object3D.prototype.remove = function (this: THREE.Object3D, ...objects: THREE.Object3D[]) {
+      if (objects.length === 1 && objects[0]?.parent === this) {
+        let root: THREE.Object3D = this;
+        while (root.parent) root = root.parent;
+        if (root === scene) removed.add(objects[0]);
+      }
+      return protoRemove.apply(this, objects); // several objects: three.js calls remove() again for each
     };
     this.camera = new IsoCamera();
     this.post = new PostFX(this.renderer, this.scene, this.camera.cam);
@@ -121,12 +133,14 @@ export class Engine {
     this.chosenTier = tier;
     saveTier(tier);
     saveAutoTier(null);
+    this.tierBeforeDrop = null;
     this.governor.reset();
     this.applyTier(tier);
   }
 
   private applyTier(tier: Tier) {
     this.tier = tier;
+    setLiveTier(tier);
     const spec = tierSpec(tier);
     this.renderer.setPixelRatio(spec.pixelRatio);
     this.renderer.setSize(innerWidth, innerHeight);
@@ -167,6 +181,7 @@ export class Engine {
     this.clock.getDelta(); // discard the first (large) delta
     this.lastFrameAt = 0;
     this.gpuReleased = false;
+    this.tierBeforeDrop = null; // a drop still on trial when the last match ended is kept
     this.governor.resume();
     this.applyShadowBudget(); // the arena was (re)built since the last start
     this.loop();
@@ -221,27 +236,41 @@ export class Engine {
       this.slowT = Math.max(0, this.slowT - raw);
       dt *= this.slowScale;
     }
-    this.update(dt, this.clock.elapsedTime);
+    const t0 = performance.now();
+    // Game time, not wall-clock time: a tab that was in the background for a
+    // minute must not hand the game a minute-long jump (spawn timers, phases).
+    this.elapsed += raw;
+    this.update(dt, this.elapsed);
     this.camera.tickShake(raw);
     this.post.render(raw);
-    this.watchFrameRate();
+    this.watchFrameRate(t0, performance.now() - t0);
     this.raf = requestAnimationFrame(this.loop);
   };
 
   /**
-   * Automatic quality: when the real frame rate stays low for a few seconds,
-   * step one tier down. It never steps back up by itself (no flip-flopping
-   * mid-match); picking a tier in the menu re-arms it.
+   * Automatic quality: when the real frame rate stays low for a few seconds
+   * and the GPU is the likely cause, step one tier down. If that bought no
+   * frames, step back. It never goes above the tier the match started on;
+   * picking a tier in the menu re-arms it.
    */
-  private watchFrameRate() {
-    const now = performance.now();
+  private watchFrameRate(now: number, busyMs: number) {
     const frameMs = this.lastFrameAt ? now - this.lastFrameAt : 0;
     this.lastFrameAt = now;
+    if (!frameMs) return;
     const lower = stepDown(this.tier);
-    if (!lower || !frameMs || !this.governor.frame(frameMs)) return;
-    console.info(`[quality] frame rate stayed low (${this.governor.lastFps.toFixed(0)} FPS) — ${this.tier} → ${lower}`);
-    this.applyTier(lower);
-    saveAutoTier(lower);
+    const verdict = this.governor.frame(frameMs, busyMs, !!lower);
+    if (verdict === 'down' && lower) {
+      console.info(`[quality] frame rate stayed low (${this.governor.lastFps.toFixed(0)} FPS) — ${this.tier} → ${lower}`);
+      this.tierBeforeDrop = this.tier;
+      this.applyTier(lower);
+      saveAutoTier(lower);
+    } else if (verdict === 'undo' && this.tierBeforeDrop) {
+      const back = this.tierBeforeDrop;
+      this.tierBeforeDrop = null;
+      console.info(`[quality] ${this.tier} was no faster (${this.governor.lastFps.toFixed(0)} FPS) — back to ${back}`);
+      this.applyTier(back);
+      saveAutoTier(back === this.chosenTier ? null : back);
+    }
   }
 
   /**

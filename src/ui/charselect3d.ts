@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { makeCharInstance } from '../game/char3d';
 import { poseRig, type Rig, type AnimState } from '../game/charanim';
+import { disposeTree } from '../core/gpu';
 
 // Live animated 3D heroes on the "Choose your hero" screen. One shared WebGL
 // renderer draws every hero into its own tile rectangle (scissor viewports),
@@ -29,12 +30,14 @@ let raf = 0;
 let running = false;
 let selectedKey = '';
 let lastFrame = 0;
-// The hero models are ~650 KB each, so nothing is downloaded at boot: the
+// The (light) hero models are ~250 KB each, so nothing is downloaded at boot: the
 // renderer is created the first time the hero screen opens, and the models
 // then load one at a time — the selected hero first — only while the screen is
 // showing. Tiles keep their static portrait until their model arrives.
 let pendingEntries: { key: string; imgEl: HTMLElement }[] | null = null;
 let loading = false;
+// True while this screen's WebGL context holds models and a full-size canvas.
+let holdsGpu = false;
 
 // The results podium borrows the same renderer and the same hero instances:
 // each podium "view" draws one hero tile into another element's rectangle
@@ -66,7 +69,7 @@ function loadNextModel() {
       tile.imgEl.style.visibility = 'hidden'; // swap the static portrait for the live 3D
     }
     loadNextModel();
-  });
+  }, true); // light model: a tile is ~100 px wide
 }
 
 export function setCharSelectSelected(key: string) {
@@ -183,6 +186,8 @@ export function startCharSelect3d() {
   }
   if (running || !renderer) return;
   running = true;
+  holdsGpu = true;
+  onResize(); // the canvas was shrunk to 1x1 when the screen closed
   loadNextModel();
   if (canvasEl) canvasEl.style.display = 'block';
   const loop = (now: number) => {
@@ -213,4 +218,14 @@ export function stopCharSelect3d() {
   if (raf) cancelAnimationFrame(raf);
   raf = 0;
   if (canvasEl) canvasEl.style.display = 'none';
+  // This screen has its own WebGL context. Left alone it kept eight hero
+  // models, their textures and a full-screen (2x, antialiased) drawing buffer
+  // alive through every match. Give all of it back the moment the screen
+  // closes; three.js uploads it again if the player returns.
+  if (holdsGpu && renderer) {
+    holdsGpu = false;
+    disposeTree(tiles.map((t) => t.scene), undefined, true);
+    renderer.renderLists.dispose();
+    renderer.setSize(1, 1, false);
+  }
 }

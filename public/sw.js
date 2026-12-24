@@ -2,9 +2,11 @@
 // online (no stale-version-on-phone problem); the cache is only a fallback so
 // the game still opens and plays offline after the first visit.
 //
-// Bump CACHE when this file's behaviour changes: the old cache is deleted on
-// activate.
-const CACHE = 'ba-v2';
+// Bump CACHE when this file's behaviour changes, or when asset files were
+// renamed / replaced by another format: the old cache is deleted on activate.
+// v3: voices became MP3 (the old cache held up to 13 MB of WAV), the 2D hero
+// strips became WebP, and light hero models were added.
+const CACHE = 'ba-v3';
 // Where the game page itself is kept, whatever query it was opened with
 // (an invite link is "…/?room=ABCD" — it must still start offline later).
 const SHELL = './';

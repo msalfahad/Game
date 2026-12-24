@@ -61,9 +61,10 @@ export interface DisposeStats { geometries: number; materials: number; textures:
  * materials and their textures, skeleton bone textures, shadow maps and
  * instanced-mesh buffers. Resources tagged with keepAlive() are left alone.
  * The objects themselves are not modified, so a tree that is rendered again
- * later just re-uploads what it needs.
+ * later just re-uploads what it needs. `force` also frees keepAlive() assets
+ * (used by the hero-select preview when its screen closes).
  */
-export function disposeTree(roots: Iterable<THREE.Object3D>, stats: DisposeStats = { geometries: 0, materials: 0, textures: 0, shadowMaps: 0, skeletons: 0 }): DisposeStats {
+export function disposeTree(roots: Iterable<THREE.Object3D>, stats: DisposeStats = { geometries: 0, materials: 0, textures: 0, shadowMaps: 0, skeletons: 0 }, force = false): DisposeStats {
   const seen = new Set<unknown>();
   const once = (r: unknown): boolean => {
     if (!r || seen.has(r)) return false;
@@ -74,14 +75,14 @@ export function disposeTree(roots: Iterable<THREE.Object3D>, stats: DisposeStats
     const mesh = o as THREE.Mesh;
     // Sprites all share one module-level quad inside three.js — never free it.
     const geo = (o as THREE.Sprite).isSprite ? null : mesh.geometry;
-    if (geo && once(geo) && !kept(geo)) { geo.dispose(); stats.geometries++; }
+    if (geo && once(geo) && (force || !kept(geo))) { geo.dispose(); stats.geometries++; }
     const mats = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : [];
     for (const mat of mats) {
       if (!once(mat)) continue;
       for (const t of materialTextures(mat)) {
-        if (once(t) && !kept(t)) { t.dispose(); stats.textures++; }
+        if (once(t) && (force || !kept(t))) { t.dispose(); stats.textures++; }
       }
-      if (!kept(mat)) { mat.dispose(); stats.materials++; }
+      if (force || !kept(mat)) { mat.dispose(); stats.materials++; }
     }
     // Each skinned clone owns its own bone texture, even when the mesh data is shared.
     const skeleton = (o as THREE.SkinnedMesh).skeleton;
