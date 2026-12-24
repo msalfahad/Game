@@ -12,8 +12,10 @@ import * as HUD from '../ui/hud';
 import { koTaunt } from '../game/taunt';
 import { characterVoice } from '../core/voice-barks';
 import { net } from './client';
-import { InterpDelay, unitAxes } from './interp';
-import { ET, INPUT_RATE, type MatchEndMsg, type MatchStartMsg, type StateMsg } from './protocol';
+import { SnapBuffer, unitAxes } from './interp';
+import { Predictor, RealClock, type Body } from './predict';
+import { bannerNames, tvTaunt } from './names';
+import { ET, type MatchEndMsg, type MatchStartMsg, type StateMsg } from './protocol';
 import { spawnBolt, tickBolts, type Bolt } from '../game/boltfx';
 import { victoryWalk } from '../game/victorywalk';
 import { FAMILY_GRADE } from '../core/postfx';
@@ -39,8 +41,6 @@ const VOLCANO_PACE = 0.56;
 const SIGN_HW = 4.6;
 const SIGN_HD = 1.1;
 
-interface Snap { at: number; msg: StateMsg; }
-
 const TEAM_COLS = [0x4dc3ff, 0xff4d4d];
 
 export class OnlineFreeRoam {
@@ -54,20 +54,21 @@ export class OnlineFreeRoam {
   private spectator = false;
   private humans = new Set<number>();
   private half = 30;
-  private interp = new InterpDelay();
-  private snaps: Snap[] = [];
+  private buf = new SnapBuffer<StateMsg>();
+  private names: string[] = []; // banner label per slot: the player's name, or the hero for a bot
+  private clock = new RealClock();
+  private view: Body = { x: 0, z: 0, vx: 0, vz: 0 };
+  private pred = new Predictor((b, ax, ay, dt) => this.moveStep(b, ax, ay, dt));
   private entMeshes = new Map<number, THREE.Object3D>();
   private tileMeshes: THREE.Mesh[] = [];
   private beamMeshes: THREE.Group[] = [];
   private gateMeshes: THREE.Mesh[] = [];
   private heldMeshes: (THREE.Mesh | null)[] = [null, null, null, null];
-  private seq = 0;
   private jumpQueued = false;
   private ultQueued = false;
   private predictJump = false; // jump press not yet shown by local prediction
   private ax = 0; // this frame's movement axes, unit-clamped like the server does
   private ay = 0;
-  private inputTimer = 0;
   private running = false;
   private youScoreShown = -1;
   private bolts: Bolt[] = [];
@@ -91,8 +92,9 @@ export class OnlineFreeRoam {
     this.humans = new Set(msg.players.filter((pi) => !pi.bot).map((pi) => pi.slot));
     this.half = this.game.mechanic === 'icepush' ? 21 : 30; // ice push = small round rink
     const isClimb = this.game.mechanic === 'climb';
-    this.snaps = [];
-    this.seq = 0;
+    this.names = bannerNames(msg.players);
+    this.buf.reset();
+    this.clock = new RealClock();
     this.entMeshes.clear();
     this.tileMeshes = [];
     this.beamMeshes = [];
@@ -155,15 +157,30 @@ export class OnlineFreeRoam {
       this.input.setMode('float');
     }
 
+    const me = this.players[this.youSlot];
+    this.pred.reset(me?.x ?? 0, me?.z ?? 0);
     net.cb.onState = (m) => this.onState(m);
     net.cb.onMatchEnd = (m) => this.end(m);
+    // Re-connected into this same game: forget what was buffered before the gap.
+    net.cb.onResync = () => { this.buf.reset(); const y = this.players[this.youSlot]; this.pred.reset(y?.x ?? 0, y?.z ?? 0); };
 
     this.running = true;
-    (window as any).__ONLINE_DEBUG = () =>
-      this.players.map((p) => ({ slot: p.index, team: p.team, x: Math.round(p.x * 10) / 10, z: Math.round(p.z * 10) / 10, score: p.score, lives: p.lives, dead: p.dead }));
+    // Test / debug hook; `.net` says which server tick is on screen and what was received.
+    (window as any).__ONLINE_DEBUG = () => Object.assign(
+      this.players.map((p) => ({ slot: p.index, team: p.team, x: Math.round(p.x * 10) / 10, z: Math.round(p.z * 10) / 10, score: p.score, lives: p.lives, dead: p.dead })),
+      {
+        net: {
+          renderTick: this.buf.renderTick, newestTick: this.buf.newest?.tick ?? 0, delayMs: Math.round(this.buf.delayMs),
+          youSlot: this.youSlot, predError: this.pred.lastError, unacked: this.pred.unacked, seq: this.pred.seq,
+          pos: this.players.map((p) => [p.x, p.z]),
+          dead: this.players.map((p) => p.dead),
+          snaps: this.buf.snaps.map((sn) => ({ tick: sn.tick, pos: sn.msg.players.map((q) => [q[0], q[1], q[2]]) })),
+        },
+      },
+    );
     SFX.unlock();
     SFX.start();
-    HUD.banner(this.game.name + '!', '#' + new THREE.Color(family.theme.trim).getHexString());
+    if (!msg.resume) HUD.banner(this.game.name + '!', '#' + new THREE.Color(family.theme.trim).getHexString());
     this.engine.start((dt, elapsed) => this.tick(dt, elapsed));
   }
 
@@ -431,9 +448,7 @@ export class OnlineFreeRoam {
 
   // --- state ---------------------------------------------------------------------
   private onState(m: StateMsg) {
-    this.snaps.push({ at: performance.now(), msg: m });
-    this.interp.onSnapshot();
-    if (this.snaps.length > 30) this.snaps.shift();
+    this.buf.push(m.tick, m);
     HUD.setClock(m.timeLeft);
 
     const mech = this.game.mechanic;
@@ -456,7 +471,7 @@ export class OnlineFreeRoam {
         p.dead = true;
         HUD.markDead(p);
         SFX.out();
-        HUD.banner(p.you ? 'YOU ARE OUT!' : p.hero.name + ' IS OUT!', '#FF4D4D');
+        HUD.banner(p.you ? 'YOU ARE OUT!' : this.names[slot] + ' IS OUT!', '#FF4D4D');
       }
       p.freezeT = freezeT;
       if (mech === 'icepush' && freezeT > 0) p.zapped = true;
@@ -476,14 +491,9 @@ export class OnlineFreeRoam {
       }
       if (p.you) {
         p.cd = cd;
-        const err = Math.hypot(x - p.x, z - p.z);
-        if (err > 5) {
-          p.x = x; p.z = z;
-          p.vx = ps[3]; p.vz = ps[4];
-        } else {
-          p.x += (x - p.x) * 0.2;
-          p.z += (z - p.z) * 0.2;
-        }
+        // Reconcile with the server: its position + velocity after input `ack`,
+        // plus a replay of the inputs it has not confirmed yet (src/net/predict.ts).
+        this.pred.reconcile(m.tick, m.ack, x, z, ps[3], ps[4]);
       }
     }
 
@@ -541,8 +551,10 @@ export class OnlineFreeRoam {
         SFX.fall();
         this.burst(p.x, p.z, p.hero.col, 18);
         this.engine.camera.shake(2);
-        HUD.banner(p.you ? 'YOU FELL!' : p.hero.name + ' FELL!', p.hero.col);
-        koTaunt(p, this.players);
+        HUD.banner(p.you ? 'YOU FELL!' : this.names[ev.slot] + ' FELL!', p.hero.col);
+        if (this.spectator) tvTaunt(p, this.players, this.names, this.humans);
+        else koTaunt(p, this.players);
+        // Cosmetic online (effects only): your own hero and the inputs stay on real time.
         this.engine.slowmo(p.you ? 0.4 : 0.5, p.you ? 0.6 : 0.4);
       } else if (ev.t === 'pick') {
         if (p.you || (this.spectator && this.humans.has(ev.slot))) SFX.gem();
@@ -557,12 +569,12 @@ export class OnlineFreeRoam {
           // Snowball perk: speed shoes.
           SFX.power();
           p.setStatusIcon('👟', 5);
-          HUD.banner(p.you ? '👟 SPEED x2!' : `👟 ${p.hero.name} IS FAST!`, '#7ED321');
+          HUD.banner(p.you ? '👟 SPEED x2!' : `👟 ${this.names[ev.slot]} IS FAST!`, '#7ED321');
         } else if (ev.k === 6) {
           // Snowball perk: shield.
           SFX.power();
           p.setStatusIcon('🛡️', 5);
-          HUD.banner(p.you ? '🛡️ SHIELD! Hits on you do not count' : `🛡️ ${p.hero.name} IS SHIELDED!`, '#9ADFFF');
+          HUD.banner(p.you ? '🛡️ SHIELD! Hits on you do not count' : `🛡️ ${this.names[ev.slot]} IS SHIELDED!`, '#9ADFFF');
         } else if (ev.k === 5 || isZap) {
           // Zap: everyone else goes black + stunned.
           SFX.zap();
@@ -573,13 +585,13 @@ export class OnlineFreeRoam {
             this.bolts.push(spawnBolt(this.engine.scene, q.x, q.z));
           }
           this.engine.camera.shake(2);
-          HUD.banner(p.you ? '⚡ ZAP THEM ALL!' : this.spectator ? `⚡ ${p.hero.name} ZAPPED EVERYONE!` : `⚡ ${p.hero.name} ZAPPED YOU!`, '#FFD23F');
+          HUD.banner(p.you ? '⚡ ZAP THEM ALL!' : this.spectator ? `⚡ ${this.names[ev.slot]} ZAPPED EVERYONE!` : `⚡ ${this.names[ev.slot]} ZAPPED YOU!`, '#FFD23F');
         } else {
           SFX.power();
           this.engine.camera.shake(2);
           const freeze = this.game.mechanic === 'climb';
           HUD.banner(
-            p.you ? (freeze ? '❄ FREEZE! GO GO GO!' : '⚡ ZAP THEM ALL!') : `${freeze ? '❄' : '⚡'} ${p.hero.name} GOT THE BOX!`,
+            p.you ? (freeze ? '❄ FREEZE! GO GO GO!' : '⚡ ZAP THEM ALL!') : `${freeze ? '❄' : '⚡'} ${this.names[ev.slot]} GOT THE BOX!`,
             freeze ? '#9ADFFF' : '#FFD23F',
           );
         }
@@ -599,22 +611,24 @@ export class OnlineFreeRoam {
     if (this.input.takeAbility()) this.ultQueued = true;
     [this.ax, this.ay] = unitAxes(this.input.ax, this.input.ay);
 
-    this.inputTimer -= dt;
-    if (!this.spectator && this.inputTimer <= 0) {
-      this.inputTimer = 1 / INPUT_RATE;
-      this.seq++;
-      net.sendInput({
-        seq: this.seq,
-        ax: this.ax,
-        ay: this.ay,
-        jump: this.jumpQueued || undefined,
-        ult: this.ultQueued || undefined,
+    // Your own hero runs on REAL time, locked to the server's tick clock — not
+    // on `dt`, which the engine slows down for a KO slow-motion and caps at low
+    // frame rates. One input packet per 30 Hz prediction step.
+    const real = this.clock.tick();
+    if (!this.spectator) {
+      this.pred.advance(real, this.buf.tickNow(), this.ax, this.ay, (seq) => {
+        net.sendInput({
+          seq,
+          ax: this.ax,
+          ay: this.ay,
+          jump: this.jumpQueued || undefined,
+          ult: this.ultQueued || undefined,
+        });
+        this.jumpQueued = false;
+        this.ultQueued = false;
       });
-      this.jumpQueued = false;
-      this.ultQueued = false;
+      this.predictLocal(real);
     }
-
-    if (!this.spectator) this.predictLocal(dt);
     this.interpolate();
 
     for (const p of this.players) {
@@ -683,27 +697,66 @@ export class OnlineFreeRoam {
     return Math.min((lead + last) / 2, lead + 10);
   }
 
+  /** Mirror of the server's ground movement step (server/src/freesim.ts) for the local hero. */
+  private moveStep(b: Body, ax: number, ay: number, dt: number) {
+    const p = this.players[this.youSlot];
+    if (!p) return;
+    const mech = this.game.mechanic;
+    const volcano = mech === 'climb' && !!this.game.mods?.volcano;
+    const top = BASE_SPEED * speedMult(p.hero) * (p.shoesT > 0 ? 2 : 1) * (mech === 'climb' ? (volcano ? VOLCANO_PACE : CLIMB_PACE) : 1);
+    const accel = top * 2.6;
+    const sp0 = Math.hypot(b.vx, b.vz);
+    if (p.freezeT <= 0) {
+      b.vx += ax * accel * dt;
+      b.vz += ay * accel * dt;
+    }
+    const retain = Math.pow(mech === 'icepush' ? 0.55 : 0.02, dt);
+    b.vx *= retain;
+    b.vz *= retain;
+    // Soft speed limit — KEEP IN SYNC with physics.ts softSpeedLimit + server freesim.ts.
+    const lim = softSpeedLimit(top, sp0, dt);
+    const sp = Math.hypot(b.vx, b.vz);
+    if (sp > lim) { b.vx *= lim / sp; b.vz *= lim / sp; }
+    b.x += b.vx * dt;
+    b.z += b.vz * dt;
+    if (mech === 'climb') b.x += b.vx * dt * (volcano ? 0.45 : 0.9); // sideways ~normal
+    if (mech === 'climb') {
+      const w = CLIMB_W - 1;
+      b.x = Math.max(-w, Math.min(w, b.x));
+      b.z = Math.max(-(CLIMB_L - 1), Math.min(CLIMB_L - 1, b.z));
+    } else {
+      const open = mech === 'icepush' ||
+        (mech === 'dodge' && (this.game.mods?.hz === 'logs' || this.game.mods?.hz === 'wind'));
+      if (!open) {
+        const m = this.half - 1;
+        b.x = Math.max(-m, Math.min(m, b.x));
+        b.z = Math.max(-m, Math.min(m, b.z));
+      }
+    }
+    if (mech === 'throwfight' && this.game.mods?.proj === 'snowball') {
+      // Solid SLIPPERY-sign cover, mirrored from the server.
+      const HW = SIGN_HW + 2.4;
+      const HD = SIGN_HD + 2.4;
+      const signZ = this.half * 0.55;
+      const dz = b.z - signZ;
+      if (Math.abs(b.x) < HW && Math.abs(dz) < HD) {
+        const penX = HW - Math.abs(b.x);
+        const penZ = HD - Math.abs(dz);
+        if (penX < penZ) b.x = Math.sign(b.x || 1) * HW;
+        else b.z = signZ + Math.sign(dz || 1) * HD;
+      }
+    }
+  }
+
+  /** Place the local hero: predicted ground position + its (locally shown) jump arc. */
   private predictLocal(dt: number) {
     const p = this.players[this.youSlot];
     if (!p || p.dead) return;
-    const volcano = this.game.mechanic === 'climb' && !!this.game.mods?.volcano;
-    const top = BASE_SPEED * speedMult(p.hero) * (p.shoesT > 0 ? 2 : 1) * (this.game.mechanic === 'climb' ? (volcano ? VOLCANO_PACE : CLIMB_PACE) : 1);
-    const accel = top * 2.6;
-    const sp0 = Math.hypot(p.vx, p.vz);
-    if (p.freezeT <= 0) {
-      p.vx += this.ax * accel * dt;
-      p.vz += this.ay * accel * dt;
-    }
-    const retain = Math.pow(this.game.mechanic === 'icepush' ? 0.55 : 0.02, dt);
-    p.vx *= retain;
-    p.vz *= retain;
-    // Soft speed limit — KEEP IN SYNC with physics.ts softSpeedLimit + server freesim.ts.
-    const lim = softSpeedLimit(top, sp0, dt);
-    const sp = Math.hypot(p.vx, p.vz);
-    if (sp > lim) { p.vx *= lim / sp; p.vz *= lim / sp; }
-    p.x += p.vx * dt;
-    p.z += p.vz * dt;
-    if (this.game.mechanic === 'climb') p.x += p.vx * dt * (volcano ? 0.45 : 0.9); // sideways ~normal
+    this.pred.view(this.view);
+    p.x = this.view.x;
+    p.z = this.view.z;
+    p.vx = this.view.vx;
+    p.vz = this.view.vz;
     if (p.y > 0 || p.vy !== 0) {
       p.y += p.vy * dt;
       p.vy -= GRAVITY * dt;
@@ -713,46 +766,12 @@ export class OnlineFreeRoam {
     // clear it first, so the local hero rarely showed its own jump).
     if (this.predictJump && p.y <= 0 && p.freezeT <= 0) p.vy = JUMP_V;
     this.predictJump = false;
-    if (this.game.mechanic === 'climb') {
-      const w = CLIMB_W - 1;
-      p.x = Math.max(-w, Math.min(w, p.x));
-      p.z = Math.max(-(CLIMB_L - 1), Math.min(CLIMB_L - 1, p.z));
-    } else {
-      const open = this.game.mechanic === 'icepush' ||
-        (this.game.mechanic === 'dodge' && (this.game.mods?.hz === 'logs' || this.game.mods?.hz === 'wind'));
-      if (!open) {
-        const m = this.half - 1;
-        p.x = Math.max(-m, Math.min(m, p.x));
-        p.z = Math.max(-m, Math.min(m, p.z));
-      }
-    }
-    if (this.game.mechanic === 'throwfight' && this.game.mods?.proj === 'snowball') {
-      // Solid SLIPPERY-sign cover, mirrored from the server.
-      const HW = SIGN_HW + 2.4;
-      const HD = SIGN_HD + 2.4;
-      const signZ = this.half * 0.55;
-      const dz = p.z - signZ;
-      if (Math.abs(p.x) < HW && Math.abs(dz) < HD) {
-        const penX = HW - Math.abs(p.x);
-        const penZ = HD - Math.abs(dz);
-        if (penX < penZ) p.x = Math.sign(p.x || 1) * HW;
-        else p.z = signZ + Math.sign(dz || 1) * HD;
-      }
-    }
   }
 
   private interpolate() {
-    if (this.snaps.length < 2) return;
-    const renderAt = performance.now() - this.interp.delay;
-    let a = this.snaps[0], b = this.snaps[this.snaps.length - 1];
-    for (let i = 0; i < this.snaps.length - 1; i++) {
-      if (this.snaps[i].at <= renderAt && this.snaps[i + 1].at >= renderAt) {
-        a = this.snaps[i];
-        b = this.snaps[i + 1];
-        break;
-      }
-    }
-    const t = Math.max(0, Math.min(1, (renderAt - a.at) / Math.max(1, b.at - a.at)));
+    const smp = this.buf.sample();
+    if (!smp) return;
+    const a = { msg: smp.a }, b = { msg: smp.b }, t = smp.t;
 
     for (const psB of b.msg.players) {
       const slot = psB[0];
@@ -810,6 +829,7 @@ export class OnlineFreeRoam {
   private end(m: MatchEndMsg) {
     if (!this.running) return;
     this.running = false;
+    net.cb.onResync = undefined; // this game is over: a re-connect must not revive it
     this.engine.stop();
     this.input.setEnabled(false);
     HUD.showHud(false);
@@ -835,5 +855,6 @@ export class OnlineFreeRoam {
     HUD.showHud(false);
     net.cb.onState = undefined;
     net.cb.onMatchEnd = undefined;
+    net.cb.onResync = undefined;
   }
 }

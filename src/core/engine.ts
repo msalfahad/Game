@@ -21,7 +21,11 @@ function tierSpec(tier: Tier): { pixelRatio: number; shadowMap: number } {
     ? { low: 1.25, medium: 1.75, high: 2.25, ultra: 3 }[tier] // phones are 3x screens: 1.25x looked pixelated on a real iPhone
     : { low: 1, medium: 1.5, high: 2, ultra: Math.min(devicePixelRatio, 3) }[tier];
   const shadowMap = { low: 1024, medium: mobile ? 1024 : 2048, high: 2048, ultra: 2048 }[tier];
-  return { pixelRatio: Math.min(devicePixelRatio, cap), shadowMap };
+  let pixelRatio = Math.min(devicePixelRatio, cap);
+  // TV mode (src/ui/tv.ts) on a 4K screen: a viewer screen gains nothing from
+  // four times the pixels — never render more than about 1920x1080.
+  if (document.documentElement.classList.contains('tv')) pixelRatio = Math.min(pixelRatio, Math.max(0.4, 1920 / innerWidth), Math.max(0.4, 1080 / innerHeight));
+  return { pixelRatio, shadowMap };
 }
 
 /** Seconds the engine may sit stopped (menus) before the last arena's GPU memory is released. */

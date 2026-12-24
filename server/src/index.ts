@@ -49,6 +49,10 @@ const io = new Server(http, {
   cors: { origin: '*', methods: ['GET', 'POST'] },
   // The largest legitimate packet is a ~100-byte input or hello message.
   maxHttpBufferSize: 16 * 1024,
+  // Notice a dead connection (locked phone, lost Wi-Fi) within ~15 s instead of
+  // the default 45 s, so the seat is handed to a bot — and can be reclaimed — soon.
+  pingInterval: 5000,
+  pingTimeout: 10000,
 });
 
 loadAccounts();
@@ -63,6 +67,7 @@ const LIMITS = {
   join: [8, 0.5], // room-code guesses
   reaction: [6, 2],
   hello: [4, 0.2],
+  ping: [10, 2], // round-trip probes for the connection-quality indicator
 } as const;
 // Over-limit packets are forgiven at 50/s (a burst after a network stall is
 // normal); a socket that runs through this allowance is flooding and is closed.
@@ -78,6 +83,7 @@ io.on('connection', (socket) => {
     join: new Bucket(...LIMITS.join),
     reaction: new Bucket(...LIMITS.reaction),
     hello: new Bucket(...LIMITS.hello),
+    ping: new Bucket(...LIMITS.ping),
   };
 
   /**
@@ -109,6 +115,7 @@ io.on('connection', (socket) => {
 
   on('hello', 'hello', false, (...args) => {
     const cb = ack(args);
+    let resumed = false;
     // One account per connection: a repeated hello just gets the same answer
     // (it must not replace a session that is seated in a room or a match).
     if (!authed || !welcome) {
@@ -117,14 +124,27 @@ io.on('connection', (socket) => {
       // identity (never stored, never on the leaderboard, never renames an account).
       const tv = msg.tv === true;
       const acc = tv ? tvAccount() : hello(msg.token, msg.name);
-      lobby.addSession(socket, acc, tv);
+      const sid = typeof msg.sid === 'string' ? msg.sid.slice(0, 40) : '';
+      // The same browser tab signing in again (page reload, or a re-connect the
+      // server has not noticed yet) replaces its old connection; the seat that
+      // connection held is then free to be reclaimed just below.
+      if (!tv && sid) lobby.retireSameTab(acc.token, sid, socket.id)?.disconnect(true);
+      lobby.addSession(socket, acc, tv, sid);
       authed = true;
-      welcome = { token: acc.token, id: acc.id, name: acc.name, xp: acc.xp, games: acc.games, wins: acc.wins, features: ['tv'] };
+      welcome = { token: acc.token, id: acc.id, name: acc.name, xp: acc.xp, games: acc.games, wins: acc.wins, features: ['tv', 'resume', 'rooms2', 'ping'] };
       if (tv) { const lan = lanUrlFor(socket.handshake.headers.host); if (lan) welcome.lanUrl = lan; }
+      // Seat reclaim: a player who dropped out of a running series gets the same seat back.
+      if (!tv && msg.resume === true) resumed = lobby.resume(socket.id);
     }
-    if (cb) cb(welcome);
-    else socket.emit('welcome', welcome);
+    const reply = resumed ? { ...welcome, resumed: true } : welcome;
+    if (cb) cb(reply);
+    else socket.emit('welcome', reply);
+    // After the welcome, so the client knows it was resumed before the series messages arrive.
+    if (resumed) lobby.afterResume(socket.id);
   });
+
+  // Connection-quality probe: answered at once through the acknowledgement.
+  on('net:ping', 'ping', false, (...args) => ack(args)?.(Date.now()));
 
   on('hero', 'lobby', true, (heroKey) => lobby.setHero(socket.id, heroKey));
   on('queue:join', 'lobby', true, () => lobby.joinQueue(socket.id));
@@ -142,6 +162,7 @@ io.on('connection', (socket) => {
   on('room:game', 'lobby', true, (gameId) => lobby.setRoomGame(socket.id, gameId));
   on('room:team', 'lobby', true, () => lobby.toggleTeam(socket.id));
   on('room:start', 'lobby', true, () => lobby.startRoom(socket.id));
+  on('room:lobby', 'lobby', true, () => lobby.backToLobby(socket.id));
   on('input', 'input', true, (msg) => lobby.handleInput(socket.id, msg));
   // Series: between-game reactions, the all-vote rematch, and leaving to find a new game.
   on('reaction', 'reaction', true, (emoji) => lobby.sendReaction(socket.id, emoji));

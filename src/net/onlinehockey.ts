@@ -12,7 +12,9 @@ import { makeHockeyBall, rollHockeyBall, styleHockeyBall } from '../game/hockeyb
 import { heroByKey, speedMult } from '../data/characters';
 import * as HUD from '../ui/hud';
 import { net } from './client';
-import { InterpDelay } from './interp';
+import { SnapBuffer } from './interp';
+import { RealClock } from './predict';
+import { bannerNames } from './names';
 import { INPUT_RATE, type MatchEndMsg, type MatchStartMsg, type StateMsg } from './protocol';
 import { tvZoom } from '../ui/tv';
 import { fxBurst, fxTick } from '../game/burstfx';
@@ -25,7 +27,6 @@ import { fxBurst, fxTick } from '../game/burstfx';
 const HALF = 30 * 0.48;
 
 interface Snap {
-  at: number;
   pos: number[];
   balls: [number, number, number, number][];
 }
@@ -39,8 +40,11 @@ export class OnlineHockey {
   // TV mode: youSlot is -1 — a viewer with no paddle and no input.
   private spectator = false;
   private localPos = 0.5;
-  private interp = new InterpDelay();
-  private snaps: Snap[] = [];
+  private buf = new SnapBuffer<Snap>();
+  private names: string[] = []; // banner label per slot: the player's name, or the hero for a bot
+  private clock = new RealClock();
+  /** Paddle positions sent but not yet confirmed, to compare the server's answer with what was asked. */
+  private sent: { seq: number; pos: number }[] = [];
   private ballMeshes: THREE.Mesh[] = [];
   private familyId = 'frost';
   private seq = 0;
@@ -63,7 +67,10 @@ export class OnlineHockey {
     this.youSlot = msg.youSlot;
     this.spectator = msg.youSlot < 0;
     this.localPos = 0.5;
-    this.snaps = [];
+    this.names = bannerNames(msg.players);
+    this.buf.reset();
+    this.clock = new RealClock();
+    this.sent = [];
     this.seq = 0;
     this.ballMeshes = [];
 
@@ -97,13 +104,24 @@ export class OnlineHockey {
 
     net.cb.onState = (m) => this.onState(m);
     net.cb.onMatchEnd = (m) => this.end(m);
+    // Re-connected into this same game: forget what was buffered before the gap.
+    net.cb.onResync = () => { this.buf.reset(); this.sent = []; };
 
     this.running = true;
-    (window as any).__ONLINE_DEBUG = () =>
-      this.players.map((p) => ({ slot: p.index, pos: Math.round(p.pos * 100) / 100, pts: p.pts, dead: p.dead }));
+    // Test / debug hook; `.net` says which server tick is on screen and what was received.
+    (window as any).__ONLINE_DEBUG = () => Object.assign(
+      this.players.map((p) => ({ slot: p.index, pos: Math.round(p.pos * 100) / 100, pts: p.pts, dead: p.dead })),
+      {
+        net: {
+          renderTick: this.buf.renderTick, newestTick: this.buf.newest?.tick ?? 0, delayMs: Math.round(this.buf.delayMs), youSlot: this.youSlot,
+          pos: this.players.map((p) => [p.pos, 0]),
+          snaps: this.buf.snaps.map((sn) => ({ tick: sn.tick, pos: sn.msg.pos.map((v, i) => [i, v, 0]) })),
+        },
+      },
+    );
     SFX.unlock();
     SFX.start();
-    HUD.banner(game.name + '!', '#' + new THREE.Color(family.theme.trim).getHexString());
+    if (!msg.resume) HUD.banner(game.name + '!', '#' + new THREE.Color(family.theme.trim).getHexString());
     this.engine.start((dt, elapsed) => this.tick(dt, elapsed));
   }
 
@@ -131,9 +149,7 @@ export class OnlineHockey {
 
   private onState(m: StateMsg) {
     if (!m.hockey) return;
-    this.snaps.push({ at: performance.now(), pos: m.hockey.pos, balls: m.hockey.balls });
-    this.interp.onSnapshot();
-    if (this.snaps.length > 30) this.snaps.shift();
+    this.buf.push(m.tick, { pos: m.hockey.pos, balls: m.hockey.balls });
     HUD.setClock(m.timeLeft);
 
     m.hockey.pts.forEach((pts, slot) => {
@@ -150,12 +166,23 @@ export class OnlineHockey {
       }
     });
 
-    // Reconcile own paddle softly.
+    // Reconcile own paddle with the server's `ack`. The server's answer is for
+    // the position sent as input `ack`, so it is compared with THAT position —
+    // not with where the finger is now (comparing with "now" dragged the paddle
+    // back by the round trip on every snapshot). They only differ when the
+    // server limited the move (speed cap, wall); then the paddle is eased over.
     const serverPos = m.hockey.pos[this.youSlot];
     if (typeof serverPos === 'number') {
-      const err = Math.abs(serverPos - this.localPos);
-      if (err > 0.2) this.localPos = serverPos;
-      else this.localPos += (serverPos - this.localPos) * 0.15;
+      while (this.sent.length && this.sent[0].seq < m.ack) this.sent.shift();
+      const asked = this.sent[0]?.seq === m.ack ? this.sent[0].pos : undefined;
+      if (asked === undefined) {
+        // Nothing confirmed yet (match start / just re-connected): follow the server gently.
+        if (m.ack === 0 && Math.abs(serverPos - this.localPos) > 0.2) this.localPos = serverPos;
+      } else {
+        const err = serverPos - asked;
+        if (Math.abs(err) > 0.2) this.localPos = serverPos;
+        else if (Math.abs(err) > 0.004) this.localPos += err * 0.35;
+      }
     }
 
     for (const ev of m.events) {
@@ -166,10 +193,10 @@ export class OnlineHockey {
         SFX.goal();
         this.burst(x, z, p.hero.col, 22);
         this.engine.camera.shake(2.5);
-        HUD.banner(p.you ? 'YOU GOT SCORED ON!' : 'GOAL ON ' + p.hero.name + '!', p.hero.col);
+        HUD.banner(p.you ? 'YOU GOT SCORED ON!' : 'GOAL ON ' + this.names[ev.slot] + '!', p.hero.col);
       } else if (ev.t === 'out') {
         SFX.out();
-        HUD.banner(p.you ? 'YOU ARE OUT!' : p.hero.name + ' IS OUT!', '#FF4D4D');
+        HUD.banner(p.you ? 'YOU ARE OUT!' : this.names[ev.slot] + ' IS OUT!', '#FF4D4D');
       } else if (ev.t === 'power') {
         p.armed = true;
         if (p.you) {
@@ -190,6 +217,9 @@ export class OnlineHockey {
     this.input.pollGamepad();
     if (this.input.takeAbility()) this.ultQueued = true;
 
+    // Real seconds, not the engine's `dt` (slow-motion / 50 ms cap): the paddle
+    // and the input stream keep the server's pace at any frame rate.
+    const real = this.clock.tick();
     // Local paddle: 1:1 drag plus keys, clamped like the server does.
     const you: Player | undefined = this.players[this.youSlot];
     if (you && !you.dead) {
@@ -198,18 +228,20 @@ export class OnlineHockey {
         this.input.hockeyDX = 0;
       } else {
         const axis = you.side === 'left' || you.side === 'right' ? this.input.ay : this.input.ax;
-        this.localPos += axis * (0.85 + speedMult(you.hero) * 1.1) * dt;
+        this.localPos += axis * (0.85 + speedMult(you.hero) * 1.1) * real;
       }
       const R = HITBOX_RADIUS / HALF / 2 + 0.02;
       this.localPos = Math.max(R, Math.min(1 - R, this.localPos));
       you.pos = this.localPos;
     }
 
-    this.inputTimer -= dt;
+    this.inputTimer -= real;
     if (!this.spectator && this.inputTimer <= 0) {
-      this.inputTimer = 1 / INPUT_RATE;
+      this.inputTimer = Math.max(this.inputTimer + 1 / INPUT_RATE, 0);
       this.seq++;
       net.sendInput({ seq: this.seq, ax: 0, ay: 0, pos: this.localPos, ult: this.ultQueued || undefined });
+      this.sent.push({ seq: this.seq, pos: this.localPos });
+      if (this.sent.length > 120) this.sent.shift();
       this.ultQueued = false;
     }
 
@@ -226,17 +258,9 @@ export class OnlineHockey {
 
   /** Remote paddles + pucks rendered ~120ms behind, lerped between snapshots. */
   private interpolate() {
-    if (this.snaps.length < 2) return;
-    const renderAt = performance.now() - this.interp.delay;
-    let a = this.snaps[0], b = this.snaps[this.snaps.length - 1];
-    for (let i = 0; i < this.snaps.length - 1; i++) {
-      if (this.snaps[i].at <= renderAt && this.snaps[i + 1].at >= renderAt) {
-        a = this.snaps[i];
-        b = this.snaps[i + 1];
-        break;
-      }
-    }
-    const t = Math.max(0, Math.min(1, (renderAt - a.at) / Math.max(1, b.at - a.at)));
+    const smp = this.buf.sample();
+    if (!smp) return;
+    const { a, b, t } = smp;
 
     this.players.forEach((p, slot) => {
       if (slot === this.youSlot || p.dead) return;
@@ -284,6 +308,7 @@ export class OnlineHockey {
   private end(m: MatchEndMsg) {
     if (!this.running) return;
     this.running = false;
+    net.cb.onResync = undefined; // this game is over: a re-connect must not revive it
     this.engine.stop();
     this.input.setEnabled(false);
     HUD.showHud(false);
@@ -303,5 +328,6 @@ export class OnlineHockey {
     HUD.showHud(false);
     net.cb.onState = undefined;
     net.cb.onMatchEnd = undefined;
+    net.cb.onResync = undefined;
   }
 }
