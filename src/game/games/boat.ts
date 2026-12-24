@@ -1159,7 +1159,9 @@ export class BoatGame implements GameModule {
   }
 
   private updateMinimap() {
-    if (!this.mapCtx) return;
+    // 2D canvas work (clear, the course path, dots): every third frame is
+    // plenty for dots that crawl a pixel a second.
+    if (!this.mapCtx || this.frame % 3) return;
     const g = this.mapCtx;
     g.clearRect(0, 0, this.map.width, this.map.height);
     g.strokeStyle = 'rgba(120,200,255,.85)'; g.lineWidth = 5; g.lineJoin = 'round';

@@ -5,6 +5,7 @@ import { matchTime } from '../../core/tuning';
 import { SFX } from '../../core/audio';
 import { setScore } from '../../ui/hud';
 
+import { setCss, pct } from '../../ui/domcache';
 // CROC RIVER RAFT (Sky tier 1) — a CO-OP river run inspired by Mario Party's
 // River Survival. All four heroes ride ONE big raft, TWO in front and TWO in the
 // back. You PADDLE it yourself with LEFT/RIGHT strokes (kayak-style): paddle both
@@ -603,8 +604,10 @@ export class RaftGame implements GameModule {
   }
 
   private updateHud() {
-    if (this.powerFill) this.powerFill.style.width = Math.max(0, this.paddlePower) + '%';
-    if (!this.mapCtx) return;
+    setCss(this.powerFill, 'width', pct(this.paddlePower / 100));
+    // The mini-map is 2D canvas work (clear, a 60-segment path, dots): three
+    // times a frame-rate is plenty for dots that crawl a pixel a second.
+    if (!this.mapCtx || this.frame % 3) return;
     const g = this.mapCtx;
     g.clearRect(0, 0, this.map.width, this.map.height);
     g.strokeStyle = 'rgba(120,200,255,.85)'; g.lineWidth = 5; g.lineJoin = 'round';

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { setText, setCss, pct } from '../../ui/domcache';
 import type { GameModule, MatchContext } from '../context';
 import type { Player } from '../player';
 import { HITBOX_RADIUS } from '../player';
@@ -594,19 +595,20 @@ export class MazeGame implements GameModule {
 
   private updateUI() {
     if (!this.ui) return;
-    this.exposeFill.style.width = `${(this.exposure / EXPOSE_LIMIT) * 100}%`;
+    // Runs every frame: the setters only touch the DOM when the value changes.
+    setCss(this.exposeFill, 'width', pct(this.exposure / EXPOSE_LIMIT));
     if (this.youPolice) {
-      this.infoEl.textContent = `🚔 Survive: ${Math.max(0, Math.ceil(this.timeLeft))}s`;
+      setText(this.infoEl, `🚔 Survive: ${Math.max(0, Math.ceil(this.timeLeft))}s`);
     } else {
       const b = this.bars(0);
       const on = this.emitting(0);
       this.barsEl.forEach((bar, k) => {
         const lit = k < b;
-        bar.style.background = lit ? (on ? '#ffd23f' : '#2fe04a') : 'rgba(255,255,255,.15)';
-        bar.style.boxShadow = lit ? `0 0 8px ${on ? 'rgba(255,210,63,.7)' : 'rgba(47,224,74,.6)'}` : 'none';
+        setCss(bar, 'background', lit ? (on ? '#ffd23f' : '#2fe04a') : 'rgba(255,255,255,.15)');
+        setCss(bar, 'boxShadow', lit ? `0 0 8px ${on ? 'rgba(255,210,63,.7)' : 'rgba(47,224,74,.6)'}` : 'none');
       });
-      this.lightBtn.style.opacity = this.battery[0] > 0.1 ? '1' : '0.4';
-      this.lightBtn.textContent = on ? '🔦 ON' : '🔦 TORCH';
+      setCss(this.lightBtn, 'opacity', this.battery[0] > 0.1 ? '1' : '0.4');
+      setText(this.lightBtn, on ? '🔦 ON' : '🔦 TORCH');
     }
   }
 

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { setText, setHTML, setCss } from '../../ui/domcache';
 import type { Player } from '../player';
 import { HITBOX_RADIUS } from '../player';
 import type { GameModule, MatchContext } from '../context';
@@ -514,17 +515,18 @@ export class FoosballGame implements GameModule {
 
   private updateUI() {
     const balls = (n: number) => '⚽'.repeat(n) + '·'.repeat(Math.max(0, WIN_GOALS - n));
-    if (this.blueEl) this.blueEl.textContent = balls(this.score[0]);
-    if (this.redEl) this.redEl.textContent = balls(this.score[1]);
+    // Runs every frame: the setters only touch the DOM when the value changes.
+    setText(this.blueEl, balls(this.score[0]));
+    setText(this.redEl, balls(this.score[1]));
     if (this.smashBtn) {
       const cd = this.smashCd[0];
-      this.smashBtn.style.opacity = cd > 0 ? '0.5' : '1';
-      this.smashBtn.innerHTML = cd > 0 ? `⚡<br>${Math.ceil(cd)}s` : '⚡<br>SMASH';
+      setCss(this.smashBtn, 'opacity', cd > 0 ? '0.5' : '1');
+      setHTML(this.smashBtn, cd > 0 ? `⚡<br>${Math.ceil(cd)}s` : '⚡<br>SMASH');
     }
     if (this.widenBtn) {
       const cd = this.widenCd[0];
-      this.widenBtn.style.opacity = cd > 0 ? '0.5' : '1';
-      this.widenBtn.innerHTML = cd > 0 ? `🥅<br>${Math.ceil(cd)}s` : '🥅<br>WIDEN';
+      setCss(this.widenBtn, 'opacity', cd > 0 ? '0.5' : '1');
+      setHTML(this.widenBtn, cd > 0 ? `🥅<br>${Math.ceil(cd)}s` : '🥅<br>WIDEN');
     }
   }
 

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { setText, setCss, pct } from '../../ui/domcache';
 import type { Player } from '../player';
 import type { GameModule, MatchContext } from '../context';
 import { setupRoster, tickRoster, rankBy } from '../freeroam';
@@ -764,13 +765,13 @@ export class SprintGame implements GameModule {
     for (let i = 0; i < 4; i++) {
       const r = this.rows[i]; if (!r) continue;
       const frac = Math.max(0, Math.min(1, (START_Z - this.ctx.players[i].z) / RACE_LEN));
-      r.fill.style.width = (frac * 100) + '%';
+      setCss(r.fill, 'width', pct(frac)); // per frame: only written when it changes
       const label = this.place[i] ? medal[this.place[i] - 1] : medal[rankOf[i] - 1];
-      r.rank.textContent = i === 0 ? `${label} YOU` : label;
+      setText(r.rank, i === 0 ? `${label} YOU` : label);
     }
     // Cooldown dimming.
-    if (this.dashBtn) this.dashBtn.style.opacity = this.ctx.players[0].dashCd > 0 ? '0.45' : '1';
-    if (this.punchBtn) this.punchBtn.style.opacity = this.punchCd[0] > 0 ? '0.45' : '1';
+    setCss(this.dashBtn, 'opacity', this.ctx.players[0].dashCd > 0 ? '0.45' : '1');
+    setCss(this.punchBtn, 'opacity', this.punchCd[0] > 0 ? '0.45' : '1');
   }
 
   // --- results ----------------------------------------------------------------
