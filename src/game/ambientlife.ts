@@ -239,7 +239,7 @@ function drones(scene: THREE.Scene, hs: number, lights: number[], beams: boolean
       const len = 10; // local units (the drone group is scaled up with the arena)
       const bg = new THREE.ConeGeometry(2.4, len, 16, 1, true);
       bg.translate(0, -len / 2, 0);
-      beam = new THREE.Mesh(bg, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.13, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+      beam = new THREE.Mesh(bg, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.13, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, fog: false }));
       g.add(beam);
     }
     g.scale.setScalar(hs / 15);

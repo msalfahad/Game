@@ -328,7 +328,7 @@ export class LavaFloorGame implements GameModule {
       c.rotation.x = -Math.PI / 2; c.position.set(0, 2.2, -0.5 + i * 1.0); group.add(c);
     }
     const ring = new THREE.Mesh(new THREE.RingGeometry(1.4, 2.0, 20),
-      new THREE.MeshBasicMaterial({ color: 0x2fe04a, transparent: true, opacity: 0.5, side: THREE.DoubleSide }));
+      new THREE.MeshBasicMaterial({ color: 0x2fe04a, transparent: true, opacity: 0.5, side: THREE.DoubleSide, forceSinglePass: true }));
     ring.rotation.x = -Math.PI / 2; ring.position.y = 0.3; group.add(ring);
     group.position.set(t.x, 0, t.z);
     this.ctx.scene.add(group);

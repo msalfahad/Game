@@ -183,7 +183,7 @@ export class FoosballGame implements GameModule {
     for (const sz of [-gh, gh]) { const side = new THREE.Mesh(new THREE.PlaneGeometry(depth, H, 4, 4), netMat); side.position.set(sx * (X + depth / 2 + 0.1), H / 2, sz); g.add(side); }
     // Glowing goal-mouth on the floor (grows when the goal is widened).
     const mouth = new THREE.Mesh(new THREE.PlaneGeometry(3.0, gh * 2),
-      new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.5, side: THREE.DoubleSide }));
+      new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.5, side: THREE.DoubleSide, forceSinglePass: true }));
     mouth.rotation.x = -Math.PI / 2; mouth.position.set(sx * (X - 1.5), 0.13, 0); g.add(mouth);
     this.ctx.scene.add(g);
     this.goalGroups[sx < 0 ? 0 : 1] = g;

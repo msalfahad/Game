@@ -304,7 +304,7 @@ export class KartGame implements GameModule {
   private paintArrow(a: number) {
     const scene = this.ctx.scene;
     const g = new THREE.Group();
-    const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, side: THREE.DoubleSide });
+    const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, side: THREE.DoubleSide, forceSinglePass: true });
     for (let i = 0; i < 2; i++) {
       const bar = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 1.0), mat);
       bar.rotation.x = -Math.PI / 2;
@@ -621,7 +621,7 @@ export class KartGame implements GameModule {
     const spr = this.emojiSprite(ITEM_EMOJI[kind], 3);
     spr.position.y = 4.2; group.add(spr);
     const ring = new THREE.Mesh(new THREE.RingGeometry(1.6, 2.2, 20),
-      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.4, side: THREE.DoubleSide }));
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.4, side: THREE.DoubleSide, forceSinglePass: true }));
     ring.rotation.x = -Math.PI / 2; ring.position.y = 0.12; group.add(ring);
     group.position.set(x, 0, z);
     this.ctx.scene.add(group);

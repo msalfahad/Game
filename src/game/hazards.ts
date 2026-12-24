@@ -207,7 +207,7 @@ export class Hazards {
       const z = (Math.random() - 0.5) * this.half * 1.6;
       const warn = new THREE.Mesh(
         new THREE.RingGeometry(2.4, 3.4, 24),
-        new THREE.MeshBasicMaterial({ color: this.trim, transparent: true, opacity: 0.7, side: THREE.DoubleSide }),
+        new THREE.MeshBasicMaterial({ color: this.trim, transparent: true, opacity: 0.7, side: THREE.DoubleSide, forceSinglePass: true }),
       );
       warn.rotation.x = -Math.PI / 2;
       warn.position.set(x, 0.35, z);

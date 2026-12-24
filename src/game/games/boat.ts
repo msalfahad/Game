@@ -443,7 +443,7 @@ export class BoatGame implements GameModule {
     bar.position.y = 7; gate.add(bar);
     // Glowing gateway plane you drive through.
     const glow = new THREE.Mesh(new THREE.PlaneGeometry(6, 6.6),
-      new THREE.MeshStandardMaterial({ color: 0xffe23a, emissive: 0xffc000, emissiveIntensity: 0.7, transparent: true, opacity: 0.28, side: THREE.DoubleSide }));
+      new THREE.MeshStandardMaterial({ color: 0xffe23a, emissive: 0xffc000, emissiveIntensity: 0.7, transparent: true, opacity: 0.28, side: THREE.DoubleSide, forceSinglePass: true }));
     glow.position.y = 3.4; gate.add(glow);
     gate.position.set(this.fastX, 0, this.fastZ);
     gate.rotation.y = h;
@@ -993,7 +993,7 @@ export class BoatGame implements GameModule {
     const model = this.itemModel(kind); model.position.y = 1.6; group.add(model);
     const spr = this.emojiSprite(ITEM_EMOJI[kind], 2.6); spr.position.y = 3.6; group.add(spr);
     const ring = new THREE.Mesh(new THREE.RingGeometry(1.4, 2.0, 20),
-      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.4, side: THREE.DoubleSide }));
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.4, side: THREE.DoubleSide, forceSinglePass: true }));
     ring.rotation.x = -Math.PI / 2; ring.position.y = 0.5; group.add(ring);
     group.position.set(x, 0, z);
     this.ctx.scene.add(group);
@@ -1033,7 +1033,7 @@ export class BoatGame implements GameModule {
     const bz = p.z - Math.cos(this.head[p.index]) * 3.5;
     const group = new THREE.Group();
     const slick = new THREE.Mesh(new THREE.CircleGeometry(2.2, 16),
-      new THREE.MeshStandardMaterial({ color: 0x0a0a0a, roughness: 0.3, metalness: 0.5, transparent: true, opacity: 0.85, side: THREE.DoubleSide }));
+      new THREE.MeshStandardMaterial({ color: 0x0a0a0a, roughness: 0.3, metalness: 0.5, transparent: true, opacity: 0.85, side: THREE.DoubleSide, forceSinglePass: true }));
     slick.rotation.x = -Math.PI / 2; slick.position.y = 0.42; group.add(slick);
     group.position.set(bx, 0, bz);
     this.ctx.scene.add(group);

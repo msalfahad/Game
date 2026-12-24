@@ -293,7 +293,7 @@ export class RaftGame implements GameModule {
       bluff.rotation.y = h; bluff.castShadow = true; scene.add(bluff);
     }
     // The cascade: a wide translucent white sheet dropping below the lip.
-    const fallMat = new THREE.MeshStandardMaterial({ color: 0xdaf2ff, roughness: 0.1, metalness: 0.2, transparent: true, opacity: 0.75, emissive: 0x8fc8ff, emissiveIntensity: 0.5, side: THREE.DoubleSide });
+    const fallMat = new THREE.MeshStandardMaterial({ color: 0xdaf2ff, roughness: 0.1, metalness: 0.2, transparent: true, opacity: 0.75, emissive: 0x8fc8ff, emissiveIntensity: 0.5, side: THREE.DoubleSide, forceSinglePass: true });
     const sheet = new THREE.Mesh(new THREE.PlaneGeometry(HALF_W * 2, DROP + 2), fallMat);
     sheet.position.set(c.x - Math.sin(h) * 1, -DROP / 2 + 0.3, c.z - Math.cos(h) * 1);
     sheet.rotation.y = h + Math.PI / 2; sheet.rotation.x = 0.12; scene.add(sheet);
