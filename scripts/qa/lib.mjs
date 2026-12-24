@@ -59,13 +59,127 @@ const SKIP_PATCH = () => {
   }
 };
 
+// Live WebGL object counters, per context: every create*/delete* call is
+// tallied so a test can ask "how many buffers / textures / framebuffers /
+// programs are alive right now" (three.js never frees GPU objects by itself).
+// Also counts listeners left on window/document and running intervals, and
+// keeps the REAL clock reachable after the virtual clock is installed.
+const PROBE_PATCH = () => {
+  const realNow = performance.now.bind(performance);
+  window.__realNow = realNow;
+  const kinds = ['Buffer', 'Texture', 'Framebuffer', 'Renderbuffer', 'Program', 'Shader', 'VertexArray'];
+  const ctxs = [];
+  const entry = (gl) => {
+    let e = ctxs.find((c) => c.gl === gl);
+    if (!e) { e = { gl, live: Object.fromEntries(kinds.map((k) => [k, 0])), created: Object.fromEntries(kinds.map((k) => [k, 0])) }; ctxs.push(e); }
+    return e;
+  };
+  for (const C of [window.WebGL2RenderingContext, window.WebGLRenderingContext]) {
+    if (!C) continue;
+    for (const k of kinds) {
+      const mk = C.prototype['create' + k], rm = C.prototype['delete' + k];
+      if (!mk || !rm) continue;
+      C.prototype['create' + k] = function (...a) { const o = mk.apply(this, a); if (o) { const e = entry(this); e.live[k]++; e.created[k]++; } return o; };
+      C.prototype['delete' + k] = function (o, ...a) { if (o && !o.__qaGone) { o.__qaGone = true; entry(this).live[k]--; } return rm.call(this, o, ...a); };
+    }
+  }
+  /** One record per WebGL context: canvas size, whether it is lost, live object counts. */
+  window.__glCounts = () => ctxs.map((e) => ({
+    canvas: [e.gl.canvas?.width ?? 0, e.gl.canvas?.height ?? 0], main: e.gl.canvas === window.__ba?.engine?.renderer?.domElement,
+    lost: e.gl.isContextLost(), live: e.gl.isContextLost() ? Object.fromEntries(kinds.map((k) => [k, 0])) : { ...e.live }, created: { ...e.created },
+  }));
+  // Listeners on window / document (a game that forgets one keeps reacting to taps in the next game).
+  const lis = new Map(); // "target:type" -> Set of listeners
+  for (const [name, T] of [['window', window], ['document', document]]) {
+    const add = T.addEventListener.bind(T), rem = T.removeEventListener.bind(T);
+    T.addEventListener = (type, fn, opt) => {
+      const once = opt && typeof opt === 'object' && opt.once;
+      if (fn && !once) { const key = name + ':' + type; if (!lis.has(key)) lis.set(key, new Set()); lis.get(key).add(fn); }
+      return add(type, fn, opt);
+    };
+    T.removeEventListener = (type, fn, opt) => { lis.get(name + ':' + type)?.delete(fn); return rem(type, fn, opt); };
+  }
+  window.__listenerCounts = () => Object.fromEntries([...lis].map(([k, v]) => [k, v.size]).filter(([, n]) => n > 0));
+};
+
+// Our own virtual clock ("fast"): the same idea as Playwright's, but a whole
+// second of game time is fired inside ONE call. Playwright's clock yields to
+// the real event loop after every timer (~10 ms per frame on this machine), so
+// a 60 fps match could not run faster than about real time; this one runs a
+// match 5-10x faster. Time flows naturally while the test is not fast-forwarding.
+//   window.__advance(ms)   fire every timer / animation frame due in the next ms
+const FAST_CLOCK = () => {
+  const realNow = performance.now.bind(performance);
+  window.__realNow ??= realNow;
+  const realSetInterval = window.setInterval.bind(window), realSetTimeout = window.setTimeout.bind(window);
+  const wall0 = Date.now(), perf0 = realNow();
+  const FRAME = 1000 / 60;
+  let now = 0, seq = 1, busy = false;
+  const timers = new Map();
+  performance.now = () => perf0 + now;
+  Date.now = () => wall0 + Math.floor(now);
+  const add = (fn, ms, args, every, raf) => { const id = seq++; timers.set(id, { id, at: now + ms, fn, args, every, raf }); return id; };
+  window.setTimeout = (fn, ms, ...args) => add(fn, Math.max(0, +ms || 0), args, 0, false);
+  window.setInterval = (fn, ms, ...args) => add(fn, Math.max(1, +ms || 0), args, Math.max(1, +ms || 0), false);
+  window.clearTimeout = window.clearInterval = (id) => { timers.delete(id); };
+  window.requestAnimationFrame = (fn) => add(fn, FRAME, [], 0, true);
+  window.cancelAnimationFrame = (id) => { timers.delete(id); };
+  const run = async (ms) => {
+    const end = now + ms;
+    for (;;) {
+      let next = null;
+      for (const t of timers.values()) if (t.at <= end && (!next || t.at < next.at || (t.at === next.at && t.id < next.id))) next = t;
+      if (!next) break;
+      if (next.at > now) now = next.at;
+      if (next.every) next.at += next.every; else timers.delete(next.id);
+      try {
+        if (typeof next.fn === 'function') { if (next.raf) next.fn(perf0 + now); else next.fn(...next.args); }
+      } catch (e) { realSetTimeout(() => { throw e; }); } // surfaces as a normal uncaught page error
+      await null; // let promise callbacks run between timers, as a browser does
+    }
+    now = end;
+  };
+  window.__advance = async (ms, draw) => {
+    while (busy) await new Promise((f) => realSetTimeout(f, 1));
+    busy = true;
+    const keep = window.__skipDraw;
+    window.__skipDraw = !draw;
+    try { await run(ms); } finally { busy = false; window.__skipDraw = keep; last = realNow(); }
+  };
+  // Natural flow: while nobody fast-forwards, virtual time follows real time,
+  // one frame at a time and without GL draws (software rendering would keep
+  // the page busy for seconds; shot() draws an honest frame when one is needed).
+  let last = realNow();
+  realSetInterval(() => {
+    if (busy) return;
+    const t = realNow(), d = Math.min(t - last, FRAME + 0.01);
+    last = t;
+    busy = true;
+    const keep = window.__skipDraw;
+    if (!window.__naturalDraw) window.__skipDraw = true;
+    run(d).finally(() => { busy = false; window.__skipDraw = keep; });
+  }, 12);
+};
+
+// Deterministic Math.random (mulberry32) for tests that compare numbers between runs.
+const SEED_PATCH = (seed) => {
+  let a = seed >>> 0;
+  Math.random = () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+};
+
 /**
  * New isolated page. Service workers are blocked so a cached old build can
  * never mask the build under test. `log` collects everything that must stay
  * empty: uncaught errors, console errors/warnings, HTTP >= 400, failed requests.
  */
-export async function newPage(browser, { w = 390, h = 780, touch = true, turbo = true, init, serviceWorkers = 'block', userAgent } = {}) {
-  const ctx = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch, deviceScaleFactor: 1, serviceWorkers, userAgent });
+export async function newPage(browser, { w = 390, h = 780, touch = true, turbo = true, init, serviceWorkers = 'block', userAgent, probes = false, dpr = 1, seed, clock = 'playwright' } = {}) {
+  const ctx = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch, deviceScaleFactor: dpr, serviceWorkers, userAgent });
   const page = await ctx.newPage();
   const log = { pageerrors: [], console: [], bad: [], failed: [] };
   page.on('pageerror', (e) => log.pageerrors.push(String(e.stack || e).slice(0, 600)));
@@ -77,16 +191,32 @@ export async function newPage(browser, { w = 390, h = 780, touch = true, turbo =
   });
   page.on('response', (r) => { if (r.status() >= 400) log.bad.push(`${r.status()} ${r.url()}`); });
   page.on('requestfailed', (r) => log.failed.push(`${r.failure()?.errorText} ${r.url()}`));
+  if (probes) await page.addInitScript(PROBE_PATCH);
+  // A fixed seed makes rivals, spawns and bot choices repeat from run to run (perf baselines).
+  if (seed != null) await page.addInitScript(SEED_PATCH, seed);
   if (init) await page.addInitScript(init);
   if (turbo) {
     await page.addInitScript(SKIP_PATCH);
-    await page.clock.install();
+    if (clock === 'fast') { await page.addInitScript(FAST_CLOCK); FAST_PAGES.add(page); } else await page.clock.install();
   }
   return { ctx, page, log };
 }
 
+const FAST_PAGES = new WeakSet();
+/** Advance virtual time by `ms` with whichever clock the page has, drawing every frame for real. */
+export async function runFor(page, ms) {
+  if (FAST_PAGES.has(page)) await page.evaluate((d) => window.__advance(d, true), ms); // honest frames
+  else await page.clock.runFor(ms);
+}
 /** Advance virtual time by `ms` without drawing (fast), in chunks so network/asset callbacks can land. */
 export async function turbo(page, ms, chunk = 1000) {
+  if (FAST_PAGES.has(page)) {
+    // One round trip per chunk; the draw switch is flipped inside the same call.
+    for (let t = 0; t < ms; t += chunk) {
+      await page.evaluate((d) => window.__advance(d, false), Math.min(chunk, ms - t));
+    }
+    return;
+  }
   await page.evaluate(() => { window.__skipDraw = true; });
   for (let t = 0; t < ms; t += chunk) await page.clock.runFor(Math.min(chunk, ms - t));
   await page.evaluate(() => { window.__skipDraw = false; });
@@ -94,7 +224,7 @@ export async function turbo(page, ms, chunk = 1000) {
 /** Draw one honest frame then screenshot. */
 export async function shot(page, file) {
   await page.evaluate(() => { window.__skipDraw = false; });
-  await page.clock.runFor(40);
+  await runFor(page, 40);
   await page.screenshot({ path: file });
 }
 
@@ -172,4 +302,61 @@ export function checker(name) {
       return fails;
     },
   };
+}
+
+/**
+ * HUD layout check for the match that is on screen right now.
+ * Looks at everything a player can see outside the menus and reports
+ *   off      — a control or HUD text that sticks out of the viewport,
+ *   overlaps — two controls on top of each other, or HUD text / a control from
+ *              one HUD part covering another part (clock over a button, …),
+ *   small    — a touch control under 40x40 CSS px (thumbs miss it on a phone).
+ * Transient centre-screen callouts (banner, 3-2-1, the control ribbon, the YOU
+ * marker, taunt bubbles) and the stick are not compared with each other.
+ */
+export async function hudCheck(page, { minTap = 40 } = {}) {
+  return page.evaluate((minTap) => {
+    const TRANSIENT = new Set(['banner', 'countNum', 'howLine', 'youMark', 'taunt', 'stickBase', 'stickKnob', 'loading', 'fpsMeter', 'titleBanner']);
+    const W = innerWidth, H = innerHeight;
+    const vis = (el) => { const cs = getComputedStyle(el); const r = el.getBoundingClientRect(); return cs.display !== 'none' && cs.visibility !== 'hidden' && +cs.opacity > 0.05 && r.width > 1 && r.height > 1; };
+    const boxes = [];
+    for (const group of document.body.children) {
+      if (group.id === 'screens' || group.tagName === 'CANVAS' || group.tagName === 'SCRIPT' || !vis(group)) continue;
+      const walk = (el) => {
+        if (!vis(el)) return;
+        const cs = getComputedStyle(el);
+        const control = el.tagName === 'BUTTON' || cs.cursor === 'pointer' || el.hasAttribute('data-nostick');
+        const ownText = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim() !== '');
+        const pic = el.tagName === 'IMG' || el.tagName === 'CANVAS' || el.tagName === 'svg';
+        if (control || ownText || pic) {
+          const r = el.getBoundingClientRect();
+          boxes.push({
+            group: group.id || group.className || group.tagName, el,
+            name: (el.id || (typeof el.className === 'string' && el.className) || el.tagName).slice(0, 24) + (el.innerText ? `"${el.innerText.replace(/\s+/g, ' ').slice(0, 14)}"` : ''),
+            control, transient: TRANSIENT.has(group.id), x: r.left, y: r.top, w: r.width, h: r.height,
+          });
+          if (control) return; // a control is one box: its label is part of it
+        }
+        for (const k of el.children) walk(k);
+      };
+      walk(group);
+    }
+    const fmt = (b) => `${b.name}[${Math.round(b.x)},${Math.round(b.y)} ${Math.round(b.w)}x${Math.round(b.h)}]`;
+    const off = boxes.filter((b) => !['stickBase', 'stickKnob'].includes(b.group) && (b.x < -1 || b.y < -1 || b.x + b.w > W + 1 || b.y + b.h > H + 1)).map(fmt);
+    const overlaps = [];
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i], b = boxes[j];
+        if (a.transient || b.transient) continue;
+        if (a.group === b.group && !(a.control && b.control)) continue; // parts of one HUD widget are laid out together
+        if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
+        const ix = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), iy = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+        if (ix <= 2 || iy <= 2) continue;
+        const area = ix * iy, small = Math.min(a.w * a.h, b.w * b.h);
+        if (area >= 36 && area >= small * 0.12) overlaps.push(`${fmt(a)} x ${fmt(b)}`);
+      }
+    }
+    const small = boxes.filter((b) => b.control && !b.transient && (b.w < minTap || b.h < minTap)).map(fmt);
+    return { off, overlaps, small, count: boxes.length, viewport: [W, H] };
+  }, minTap);
 }
