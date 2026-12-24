@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { GameModule, MatchContext } from '../context';
 import type { Player } from '../player';
 import { HITBOX_RADIUS } from '../player';
-import { setupRoster, localMove, botMove, collidePlayers, tickRoster, localJump, rankBy } from '../freeroam';
+import { setupRoster, localMove, botMove, botStick, collidePlayers, tickRoster, localJump, rankBy } from '../freeroam';
 import { fireUltimate, botMaybeUltimate, tickDecoys } from '../ultimates';
 import { Powerups } from '../powerups';
 import { accuracyMult, strengthMult } from '../../data/characters';
@@ -31,9 +31,23 @@ interface Missile {
 const PROJ_STATS: Record<Proj, { dmg: number; speed: number; aoe: boolean; col: number }> = {
   snowball: { dmg: 14, speed: 52, aoe: false, col: 0xf0f8ff },
   bomb: { dmg: 24, speed: 40, aoe: true, col: 0x2a2a34 },
-  cannon: { dmg: 20, speed: 48, aoe: false, col: 0x1a1a22 },
-  crate: { dmg: 18, speed: 46, aoe: false, col: 0xc98a3f },
+  cannon: { dmg: 15, speed: 48, aoe: false, col: 0x1a1a22 },
+  crate: { dmg: 14, speed: 46, aoe: false, col: 0xc98a3f },
 };
+
+// Bots throw from inside this share of projectile speed (a throw lands after
+// about 0.75 s, so this is well inside its full reach, where throws still land).
+const BOT_RANGE = 0.55;
+const BOT_PACE_BASE = 0.62;
+const BOT_PACE_CAP = 0.42;
+// Clocks (s): Snowball Smash counts hits for the whole clock; the others end
+// early when one basher is left.
+const SNOW_TIME = 75;
+const FIGHT_TIME = 90;
+// Extra pull toward the rival who is currently winning, times bot skill.
+const BOT_LEADER_PULL = 1.4;
+// ...and toward anyone standing still and unarmed: a sure hit.
+const BOT_DUCK_PULL = 3;
 
 export class ThrowFightGame implements GameModule {
   readonly stickMode = 'float' as const;
@@ -67,7 +81,7 @@ export class ThrowFightGame implements GameModule {
     this.proj = (ctx.game.mods?.proj as Proj) ?? 'crate';
     this.snow = this.proj === 'snowball';
     if (this.snow) this.objective = 'Most hits in 100s wins · grab 👟⚡🛡️ perks';
-    this.duration = this.timeLeft = matchTime(this.snow ? 100 : 90);
+    this.duration = this.timeLeft = matchTime(this.snow ? SNOW_TIME : FIGHT_TIME);
     this.items = [];
     this.missiles = [];
     this.perks = [];
@@ -244,7 +258,8 @@ export class ThrowFightGame implements GameModule {
     localJump(this.ctx);
   }
 
-  private throw(p: Player) {
+  /** `aim` (bots only): the rival to throw at, instead of the nearest one. */
+  private throw(p: Player, aim?: Player) {
     if (!p.held) return;
     p.held = false;
     if ((p as any)._heldMesh) {
@@ -259,9 +274,16 @@ export class ThrowFightGame implements GameModule {
       if (d < bd) { bd = d; tgt = q; }
     }
     let dx = p.face.x, dz = p.face.z;
+    if (aim && !aim.dead) tgt = aim;
     if (tgt) {
       dx = tgt.x - p.x;
       dz = tgt.z - p.z;
+      if (aim) {
+        // Bots lead a moving target by a share of its flight time (skill).
+        const lead = (Math.hypot(dx, dz) / PROJ_STATS[this.proj].speed) * this.ctx.diff.cap;
+        dx += tgt.vx * lead;
+        dz += tgt.vz * lead;
+      }
       const L = Math.hypot(dx, dz) || 1;
       dx /= L; dz /= L;
       const err = (1.075 - accuracyMult(p.hero)) * 2.2 + (p.you ? 0 : this.ctx.diff.err * 0.8);
@@ -359,6 +381,11 @@ export class ThrowFightGame implements GameModule {
 
     const moveOpts = this.snow ? { surfaceOverride: 'metal' as const } : {};
     localMove(ctx, dt, moveOpts);
+    // Whoever reaches the ammo first throws first, so bot running pace is set
+    // against the player's (83 / 90 / 96 / 100 % by difficulty) rather than
+    // through the generic bot stick, which left bots 26-35 % slower.
+    const stick = botStick(ctx);
+    const botPace = Math.min(1, BOT_PACE_BASE + ctx.diff.cap * BOT_PACE_CAP) * (stick > 0.9 ? 1 : 1.15) / stick;
     for (const p of ctx.players.slice(1)) {
       if (p.dead) continue;
       p.retarget -= dt;
@@ -378,20 +405,43 @@ export class ThrowFightGame implements GameModule {
             if (Math.hypot(pk.x - p.x, pk.z - p.z) < 22) { p.tx = pk.x; p.tz = pk.z; }
           }
         } else {
-          let q: Player | null = null, bd = 1e9;
+          // Pick who to throw at. A throw flies about BOT_RANGE of the
+          // projectile's speed, so anyone further than that cannot be hit:
+          // walk into range first. Among rivals, the nearer the better, with a
+          // pull toward whoever is winning (most health / most hits scored).
+          // Bots used to throw at the NEAREST rival only, from any distance,
+          // and stand still while holding — so they traded shots with each
+          // other around the pick-ups while a player who never moved from the
+          // starting corner was out of everyone's range and often won.
+          const range = PROJ_STATS[this.proj].speed * BOT_RANGE;
+          let q: Player | null = null, bd = 1e9, best = -Infinity;
+          let top = -Infinity;
+          for (const o of ctx.players) if (o !== p && !o.dead) top = Math.max(top, this.snow ? o.score : o.hp);
           for (const o of ctx.players) {
             if (o === p || o.dead) continue;
             const d = Math.hypot(o.x - p.x, o.z - p.z);
-            if (d < bd) { bd = d; q = o; }
-          }
-          if (q) {
-            p.face = { x: (q.x - p.x) / (bd || 1), z: (q.z - p.z) / (bd || 1) };
-            if (bd < ctx.halfSize * 1.2 && Math.random() < 0.5) this.throw(p);
+            const sc = -d / range + ((this.snow ? o.score : o.hp) >= top ? BOT_LEADER_PULL * ctx.diff.cap : 0)
+              + (Math.hypot(o.vx, o.vz) < 2 && !o.held ? BOT_DUCK_PULL : 0) + Math.random() * 0.4;
+            if (sc > best) { best = sc; bd = d; q = o; }
           }
           p.tx = p.x; p.tz = p.z;
+          if (q) {
+            p.face = { x: (q.x - p.x) / (bd || 1), z: (q.z - p.z) / (bd || 1) };
+            if (bd > range) {
+              p.tx = q.x; p.tz = q.z; // close the distance first
+              p.retarget = Math.min(p.retarget, 0.25);
+            } else {
+              // In range: keep moving sideways (a bot that stands still to aim is
+              // the easiest target on the floor) and throw without dithering.
+              const side = p.index % 2 ? 1 : -1;
+              p.tx = p.x - p.face.z * 8 * side; p.tz = p.z + p.face.x * 8 * side;
+              p.retarget = Math.min(p.retarget, 0.15 + ctx.diff.lapse * 0.5);
+              if (Math.random() < 0.3 + ctx.diff.cap * 0.5) this.throw(p, q);
+            }
+          }
         }
       }
-      botMove(ctx, p, p.tx, p.tz, dt, moveOpts);
+      botMove(ctx, p, p.tx, p.tz, dt, { ...moveOpts, speedMul: botPace });
       botMaybeUltimate(ctx, p, dt);
     }
     collidePlayers(ctx);
