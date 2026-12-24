@@ -4,8 +4,10 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 
 // Dev-only tool: render each hero's 3D model to a transparent-background PNG so
 // the character-select screen shows the REAL character (no studio backdrop).
-// Run via the vite dev server + playwright, then the PNGs are saved to
-// public/chars/render/. Not part of the game build.
+// Run via the vite dev server (`npm run dev`, then open
+// /scripts/dev/shoot.html) + playwright, then the PNGs are saved to
+// public/chars/render/. Not part of the game build — it lives outside src/
+// and the site root so it can never be mistaken for (or shipped as) game code.
 
 const KEYS = ['zip', 'rax', 'luna', 'ollie', 'rolo', 'pix', 'brutus', 'slam'];
 const W = 512, H = 640;
