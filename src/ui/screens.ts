@@ -109,6 +109,7 @@ export function buildScreens(hooks: Hooks) {
   <div id="scrVs" class="screen hidden">
     <h2 id="vsTitle">HOW TO PLAY</h2>
     <div id="vsHow"></div>
+    <p class="hidden" id="vsMap"></p>
     <div class="vsRow" id="vsRow"></div>
     <button class="big" id="startBtn">START ▶</button>
     <button class="alt" id="vsBack">◀ BACK</button>
@@ -340,6 +341,9 @@ function toVersus() {
   // START is right below it for players who already know the game.
   const gm: GameDef = gameById(chosenGameId);
   document.getElementById('vsHow')!.innerHTML = howToCardHtml(gm.id, gm.icon, gm.name);
+  // Not shown any more (the card replaced it); kept so test drivers that read
+  // the chosen game from #vsMap keep working.
+  document.getElementById('vsMap')!.textContent = `${gm.name} · ${gm.blurb}`;
   show('scrVs');
   document.getElementById('scrVs')!.scrollTop = 0;
 }

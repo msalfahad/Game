@@ -116,7 +116,7 @@ button.big { width: 100%; max-width: 280px; }
 .serGame { text-align: center; margin: 6px 0; }
 .serCount { font-family: 'Bungee', system-ui, sans-serif; font-size: 64px; color: var(--gold); text-shadow: 0 4px 0 rgba(0, 0, 0, .45); line-height: 1; margin: 6px 0; }
 
-#banner { position: fixed; top: 32%; left: 0; right: 0; text-align: center; z-index: 8; pointer-events: none; font-family: 'Bungee', system-ui, sans-serif; font-size: clamp(22px, 7vw, 40px); color: var(--gold); text-shadow: 0 4px 0 rgba(0, 0, 0, .5); opacity: 0; transition: opacity .2s; }
+#banner { position: fixed; top: 32%; left: 0; right: 0; padding: 0 10px; text-wrap: balance; text-align: center; z-index: 8; pointer-events: none; font-family: 'Bungee', system-ui, sans-serif; font-size: clamp(22px, 7vw, 40px); color: var(--gold); text-shadow: 0 4px 0 rgba(0, 0, 0, .5); opacity: 0; transition: opacity .2s; }
 
 #abilityHint { position: fixed; right: 26px; bottom: 30px; z-index: 5; font-size: 40px; opacity: .14; filter: grayscale(1); transition: opacity .2s, transform .1s; display: none; }
 #abilityHint.ready { opacity: .4; filter: none; }
@@ -222,7 +222,7 @@ button.daily.done { background: linear-gradient(180deg, #3DBE6C, #25894A); box-s
 
 /* Landscape phones: card on the left, roster + START on the right, so START is
    on screen without scrolling. */
-@media (orientation: landscape) and (max-height: 520px) {
+@media (orientation: landscape) and (max-height: 620px) {
   #scrVs:not(.hidden) { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); grid-template-rows: auto auto auto auto; align-content: start; justify-items: center; column-gap: 14px; row-gap: 8px; padding: 10px 14px; }
   #scrVs::before, #scrVs::after { display: none; }
   #scrVs h2 { grid-column: 2; grid-row: 1; }
@@ -253,7 +253,7 @@ button.daily.done { background: linear-gradient(180deg, #3DBE6C, #25894A); box-s
   line-height: 1.28; color: var(--ink); text-align: left; box-shadow: 0 4px 0 rgba(0, 0, 0, .35); transition: opacity .5s; }
 #howLine .hi { font-size: 24px; line-height: 1; flex: 0 0 auto; }
 
-#youMark { position: fixed; left: 0; top: 0; z-index: 6; pointer-events: none; display: none; will-change: transform; }
+#youMark { position: fixed; left: 0; top: 0; z-index: 10; pointer-events: none; display: none; will-change: transform; }
 #youMark span { display: block; font-family: 'Bungee', system-ui, sans-serif; font-size: 17px; line-height: .95; text-align: center; color: var(--gold);
   text-shadow: 0 2px 0 #000, 0 0 6px rgba(0, 0, 0, .9), 0 0 2px #000; animation: youBob .45s ease-in-out infinite alternate; }
 @keyframes youBob { from { transform: translateY(-7px); } to { transform: translateY(0); } }
@@ -266,6 +266,7 @@ body.counting #abilityHint { opacity: .14 !important; }
    the rule line instead of each hard-coding a `top` that lands on the clock. */
 .hudBand { position: fixed; top: 134px; left: 50%; transform: translateX(-50%); }
 .hudBand.dockL { left: 8px; transform: none; }
+.hudBand.dockR { left: auto; right: 8px; transform: none; }
 @media (orientation: landscape) and (max-height: 480px) {
   /* One compact HUD row: heads left, clock + rule beside them. */
   #hudHeads { justify-content: flex-start; left: 62px; gap: 6px; }
@@ -275,7 +276,7 @@ body.counting #abilityHint { opacity: .14 !important; }
   #mute { top: 8px; }
   #banner { top: 76px; }
   .hudBand { top: 78px; }
-  .hudBand.dockL { top: 72px; }
+  .hudBand.dockL, .hudBand.dockR { top: 74px; }
   #howLine { max-width: min(46vw, 430px); font-size: 13px; }
   #countNum { top: 36%; }
 }

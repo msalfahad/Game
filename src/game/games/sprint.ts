@@ -789,6 +789,6 @@ export class SprintGame implements GameModule {
     const winner = ctx.players.find((p) => this.place[p.index] === 1)!;
     if (winner.you) { SFX.win(); ctx.fx.banner('🥇 GOLD MEDAL!', '#FFD23F'); }
     else { SFX.lose(); ctx.fx.banner(`🏅 ${winner.hero.name} takes gold`, '#4DC3FF'); }
-    ctx.finish(rankBy(ctx, (p) => 1000 - this.place[p.index]), winner.you ? 'You win the 100 m dash!' : `${winner.hero.name} wins the 100 m dash.`);
+    ctx.finish(rankBy(ctx, (p) => 1000 - this.place[p.index]), winner.you ? 'You win the 200 m sprint!' : `${winner.hero.name} wins the 200 m sprint.`);
   }
 }

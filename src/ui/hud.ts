@@ -82,6 +82,7 @@ export function placeHowLine() {
   }
   e.style.bottom = Math.max(12, innerHeight - top) + 'px';
 }
+addEventListener('resize', placeHowLine);
 export function hideHowLine(fade = false) {
   const e = document.getElementById('howLine');
   if (!e) return;
@@ -94,7 +95,9 @@ export function setYouMark(x: number, y: number) {
   const e = introEl('youMark');
   if (!e.firstChild) e.innerHTML = '<span>YOU<br>▼</span>';
   e.style.display = 'block';
-  e.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px) translate(-50%, -100%)`;
+  // Keep the whole word on screen when the hero stands at the edge.
+  const cx = Math.max(30, Math.min(innerWidth - 30, x));
+  e.style.transform = `translate(${Math.round(cx)}px, ${Math.round(Math.max(40, y))}px) translate(-50%, -100%)`;
 }
 export function hideYouMark() {
   const e = document.getElementById('youMark');
