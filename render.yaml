@@ -34,6 +34,12 @@ services:
       # Check with <your-address>/health?whoami=1 — it must show your own IP.
       - key: TRUST_PROXY
         value: first
+      # The free plan's processor (a tenth of a core) carries about 8-12
+      # players smoothly in our load test. Past this many sockets (players +
+      # TVs) new arrivals are told "the server is full" instead of everybody
+      # lagging. On the Starter plan raise it to 150.
+      - key: MAX_CONNECTIONS
+        value: '30'
       # The GitHub Pages site of this repo is always allowed. Add more sites
       # here (comma-separated) if the game is also published somewhere else:
       # - key: ALLOWED_ORIGINS

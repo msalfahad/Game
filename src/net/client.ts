@@ -72,6 +72,7 @@ export class Net {
   cancelConnect: (() => void) | null = null;
   /** When the server last announced a restart (0 = never): a drop right after it is an update, not a bad link. */
   serverRestartAt = 0;
+  private keepAwake: ReturnType<typeof setInterval> | null = null;
   cb: NetCallbacks = {};
 
   get connected(): boolean {
@@ -103,6 +104,16 @@ export class Net {
         reconnectionDelayMax: 5000,
       });
       this.socket = socket;
+      if (this.keepAwake) clearInterval(this.keepAwake);
+      // A free host puts the server to sleep after 15 minutes without a web
+      // request, and messages on an open socket may not count as one. While
+      // this phone is signed in, ask /healthz every 4 minutes so a party is
+      // never switched off in the middle of a series.
+      const stayAwake = setInterval(() => {
+        if (this.socket !== socket) { clearInterval(stayAwake); return; } // this connection was dropped
+        if (socket.connected) fetch(`${serverUrl.replace(/\/$/, '')}/healthz`, { cache: 'no-store' }).catch(() => { /* next time */ });
+      }, 4 * 60 * 1000);
+      this.keepAwake = stayAwake;
       const t0 = Date.now();
       const probe = new AbortController();
       let settled = false; // the first attempt has ended (signed in or failed)
@@ -116,6 +127,7 @@ export class Net {
       const fail = (err: ConnectError) => {
         if (settled) return;
         settle();
+        clearInterval(stayAwake);
         socket.close();
         if (this.socket === socket) this.socket = null;
         reject(err);

@@ -3,6 +3,7 @@ import { gameById } from '../data/maps';
 import { SFX } from '../core/audio';
 import { characterVoice } from '../core/voice-barks';
 import { net, resolveServerUrl } from '../net/client';
+import { ConnectError } from '../net/wake';
 import type {
   MatchStartMsg, ReactionShowMsg, RematchUpdateMsg, RoomUpdateMsg, SeriesEndMsg, SeriesNextMsg, WelcomeMsg,
 } from '../net/protocol';
@@ -153,8 +154,10 @@ function connect() {
     setStatus('NO GAME SERVER SET', 'TV mode needs the online game server. Add ?tv=1&server=https://your-server to the address of this page.');
     return;
   }
-  net.connect(server, 'TV', { tv: true, onStatus: (st) => setStatus(st.title, st.detail) }).catch(() => {
-    setStatus('GAME SERVER NOT ANSWERING', 'Trying again in a few seconds…');
+  net.connect(server, 'TV', { tv: true, onStatus: (st) => setStatus(st.title, st.detail) }).catch((e: unknown) => {
+    // A refusal (site not allowed, server full) says so; anything else is "not answering".
+    const why = e instanceof ConnectError && e.kind !== 'no-answer' ? `${e.message} ` : '';
+    setStatus('GAME SERVER NOT ANSWERING', `${why}Trying again in a few seconds…`);
     setTimeout(connect, 4000);
   });
 }

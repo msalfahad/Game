@@ -160,6 +160,31 @@ async function run(P, sec, until) {
   await P.ctx.close();
 }
 
+// ===== 5. while signed in, the phone keeps a sleeping-prone host awake ====================
+{
+  const srv = await startServer({ port: gamePort });
+  // Real clock, but long timers run 100x faster: the 4-minute interval becomes 2.4 s.
+  const P = await newPage(browser, { turbo: false, init: () => { const si = window.setInterval; window.setInterval = (fn, ms, ...a) => si(fn, ms >= 60000 ? ms / 100 : ms, ...a); } });
+  P.page.on('dialog', (d) => d.accept(/name/i.test(d.message()) ? 'Awake' : ''));
+  let pings = 0;
+  P.page.on('request', (r) => { if (r.url() === `${GAME}/healthz`) pings++; });
+  await P.page.goto(`${PAGE}?server=${encodeURIComponent(GAME)}`, { waitUntil: 'load' });
+  await P.page.waitForTimeout(800);
+  await P.page.click('#onlineBtn');
+  await P.page.waitForFunction(() => document.getElementById('scrOnlineHome')?.classList.contains('hidden') === false, null, { timeout: 15000 }).catch(() => {});
+  const atSignIn = pings;
+  await P.page.waitForTimeout(6000);
+  c.ok(pings - atSignIn >= 2, 'signed in: a /healthz request every 4 minutes keeps a free host from sleeping mid-party', `${pings - atSignIn} requests in what the page saw as ~10 minutes`);
+  // Back on the title after a lost connection, the pings stop.
+  srv.child.kill('SIGTERM');
+  await srv.exited;
+  await P.page.waitForTimeout(1500);
+  const afterDrop = pings;
+  await P.page.waitForTimeout(5500);
+  c.ok(pings === afterDrop, 'after the connection is gone the pings stop', `${pings - afterDrop} more`);
+  await P.ctx.close();
+}
+
 await browser.close();
 pages.close();
 c.done();
