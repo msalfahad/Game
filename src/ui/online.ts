@@ -4,6 +4,7 @@ import { characterVoice } from '../core/voice-barks';
 import { GAMES, FAMILIES, gameById } from '../data/maps';
 import { howToCardHtml } from '../data/howto';
 import { net, resolveServerUrl, rememberServerUrl, savedName } from '../net/client';
+import { renderConnectStatus, showConnectFailure } from './connecting';
 import type {
   MatchStartMsg, ReactionShowMsg, RematchUpdateMsg, SeriesEndMsg, SeriesNextMsg,
 } from '../net/protocol';
@@ -364,7 +365,9 @@ export function buildOnlineScreens(h: OnlineHooks) {
     hooks.stopMatch?.(); // stop the 3D match + HUD instead of leaving a zombie running
     SFX.playMusic('menu');
     show('scrTitle');
-    notice('📡 Connection lost — the online game was stopped. Tap PLAY ONLINE to reconnect.');
+    notice(Date.now() - net.serverRestartAt < 30000
+      ? '🔄 The game server was updated and restarted — the online game was stopped. Tap PLAY ONLINE to carry on.'
+      : '📡 Connection lost — the online game was stopped. Tap PLAY ONLINE to reconnect.');
   };
 }
 
@@ -462,14 +465,11 @@ export async function enterOnline(joinCode?: string) {
       <button id="connCancel" style="pointer-events:auto">✕ CANCEL</button>
     </div>`;
   loading.style.display = 'flex';
-  const t0 = Date.now();
-  const tick = setInterval(() => {
-    const el = document.getElementById('connSub');
-    if (el) el.textContent = `waking the server… ${Math.round((Date.now() - t0) / 1000)}s (up to 75s)`;
-  }, 1000);
   document.getElementById('connCancel')!.addEventListener('click', () => net.cancelConnect?.());
+  const serverUrl = server;
   try {
-    await net.connect(server, name);
+    // Live status twice a second: connecting → waking (seconds so far + bar) → signing in.
+    await net.connect(server, name, { onStatus: renderConnectStatus });
     showOnline('scrOnlineHome');
     refreshWho();
     if (joinCode) await joinPartyCode(joinCode);
@@ -477,13 +477,10 @@ export async function enterOnline(joinCode?: string) {
     show('scrTitle');
     if ((e as Error).message !== 'cancelled') {
       store.remove('ba-server');
-      notice(
-        '🌐 Online is unavailable right now (the game server did not answer). ' +
-        'PLAY OFFLINE works — or try online again in a minute.',
-      );
+      // Says why in plain words and offers TRY AGAIN (same server, same invite code).
+      showConnectFailure(e, () => { rememberServerUrl(serverUrl); void enterOnline(joinCode); });
     }
   } finally {
-    clearInterval(tick);
     loading.style.display = 'none';
     loading.textContent = 'LOADING ARENA…';
   }

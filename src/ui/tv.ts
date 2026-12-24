@@ -153,7 +153,7 @@ function connect() {
     setStatus('NO GAME SERVER SET', 'TV mode needs the online game server. Add ?tv=1&server=https://your-server to the address of this page.');
     return;
   }
-  net.connect(server, 'TV', { tv: true }).catch(() => {
+  net.connect(server, 'TV', { tv: true, onStatus: (st) => setStatus(st.title, st.detail) }).catch(() => {
     setStatus('GAME SERVER NOT ANSWERING', 'Trying again in a few seconds…');
     setTimeout(connect, 4000);
   });

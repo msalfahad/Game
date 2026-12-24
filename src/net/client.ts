@@ -5,6 +5,10 @@ import type {
   RoomUpdateMsg, SeriesEndMsg, SeriesNextMsg, StateMsg, TvClosedMsg, TvJoinAck, WelcomeMsg,
 } from './protocol';
 import { store } from '../core/storage';
+import {
+  BLOCKED_AFTER_MS, CONNECT_DEADLINE_MS, ConnectError, blockedError, connectStatus, noAnswerError,
+  probeUntilAwake, refusalError, type ConnectStatus,
+} from './wake';
 
 // Connection manager: resolves the server URL, signs in with the stored
 // device token (creating the account on first run), and exposes the lobby +
@@ -66,6 +70,8 @@ export class Net {
   me: WelcomeMsg | null = null;
   /** Set while a connect attempt is pending; call to abandon it. */
   cancelConnect: (() => void) | null = null;
+  /** When the server last announced a restart (0 = never): a drop right after it is an update, not a bad link. */
+  serverRestartAt = 0;
   cb: NetCallbacks = {};
 
   get connected(): boolean {
@@ -74,37 +80,85 @@ export class Net {
 
   /**
    * Connect + sign in. Resolves once the account handshake completes.
-   * Free-tier hosts (Render) sleep when idle and take up to ~1 min to wake,
-   * so we retry connect errors until an overall 75s deadline.
+   *
+   * Free-tier hosts (Render) sleep when idle and take up to ~1 min to wake, so
+   * this keeps trying until CONNECT_DEADLINE_MS and reports what is going on
+   * through `onStatus` twice a second ("connecting" → "waking the server, 23 s
+   * so far" → "signing in"). It never hangs silently: it ends with the welcome
+   * message or with a ConnectError that says why (see wake.ts).
    */
-  connect(serverUrl: string, name: string, opts: { tv?: boolean } = {}): Promise<WelcomeMsg> {
+  connect(serverUrl: string, name: string, opts: { tv?: boolean; onStatus?: (s: ConnectStatus) => void } = {}): Promise<WelcomeMsg> {
     return new Promise((resolve, reject) => {
       const tv = !!opts.tv;
       const socket = io(serverUrl, {
         transports: ['websocket', 'polling'],
+        // A network that blocks WebSockets falls back to plain HTTP polling.
+        tryAllTransports: true,
         timeout: 10000,
-        // A TV sits in the living room all evening: never give up re-connecting.
-        reconnectionAttempts: tv ? Infinity : 8,
-        reconnectionDelay: 2000,
+        // While the first connection is being made socket.io must not give up
+        // by itself (8 quick failures used to end the retries after ~35 s while
+        // the screen kept counting to 75): the deadline below decides.
+        reconnectionAttempts: Infinity,
+        reconnectionDelay: 1000,
+        reconnectionDelayMax: 5000,
       });
       this.socket = socket;
-      const fail = (why: string) => {
+      const t0 = Date.now();
+      const probe = new AbortController();
+      let settled = false; // the first attempt has ended (signed in or failed)
+      let awake = false, awakeAt = 0, signingIn = false;
+      const settle = () => {
+        settled = true;
+        clearInterval(ticker);
+        probe.abort();
         this.cancelConnect = null;
+      };
+      const fail = (err: ConnectError) => {
+        if (settled) return;
+        settle();
         socket.close();
-        this.socket = null;
-        reject(new Error(why));
+        if (this.socket === socket) this.socket = null;
+        reject(err);
       };
       // Lets the UI abandon a connect attempt (dead/sleeping server) without
       // waiting out the full deadline.
-      this.cancelConnect = () => fail('cancelled');
-      const timer = setTimeout(() => fail('Could not reach the server.'), 75000);
+      this.cancelConnect = () => fail(new ConnectError('cancelled', 'cancelled'));
+      const ticker = setInterval(() => {
+        const elapsed = Date.now() - t0;
+        if (elapsed > CONNECT_DEADLINE_MS) { fail(awake ? blockedError() : noAnswerError()); return; }
+        if (awake && !signingIn && Date.now() - awakeAt > BLOCKED_AFTER_MS) { fail(blockedError()); return; }
+        opts.onStatus?.(connectStatus(elapsed, awake, signingIn));
+      }, 500);
+      opts.onStatus?.(connectStatus(0, false, false));
+      // Ask "are you up?" alongside the socket: it tells waking from connecting,
+      // and the moment it answers the socket retries at once instead of
+      // sitting out its back-off delay.
+      void probeUntilAwake(serverUrl, probe.signal).then((up) => {
+        if (!up || settled) return;
+        awake = true;
+        awakeAt = Date.now();
+        if (!socket.connected) { socket.disconnect(); socket.connect(); }
+      });
+      socket.on('connect_error', (e: Error) => {
+        // `active` = socket.io is retrying by itself (the server was not reached).
+        if (settled || socket.active) return;
+        // Otherwise the server answered and said no (server/src/lifecycle.ts).
+        if (e.message === 'server_restarting') { setTimeout(() => { if (!settled) socket.connect(); }, 2000); return; }
+        fail(refusalError(e.message));
+      });
       socket.on('connect', () => {
+        signingIn = true;
         // A TV signs in as a viewer: no stored token is sent and nothing is saved,
         // so a laptop used both to play and as the TV keeps its player account.
         const hello = tv ? { name, tv: true } : { token: store.get(TOKEN_KEY) ?? undefined, name };
         socket.emit('hello', hello, (w: WelcomeMsg) => {
-          clearTimeout(timer);
-          this.cancelConnect = null;
+          if (!settled) {
+            settle();
+            // From here on a lost connection is retried as before: a player's
+            // phone 8 times; a TV sits in the living room all evening and never gives up.
+            socket.io.reconnectionAttempts(tv ? Infinity : 8);
+            socket.io.reconnectionDelay(2000);
+          }
           this.me = w;
           if (!tv) {
             store.set(TOKEN_KEY, w.token);
@@ -114,6 +168,8 @@ export class Net {
           this.cb.onReady?.(w);
         });
       });
+      // The server is about to restart (an update): the drop that follows is not a bad link.
+      socket.on('server:shutdown', () => { this.serverRestartAt = Date.now(); });
       socket.on('queue:update', (m: QueueUpdateMsg) => this.cb.onQueue?.(m));
       socket.on('room:update', (m: RoomUpdateMsg) => this.cb.onRoom?.(m));
       socket.on('match:start', (m: MatchStartMsg) => this.cb.onMatchStart?.(m));
