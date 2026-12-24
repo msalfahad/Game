@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { artMesh, bombGeo, cannonballGeo, crateGeo, snowballGeo } from '../art/objects';
 import type { GameModule, MatchContext } from '../context';
 import type { Player } from '../player';
 import { HITBOX_RADIUS } from '../player';
@@ -218,21 +219,12 @@ export class ThrowFightGame implements GameModule {
   }
 
   private makeProjMeshInner(thrown: boolean): THREE.Mesh {
-    const s = PROJ_STATS[this.proj];
+    // Same sizes as the cube / spheres they replace (art/objects.ts).
     let m: THREE.Mesh;
-    if (this.proj === 'crate') {
-      m = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.6, 2.6),
-        new THREE.MeshStandardMaterial({ color: s.col, roughness: 0.9 }));
-    } else if (this.proj === 'bomb') {
-      m = new THREE.Mesh(new THREE.SphereGeometry(1.5, 12, 12),
-        new THREE.MeshStandardMaterial({ color: s.col, roughness: 0.4, metalness: 0.5, emissive: 0xff5e2e, emissiveIntensity: thrown ? 0.6 : 0.25 }));
-    } else if (this.proj === 'snowball') {
-      m = new THREE.Mesh(new THREE.SphereGeometry(1.4, 12, 12),
-        new THREE.MeshStandardMaterial({ color: s.col, roughness: 0.9 }));
-    } else {
-      m = new THREE.Mesh(new THREE.SphereGeometry(1.4, 12, 12),
-        new THREE.MeshStandardMaterial({ color: s.col, roughness: 0.35, metalness: 0.75 }));
-    }
+    if (this.proj === 'crate') m = artMesh(crateGeo(2.6));
+    else if (this.proj === 'bomb') m = artMesh(bombGeo(1.5, thrown));
+    else if (this.proj === 'snowball') m = artMesh(snowballGeo(1.4));
+    else m = artMesh(cannonballGeo(1.4), true);
     m.castShadow = true;
     return m;
   }

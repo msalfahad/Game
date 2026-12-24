@@ -1,5 +1,7 @@
 import * as THREE from 'three';
-import type { FamilyDef, GameDef, HazardKind } from '../data/maps';
+import { artMesh, barrelGeo, boulderGeo, branchGeo, cannonballGeo, debrisGeo, icicleGeo, logGeo } from './art/objects';
+import { paletteFor } from './art/palette';
+import type { FamilyDef, FloorStyle, GameDef, HazardKind } from '../data/maps';
 import type { Player } from './player';
 import type { Fx } from './context';
 import { HITBOX_RADIUS } from './player';
@@ -122,22 +124,17 @@ export class Hazards {
     // cannonball (pirate), debris box (else).
     let m: THREE.Mesh;
     if (this.style === 'ice') {
-      m = new THREE.Mesh(new THREE.ConeGeometry(1.1, 4, 6),
-        new THREE.MeshStandardMaterial({ color: 0xcfeeff, roughness: 0.2, transparent: true, opacity: 0.9, emissive: 0x2a5a8a }));
-      m.rotation.x = Math.PI;
+      m = artMesh(icicleGeo(1.1, 4), true); // already points down
     } else if (this.style === 'lava') {
-      m = new THREE.Mesh(new THREE.SphereGeometry(1.6, 10, 10),
-        new THREE.MeshStandardMaterial({ color: 0x3a1e14, emissive: 0xff5e2e, emissiveIntensity: 0.7, roughness: 0.7 }));
+      m = artMesh(boulderGeo(1.6, 0x5a3a34, 0x24161a, 3, 0.9));
     } else if (this.style === 'pirate') {
-      m = new THREE.Mesh(new THREE.SphereGeometry(1.3, 10, 10),
-        new THREE.MeshStandardMaterial({ color: 0x1a1a22, roughness: 0.4, metalness: 0.7 }));
+      m = artMesh(cannonballGeo(1.3), true);
     } else if (this.style === 'forest') {
-      m = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 5, 6),
-        new THREE.MeshStandardMaterial({ color: 0x5a3a22, roughness: 1 }));
+      m = artMesh(branchGeo(0.6, 5));
       m.rotation.z = Math.random();
     } else {
-      m = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2),
-        new THREE.MeshStandardMaterial({ color: 0x8a8f9a, roughness: 0.8 }));
+      const pal = paletteFor(this.style as FloorStyle);
+      m = artMesh(debrisGeo(2, pal.prop, pal.glow));
     }
     m.position.set(x, 48, z);
     m.castShadow = true;
@@ -191,10 +188,8 @@ export class Hazards {
     // Flavor: barrel cylinder (pirate/forest), rock (else).
     const barrel = this.style === 'pirate' || this.style === 'forest';
     const m = barrel
-      ? new THREE.Mesh(new THREE.CylinderGeometry(2, 2, 3.6, 10),
-          new THREE.MeshStandardMaterial({ color: 0x8a5a2e, roughness: 0.9 }))
-      : new THREE.Mesh(new THREE.DodecahedronGeometry(2.6),
-          new THREE.MeshStandardMaterial({ color: this.style === 'lava' ? 0x4a2418 : 0x8fb0c8, roughness: 0.8, emissive: this.style === 'lava' ? 0x903010 : 0x000000 }));
+      ? artMesh(this.style === 'forest' ? logGeo(2, 3.6) : barrelGeo(2, 3.6))
+      : this.style === 'lava' ? artMesh(boulderGeo(2.6, 0x5a3a34, 0x24161a, 5, 0.9)) : artMesh(boulderGeo(2.6, 0x9ab8d0, 0x5a7a9a, 6));
     if (barrel) m.rotation.z = Math.PI / 2;
     m.position.set(x, 2.2, z);
     m.castShadow = true;

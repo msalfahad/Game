@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { floorTileMaterial, tileGeo } from '../art/objects';
 import type { GameModule, MatchContext } from '../context';
 import type { Player } from '../player';
 import { setupRoster, localMove, botMove, botStick, collidePlayers, tickRoster, localJump, rankBy } from '../freeroam';
@@ -61,13 +62,18 @@ export class BreakTilesGame implements GameModule {
     const trim = ctx.family.theme.trim;
     this.tiles = [];
     const pond = !!ctx.game.mods?.pond;
+    // Bevelled tiles that carry the family's floor picture (deck planks on the
+    // sinking ship), so the grid reads as that floor cut into pieces. Same
+    // footprint and height as the plain boxes they replace.
+    const tile = tileGeo(this.step * 0.94, 1.2, this.step * 0.94);
+    const floorMap = (ctx.world.floorMesh.material as THREE.MeshStandardMaterial).map ?? null;
     for (let gy = 0; gy < N; gy++) {
       for (let gx = 0; gx < N; gx++) {
         const inPond = pond && Math.abs(gx - (N - 1) / 2) <= 1 && Math.abs(gy - (N - 1) / 2) <= 1;
         const m = new THREE.Mesh(
-          new THREE.BoxGeometry(this.step * 0.94, 1.2, this.step * 0.94),
-          new THREE.MeshStandardMaterial({
-            color: 0x556080 + ((gx + gy) % 2) * 0x0a0a14,
+          tile,
+          floorTileMaterial(floorMap, {
+            color: floorMap ? ((gx + gy) % 2 ? 0xd8d2cc : 0xbcb6b0) : 0x556080 + ((gx + gy) % 2) * 0x0a0a14,
             roughness: 0.8,
             emissive: trim,
             emissiveIntensity: 0.04,

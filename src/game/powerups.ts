@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { artMesh, powerupGeo } from './art/objects';
 import type { MatchContext } from './context';
 import type { Player } from './player';
 import { HITBOX_RADIUS } from './player';
@@ -101,10 +102,7 @@ export class Powerups {
       if (d > best) { best = d; bx = x; bz = z; }
     }
     const grp = new THREE.Group();
-    const core = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(1.3),
-      new THREE.MeshStandardMaterial({ color: COLORS[kind], emissive: COLORS[kind], emissiveIntensity: 0.5, roughness: 0.3, metalness: 0.4 }),
-    );
+    const core = artMesh(powerupGeo(1.3, COLORS[kind]), true);
     // No cast shadow: a small floating orb throws a hard, blocky shadow blob
     // onto the ground (the "black square in the middle of the map"). It glows
     // and has a halo, so it reads fine without one.

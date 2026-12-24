@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { artMesh, coinGeo, gemGeo } from '../art/objects';
 import type { GameModule, MatchContext } from '../context';
 import type { Player } from '../player';
 import { HITBOX_RADIUS } from '../player';
@@ -59,18 +60,12 @@ export class CollectGame implements GameModule {
     let col: number;
     if (this.coin) {
       col = 0xffd23f;
-      m = new THREE.Mesh(
-        new THREE.CylinderGeometry(1.3, 1.3, 0.4, 14),
-        new THREE.MeshStandardMaterial({ color: col, emissive: 0x8a6a10, roughness: 0.3, metalness: 0.8 }),
-      );
+      m = artMesh(coinGeo(1.3, 0.4), true);
       m.rotation.x = Math.PI / 2;
     } else {
       const cols = [0x2ef2ff, 0xffd23f, 0xff3d9e, 0xb6ff2e];
       col = cols[Math.floor(Math.random() * 4)];
-      m = new THREE.Mesh(
-        new THREE.OctahedronGeometry(1.4),
-        new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.5, roughness: 0.2, metalness: 0.6 }),
-      );
+      m = artMesh(gemGeo(1.4, col), true);
     }
     m.castShadow = true;
     this.ctx.scene.add(m);

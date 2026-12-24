@@ -4,6 +4,9 @@ import type { SurfaceKind } from '../data/surfaces';
 import { auroraSky, gradientSky, styledFloor } from './textures';
 import { makeAmbientLife } from './ambientlife';
 import { setHeroLook } from './char3d';
+import { makeFloorMaterial } from './art/floors';
+import { BODY_DEPTH, buildContactShadow, buildPlatform } from './art/platform';
+import { buildPropRing } from './art/props';
 
 // Builds the themed arena for a game: sky, fog, lights, ground, floor (square
 // or circle), neon trim, per-family decorative props, and ambient particles.
@@ -46,9 +49,9 @@ const FAMILY_LOOK: Record<string, Partial<Look>> = {
   inferno: { hemi: 1.9, sun: 2.2 },
   dune: { hemi: 1.15, sun: 1.4, floor: 0xe8e0d2 },
   wildwood: { hemi: 1.5, sun: 1.8, floor: 0xb4c4ac },
-  sky: { hemi: 1.1, sun: 1.3, floor: 0x8ea2c6 },
+  sky: { hemi: 1.1, sun: 1.3, floor: 0xa8b8d8 },
   mech: { hemi: 1.9, sun: 2.2 },
-  pirate: { hemi: 1.5, sun: 1.8 },
+  pirate: { hemi: 1.5, sun: 1.8, floor: 0xd6d0cc },
   classic: { hemi: 1.9, sun: 2.2 },
 };
 const MECHANIC_LOOK: Partial<Record<GameDef['mechanic'], Partial<Look>>> = {
@@ -262,6 +265,15 @@ export function buildWorld(
     scene.add(rim);
   }
 
+  // The board is a chunky platform (kerb, banded wall, tapered underside — see
+  // art/platform.ts) wherever the game plays on the world floor itself. The
+  // courses that lay their own ground (river, stadium, pitch) keep the old
+  // flat sheet.
+  const ownGround = game.mechanic === 'boat' || game.mechanic === 'raft' || game.mechanic === 'sprint' || game.mechanic === 'foosball';
+  const bodied = !ownGround;
+  // The ground sits under the platform body so its side wall shows.
+  const groundY = bodied ? -BODY_DEPTH : -2;
+
   // Surrounding ground plane, radially FADED to transparent at the rim so the
   // arena dissolves into the scenic background instead of sitting on a hard
   // flat disc — keeps map + backdrop reading as one image.
@@ -277,32 +289,41 @@ export function buildWorld(
     }),
   );
   ground.rotation.x = -Math.PI / 2;
-  ground.position.y = -2;
+  ground.position.y = groundY;
   ground.renderOrder = -1;
   ground.receiveShadow = true;
   groundRef = ground;
   scene.add(ground);
 
   // Arena floor. Night maze uses a plain dark ground so the torch beams read.
-  const ftex = styledFloor(style);
+  // Every other world gets its painted tile (art/floors.ts), repeated at a
+  // fixed world scale whatever the board size, with the family emblem in the
+  // middle unless the game paints its own centre markings.
   const shiny = style === 'ice' || style === 'sky';
-  const fmat = new THREE.MeshStandardMaterial({
-    map: night ? null : ftex,
-    color: night ? 0x2c3550 : look.floor,
-    roughness: night ? 1 : shiny ? 0.6 : 0.85,
-    metalness: shiny && !night ? 0.1 : 0.05,
-    emissive: style === 'lava' ? 0x3a1008 : 0x000000,
-    emissiveIntensity: style === 'lava' ? 0.6 : 0,
+  const fw = rect ? rect.w : halfSize;
+  const fl = rect ? rect.l : halfSize;
+  const circle = game.shape === 'circle';
+  const noEmblem = game.mechanic === 'kart' || game.mechanic === 'chase' || game.mechanic === 'dodgeball' || game.mechanic === 'climb' || game.mechanic === 'musicalchairs';
+  const worldGen = bgGen;
+  let fmat: THREE.MeshStandardMaterial | null = night || ownGround ? null : makeFloorMaterial({
+    style, familyId: family.id, width: fw * 2, length: fl * 2, circle, tint: look.floor, emblem: !noEmblem,
+    alive: () => worldGen === bgGen,
   });
-
-  // Real tiling ice PBR maps are not generated yet; when they land in
-  // public/textures/, wire them here with an async loader + onLoad swap
-  // (assigning a TextureLoader result that 404s renders the floor black).
+  if (!fmat) {
+    fmat = new THREE.MeshStandardMaterial({
+      map: night || ownGround ? null : styledFloor(style),
+      color: night ? 0x2c3550 : look.floor,
+      roughness: night ? 1 : shiny ? 0.6 : 0.85,
+      metalness: shiny && !night ? 0.1 : 0.05,
+      emissive: style === 'lava' ? 0x3a1008 : 0x000000,
+      emissiveIntensity: style === 'lava' ? 0.6 : 0,
+    });
+  }
 
   let floorMesh: THREE.Mesh;
   let ringMesh: THREE.Mesh | null = null;
   const trimMat = new THREE.MeshBasicMaterial({ color: t.trim });
-  if (game.shape === 'circle') {
+  if (circle) {
     floorMesh = new THREE.Mesh(new THREE.CircleGeometry(halfSize, 64), fmat);
     ringMesh = new THREE.Mesh(new THREE.TorusGeometry(halfSize, 0.7, 8, 80), trimMat);
     ringMesh.rotation.x = -Math.PI / 2;
@@ -314,11 +335,8 @@ export function buildWorld(
     // trim bars — the course isn't a bounded arena. The raft lives in the sky
     // family, so force a forest-green ground under it regardless of theme.
     // The boat race lays out a long winding course, so its floor must be big.
-    const fw = halfSize * (game.mechanic === 'boat' ? 9 : 3.2);
-    const rmat = game.mechanic === 'raft'
-      ? new THREE.MeshStandardMaterial({ color: 0x3f7a34, roughness: 1 })
-      : new THREE.MeshStandardMaterial({ color: 0x3f7a34, roughness: 1 });
-    floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(fw * 2, fw * 2), rmat);
+    const bw = halfSize * (game.mechanic === 'boat' ? 9 : 3.2);
+    floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(bw * 2, bw * 2), new THREE.MeshStandardMaterial({ color: 0x3f7a34, roughness: 1 }));
   } else if (game.mechanic === 'sprint') {
     // Olympic Sprint lays its own stadium (track + stands) on top — the world
     // floor is just a big grass base under everything, no perimeter trim bars.
@@ -330,25 +348,39 @@ export function buildWorld(
     floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(420, 420),
       new THREE.MeshStandardMaterial({ color: 0x2a5e30, roughness: 1 }));
   } else {
-    const fw = rect ? rect.w : halfSize;
-    const fl = rect ? rect.l : halfSize;
     floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(fw * 2, fl * 2), fmat);
-    ([[0, fl], [0, -fl], [fw, 0], [-fw, 0]] as const).forEach((p, i) => {
-      const horiz = i < 2;
-      const bar = new THREE.Mesh(new THREE.BoxGeometry(horiz ? fw * 2 : 1.4, 1.4, horiz ? 1.4 : fl * 2), trimMat);
-      bar.position.set(p[0], 0.5, p[1]);
-      scene.add(bar);
-    });
   }
+  if (ownGround) fmat.dispose(); // the course brought its own ground material
   floorMesh.rotation.x = -Math.PI / 2;
   floorMesh.receiveShadow = true;
   scene.add(floorMesh);
+
+  if (bodied) {
+    // Kerb + body + contact shadow. On round boards they hang off the floor
+    // mesh, so the games that shrink the ring (Gear Bash, Ring Rumble) shrink
+    // the whole platform with it; square boards keep theirs when a game hides
+    // the floor to lay its own tiles.
+    const shape = { style: night ? 'greybox' as const : style, halfW: fw, halfL: fl, circle };
+    const body = buildPlatform(shape);
+    const shadow = buildContactShadow(shape, Math.min(10, halfSize * 0.3));
+    shadow.position.y = groundY + 0.08;
+    shadow.renderOrder = -0.5;
+    if (circle) {
+      // The floor mesh lies on its back (rotated -90 degrees): stand the children up again.
+      const up = new THREE.Group();
+      up.rotation.x = Math.PI / 2;
+      up.add(body, shadow);
+      floorMesh.add(up);
+    } else {
+      scene.add(body, shadow);
+    }
+  }
 
   // Goal games skip the tall perimeter props (they blocked the near wall);
   // rectangular corridors skip them too (the ring layout doesn't fit); Musical
   // Chairs wants a clean ring, and its tight framing put a prop in the
   // foreground.
-  if (game.mechanic !== 'goal' && game.mechanic !== 'musicalchairs' && game.mechanic !== 'chase' && game.mechanic !== 'kart' && game.mechanic !== 'maze' && game.mechanic !== 'lavafloor' && game.mechanic !== 'boat' && game.mechanic !== 'raft' && game.mechanic !== 'sprint' && game.mechanic !== 'foosball' && !rect) buildProps(scene, family, halfSize, trimMat);
+  if (game.mechanic !== 'goal' && game.mechanic !== 'musicalchairs' && game.mechanic !== 'chase' && game.mechanic !== 'kart' && game.mechanic !== 'maze' && game.mechanic !== 'lavafloor' && game.mechanic !== 'boat' && game.mechanic !== 'raft' && game.mechanic !== 'sprint' && game.mechanic !== 'foosball' && !rect) buildProps(scene, family, halfSize, trimMat, groundY);
   // Floor Is Lava: a warm fill so the map + backdrop read as one glowing scene
   // (kept moderate — the emissive lava + bloom already light it strongly).
   if (lava) scene.add(new THREE.AmbientLight(0xffd8a8, 0.6));
@@ -372,79 +404,12 @@ export function buildWorld(
 }
 
 // --- props ------------------------------------------------------------------
-function buildProps(scene: THREE.Scene, family: FamilyDef, half: number, trimMat: THREE.MeshBasicMaterial) {
-  const style = family.style;
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5a3a22, roughness: 1 });
-  for (let i = 0; i < 12; i++) {
-    const a = (i / 12) * Math.PI * 2;
-    const rad = half * 1.5;
-    const h = 14 + Math.sin(i * 3) * 5;
-    const px = Math.cos(a) * rad, pz = Math.sin(a) * rad;
-    // Nothing between the camera and the board: the three camera-side props
-    // filled the bottom of a portrait screen, right over the thumb zone.
-    if (pz > half * 0.9) continue;
-
-    if (style === 'forest') {
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 2, h * 0.6, 7), trunkMat);
-      trunk.position.set(px, h * 0.3 - 2, pz); trunk.castShadow = true; scene.add(trunk);
-      const canopy = new THREE.Mesh(new THREE.ConeGeometry(6, h * 0.8, 8),
-        new THREE.MeshStandardMaterial({ color: 0x3e8a44, roughness: 1 }));
-      canopy.position.set(px, h * 0.75 - 2, pz); canopy.castShadow = true; scene.add(canopy);
-    } else if (style === 'pirate') {
-      // masts with sails
-      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.2, h, 7), trunkMat);
-      mast.position.set(px, h / 2 - 2, pz); mast.castShadow = true; scene.add(mast);
-      if (i % 2 === 0) {
-        const sail = new THREE.Mesh(new THREE.ConeGeometry(4.5, h * 0.55, 4),
-          new THREE.MeshStandardMaterial({ color: 0xf0ead8, roughness: 0.9 }));
-        sail.position.set(px, h * 0.62 - 2, pz); scene.add(sail);
-      }
-    } else if (style === 'sky') {
-      // floating cloud puffs
-      const cloud = new THREE.Mesh(new THREE.SphereGeometry(4 + (i % 3), 10, 10),
-        new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, transparent: true, opacity: 0.85 }));
-      cloud.position.set(px, 4 + Math.sin(i * 2) * 6, pz); scene.add(cloud);
-    } else if (style === 'desert') {
-      if (i % 3 === 0) {
-        // palm: trunk + fan of cones
-        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.3, h * 0.7, 7), trunkMat);
-        trunk.position.set(px, h * 0.35 - 2, pz); trunk.castShadow = true; scene.add(trunk);
-        const fronds = new THREE.Mesh(new THREE.ConeGeometry(5, 3, 6),
-          new THREE.MeshStandardMaterial({ color: 0x4e9a4a, roughness: 1 }));
-        fronds.position.set(px, h * 0.7 - 1, pz); scene.add(fronds);
-      } else {
-        const pillar = new THREE.Mesh(new THREE.CylinderGeometry(2, 2.6, h, 8),
-          new THREE.MeshStandardMaterial({ color: 0xc49a5a, roughness: 0.9 }));
-        pillar.position.set(px, h / 2 - 2, pz); pillar.castShadow = true; scene.add(pillar);
-        const cap = new THREE.Mesh(new THREE.SphereGeometry(1.4, 10, 10), trimMat);
-        cap.position.set(px, h - 2, pz); scene.add(cap);
-      }
-    } else if (style === 'mech') {
-      const pylon = new THREE.Mesh(new THREE.BoxGeometry(3, h, 3),
-        new THREE.MeshStandardMaterial({ color: 0x2a323e, roughness: 0.6, metalness: 0.6 }));
-      pylon.position.set(px, h / 2 - 2, pz); pylon.castShadow = true; scene.add(pylon);
-      const cap = new THREE.Mesh(new THREE.SphereGeometry(1.2, 10, 10), trimMat);
-      cap.position.set(px, h - 2, pz); scene.add(cap);
-    } else {
-      // ice / lava / neon: crystal or rock spires
-      const isIce = style === 'ice';
-      const mat = new THREE.MeshStandardMaterial({
-        color: isIce ? 0x6ab8e8 : style === 'lava' ? 0x2a1512 : 0x2a3050,
-        roughness: isIce ? 0.2 : 0.9,
-        metalness: isIce ? 0.3 : 0,
-        transparent: isIce,
-        opacity: isIce ? 0.85 : 1,
-        emissive: isIce ? 0x1a4a7a : style === 'lava' ? 0x3a1206 : 0x000000,
-      });
-      const spire = new THREE.Mesh(
-        isIce || style === 'lava' ? new THREE.ConeGeometry(2.4, h, 5) : new THREE.CylinderGeometry(2, 2.6, h, 8),
-        mat,
-      );
-      spire.position.set(px, h / 2 - 2, pz); spire.castShadow = true; scene.add(spire);
-      const cap = new THREE.Mesh(new THREE.SphereGeometry(1.4, 10, 10), trimMat);
-      cap.position.set(px, h - 2, pz); scene.add(cap);
-    }
-  }
+// The ring of scenery behind and beside the board: stylised low-poly props per
+// world (art/props.ts), merged into one mesh. Nothing is placed between the
+// camera and the board (that covered the thumb zone on a portrait phone).
+function buildProps(scene: THREE.Scene, family: FamilyDef, half: number, _trimMat: THREE.MeshBasicMaterial, groundY: number) {
+  const ring = buildPropRing(family.style, half, groundY);
+  if (ring) scene.add(ring.mesh);
 }
 
 // --- ambient particles ------------------------------------------------------
