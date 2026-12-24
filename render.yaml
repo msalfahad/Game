@@ -25,7 +25,12 @@ services:
     # --include=dev: Render sets NODE_ENV=production while building, which
     # makes a plain "npm ci" skip TypeScript and Vite and the build fail.
     buildCommand: npm ci --include=dev && npm run build && cd server && npm ci --include=dev && npm run build
-    startCommand: node server/dist/index.js
+    # --single-threaded-gc: on a fraction of a CPU core the helper threads of
+    # Node's memory cleaner use up the whole CPU allowance at once, which froze
+    # every match for ~0.3 s about once a minute in our tests on a free-size
+    # instance. With the flag the worst pause was under 0.2 s and usually 0.1 s.
+    # (The flag belongs to Node 24, pinned below.)
+    startCommand: node --single-threaded-gc server/dist/index.js
     healthCheckPath: /healthz
     envVars:
       - key: NODE_VERSION

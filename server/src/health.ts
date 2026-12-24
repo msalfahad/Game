@@ -34,6 +34,8 @@ export function installHealth(app: Express, io: Server, lobbyStats: () => LobbyS
 
   app.get('/health', (req: Request, res) => {
     const m = snapshot();
+    const mem = process.memoryUsage(); // live, so the value is right from the first second
+    const mb = (bytes: number) => Math.round(bytes / 10485.76) / 100;
     const body: Record<string, unknown> = {
       ok: !state.draining,
       status: state.draining ? 'restarting' : 'ok',
@@ -48,7 +50,7 @@ export function installHealth(app: Express, io: Server, lobbyStats: () => LobbyS
       tick: m.last5s.tick,
       loopLag: m.last5s.loopLag,
       cpuPct: m.last5s.cpuPct,
-      memory: { rssMb: m.last5s.rssMb || Math.round(process.memoryUsage().rss / 1048576), heapMb: m.last5s.heapMb },
+      memory: { rssMb: mb(mem.rss), heapMb: mb(mem.heapUsed) },
       traffic: { outKbps: m.last5s.outKbps, outMsgsPerSec: m.last5s.outMsgsPerSec, inKbps: m.last5s.inKbps, inMsgsPerSec: m.last5s.inMsgsPerSec },
       worst60s: m.worst60s,
       tickOverrunsTotal: m.tickOverrunsTotal,
