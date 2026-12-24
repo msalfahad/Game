@@ -116,6 +116,14 @@ export class MatchSim {
     if (p) p.socketId = null;
   }
 
+  /** A returning player takes their hero back from the bot (seat reclaim after a drop). */
+  takeSeat(slot: number, socketId: string) {
+    const p = this.players[slot];
+    if (!p) return;
+    p.socketId = socketId;
+    p.input = { seq: 0, ax: 0, ay: 0 };
+    p.ackSeq = 0;
+  }
   get humanCount(): number {
     return this.players.filter((p) => p.socketId !== null).length;
   }
@@ -315,17 +323,18 @@ export class MatchSim {
       0, // score (unused in pushout)
       0, // flags
     ]);
-    for (const p of this.players) {
-      if (!p.socketId) continue;
+    // `null` = the screen feed (TV viewers): one copy per tick with ack 0, sent even when no player is connected.
+    for (const p of [...this.players, null]) {
+      if (p && !p.socketId) continue;
       const msg: StateMsg = {
         tick: this.tick,
         timeLeft: Math.max(0, Math.round(this.timeLeft * 10) / 10),
         ring: Math.round(this.ring * 100) / 100,
-        ack: p.ackSeq,
+        ack: p ? p.ackSeq : 0,
         players,
         events: this.events,
       };
-      this.broadcast(p.socketId, msg);
+      this.broadcast(p?.socketId ?? '', msg);
     }
   }
 
@@ -371,5 +380,6 @@ export interface GameSim {
   stop(): void;
   applyInput(socketId: string, msg: InputMsg): void;
   dropPlayer(socketId: string): void;
+  takeSeat(slot: number, socketId: string): void;
   readonly humanCount: number;
 }

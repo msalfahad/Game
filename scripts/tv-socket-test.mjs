@@ -1,5 +1,7 @@
-// Socket-level regression test for TV mode (big-screen spectator) and for the
-// normal online flow it must not disturb. No browser needed.
+// Socket-level regression test for TV mode (big-screen spectator), for the
+// normal online flow it must not disturb, and (sections I–M, round 2) for seat
+// reclaim after a drop, party rooms that keep their code, late join, a TV
+// re-attaching to a running series and the ping probe. No browser needed.
 //
 //   npm run build && (cd server && npm run build)      # once
 //   node scripts/tv-socket-test.mjs                     # spawns its own server on a free port
@@ -9,6 +11,9 @@
 // so a whole best-of-5 series, the rematch vote and the "everyone left" path
 // finish in about a minute. Against an external server the series part can take
 // up to 8 minutes (5 full-length games); TV_TEST_SERIES_MS sets the wait, default 500000.
+// Sections I–M need a long game and short hold timers, so the script spawns a
+// second server for them (FORCE_GAME=classic-1); against an external server the
+// checks that depend on those timers are reported as SKIP.
 //
 // Exit code 0 = every check passed.
 
@@ -24,7 +29,8 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SERIES_MS = Number(process.env.TV_TEST_SERIES_MS ?? 500000);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-let pass = 0, fail = 0;
+let pass = 0, fail = 0, skipped = 0;
+const skip = (name, why) => { skipped++; console.log(`SKIP  ${name}  — ${why}`); };
 function check(name, ok, detail = '') {
   if (ok) pass++; else fail++;
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`);
@@ -32,7 +38,25 @@ function check(name, ok, detail = '') {
 
 // --- server ------------------------------------------------------------------
 let child = null;
+const children = [];
+const EXTERNAL = !!process.argv[2];
 let URL_ = process.argv[2];
+async function spawnServer(env) {
+  const entry = join(ROOT, 'server', 'dist', 'index.js');
+  const port = await freePort();
+  const ch = spawn(process.execPath, [entry], {
+    cwd: ROOT,
+    env: { ...process.env, PORT: String(port), DATA_DIR: mkdtempSync(join(tmpdir(), 'tvtest-')), ...env },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  children.push(ch);
+  await new Promise((res, rej) => {
+    ch.stdout.on('data', (d) => { if (String(d).includes('bash-arena server')) res(); });
+    ch.on('exit', (c) => rej(new Error('server exited ' + c)));
+    setTimeout(() => rej(new Error('server did not start')), 15000);
+  });
+  return `http://localhost:${port}`;
+}
 async function freePort() {
   return new Promise((res) => {
     const s = createServer();
@@ -45,7 +69,7 @@ if (!URL_) {
   const port = await freePort();
   child = spawn(process.execPath, [entry], {
     cwd: ROOT,
-    env: { ...process.env, PORT: String(port), DATA_DIR: mkdtempSync(join(tmpdir(), 'tvtest-')), FORCE_GAME: process.env.TV_TEST_GAME ?? 'pirate-2' },
+    env: { ...process.env, PORT: String(port), DATA_DIR: mkdtempSync(join(tmpdir(), 'tvtest-')), FORCE_GAME: process.env.TV_TEST_GAME ?? 'pirate-2', BA_RESULTS_SEC: '8' },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   URL_ = `http://localhost:${port}`;
@@ -59,17 +83,17 @@ console.log('testing', URL_);
 
 // --- client helper -------------------------------------------------------------
 const all = [];
-function client(tag, { tv = false } = {}) {
-  const s = io(URL_, { transports: ['websocket'], reconnection: false });
-  const c = { tag, s, events: [], last: {}, counts: {}, ticks: [], acks: new Set(), me: null };
+function client(tag, { tv = false, url = URL_, token, sid, resume } = {}) {
+  const s = io(url, { transports: ['websocket'], reconnection: false });
+  const c = { tag, s, events: [], last: {}, counts: {}, ticks: [], acks: new Set(), me: null, firstStateAt: 0, t0: Date.now() };
   s.onAny((ev, msg) => {
     c.counts[ev] = (c.counts[ev] ?? 0) + 1;
     c.last[ev] = msg;
-    if (ev === 'state') { c.ticks.push(msg.tick); c.acks.add(msg.ack); }
+    if (ev === 'state') { c.ticks.push(msg.tick); c.acks.add(msg.ack); c.firstStateAt ||= Date.now(); }
     else c.events.push(ev);
   });
   c.ready = new Promise((res, rej) => {
-    s.on('connect', () => s.emit('hello', tv ? { name: 'TV', tv: true } : { name: tag }, (w) => { c.me = w; res(w); }));
+    s.on('connect', () => s.emit('hello', tv ? { name: 'TV', tv: true } : { name: tag, token, sid, resume }, (w) => { c.me = w; res(w); }));
     s.on('connect_error', rej);
   });
   c.ask = (ev, ...args) => new Promise((res) => {
@@ -153,7 +177,7 @@ try {
   check('B2 TV gets match:start as a viewer (youSlot -1)', !!mt && mt.youSlot === -1, String(mt?.youSlot));
   check('B3 phones keep their seats (slots 0 and 1)', m1?.youSlot === 0 && m2?.youSlot === 1);
   check('B4 TV sees the same game and players as the phones', !!mt && !!m1 && mt.gameId === m1.gameId && JSON.stringify(mt.players) === JSON.stringify(m1.players));
-  check('B5 the room code is consumed at start (unchanged behaviour)', (await p1.ask('room:join', code)) === null);
+  check('B5 the room keeps its code while the series runs (round 2: rooms last all evening)', (await p1.ask('room:join', code)) === code);
 
   tv.ticks.length = 0; p1.ticks.length = 0;
   // Things a screen must not be able to do.
@@ -207,6 +231,9 @@ try {
     check('C8 one phone leaving does not close the TV', !tv.counts['tv:closed']);
     p2.s.emit('series:leave');
     check('C9 all phones left: TV gets tv:closed', !!(await closed));
+    await sleep(200);
+    const lob = tv.last['room:update'];
+    check('C9b and its room is a lobby again under the SAME code (round 2)', !!lob && lob.code === code && lob.phase === 'lobby' && lob.players.length === 0, JSON.stringify(lob));
     const code2 = await tv.ask('tv:create');
     check('C10 TV can open a fresh lobby', /^[A-Z]{4}$/.test(code2) && code2 !== code, String(code2));
     const before = tv.ticks.length;
@@ -308,7 +335,9 @@ try {
     h.s.emit('room:start');
     const gm = await gs;
     await sleep(600);
-    check('G6 guest event order is unchanged: series:next then match:start', g.events.join(',') === 'series:next,match:start', g.events.join(','));
+    // (round 2: a room:update with phase 'series' now precedes them — the room stays open)
+    const order = g.events.filter((e) => e !== 'room:update').join(',');
+    check('G6 guest event order is unchanged: series:next then match:start', order === 'series:next,match:start', g.events.join(','));
     check('G7 guest has seat 1 and receives its own acked state', gm?.youSlot === 1 && g.ticks.length > 10);
     for (let i = 1; i <= 15; i++) { g.s.emit('input', { seq: i, ax: 1, ay: 0 }); await sleep(33); }
     await sleep(300);
@@ -331,12 +360,259 @@ try {
     const res = await fetch(`${URL_}/leaderboard`).then((r) => r.json()).catch(() => null);
     check('H1 leaderboard lists no TV', !!res && Array.isArray(res.rows) && !res.rows.some((r) => r.name === 'TV'), `${res?.rows?.length} rows`);
   }
+
+  // ============================ ROUND 2 ============================================
+  // A long game (Ring Rumble, 90 s) and short hold timers for the drop / late-join checks.
+  const SLOW = EXTERNAL ? URL_ : await spawnServer({ FORCE_GAME: 'classic-1', BA_HOLD_SEC: '5', BA_RESULTS_SEC: '5', BA_ROOM_GRACE_SEC: '4' });
+  const drive = (c, ms = 600) => (async () => { const n = Math.round(ms / 33); for (let i = 1; i <= n; i++) { c.s.emit('input', { seq: 1000 + i, ax: 0.2, ay: 0 }); await sleep(33); } })();
+
+  // ===== I. seat reclaim: quick play, one player ================================
+  {
+    const a = client('Rita', { url: SLOW, sid: 'tab-rita' });
+    const w = await a.ready;
+    check('I1 welcome announces resume, rooms2 and ping', ['resume', 'rooms2', 'ping'].every((f) => w.features?.includes(f)), String(w.features));
+    check('I2 a first sign-in is not "resumed"', w.resumed === undefined);
+    const ms = a.waitFor('match:start', 14000);
+    a.s.emit('queue:join');
+    const m = await ms;
+    await sleep(700);
+    const tickAtDrop = a.ticks.at(-1);
+    a.close(); // the connection drops mid-game (no series:leave)
+    await sleep(1200);
+    // Signing in WITHOUT asking to resume must not grab the seat.
+    const other = client('Rita', { url: SLOW, token: w.token, sid: 'tab-other' });
+    const wo = await other.ready;
+    await sleep(300);
+    check('I3 a sign-in that does not ask to resume gets no seat', wo.resumed === undefined && !other.counts['match:start'] && other.ticks.length === 0);
+    other.close();
+    const t0 = Date.now();
+    const b = client('Rita', { url: SLOW, token: w.token, sid: 'tab-rita', resume: true });
+    const msb = b.waitFor('match:start', 4000);
+    const wb = await b.ready;
+    const mb = await msb;
+    check('I4 same token + resume: welcome says resumed', wb.resumed === true && wb.token === w.token);
+    check('I5 the same seat in the same game comes back (match:start resume)', !!mb && mb.resume === true && mb.youSlot === m.youSlot && mb.gameId === m.gameId, JSON.stringify(mb && { r: mb.resume, s: mb.youSlot }));
+    check('I6 the seat is a human seat again in the player list', !!mb && mb.players[m.youSlot].bot === false);
+    await b.waitFor('state', 2000);
+    const recover = b.firstStateAt - t0;
+    check('I7 states flow again; recovery (connect → first state) under 1 s', b.firstStateAt > 0 && recover < 1000, `${recover} ms`);
+    check('I8 the game went on while the player was away (a bot held the seat)', b.ticks[0] > tickAtDrop + 30, `tick ${tickAtDrop} → ${b.ticks[0]}`);
+    await drive(b);
+    await sleep(200);
+    check('I9 the returning player controls the hero again (input acked)', [...b.acks].some((x) => x > 1000));
+    // Leaving on purpose gives the seat up for good.
+    b.s.emit('series:leave');
+    await sleep(200);
+    b.close();
+    const c = client('Rita', { url: SLOW, token: w.token, sid: 'tab-rita', resume: true });
+    const wc = await c.ready;
+    check('I10 after a deliberate leave there is nothing to resume', wc.resumed === undefined);
+    c.close();
+  }
+
+  // ===== J. seat reclaim in a party room; same-tab takeover; hold expiry ========
+  {
+    const h = client('Hana', { url: SLOW, sid: 'tab-h' }), g = client('Gus', { url: SLOW, sid: 'tab-g' });
+    const [wh, wg] = await Promise.all([h.ready, g.ready]);
+    const rc = await h.ask('room:create');
+    await g.ask('room:join', rc);
+    const hs = h.waitFor('match:start', 14000), gs = g.waitFor('match:start', 14000);
+    const sn = h.waitFor('series:next');
+    h.s.emit('room:start');
+    const n1 = await sn;
+    check('J1 series:next names the room it belongs to', n1?.room === rc);
+    // Gus drops during the countdown and is back before the game starts.
+    await sleep(800);
+    g.close();
+    await sleep(500);
+    const g2 = client('Gus', { url: SLOW, token: wg.token, sid: 'tab-g', resume: true });
+    const g2n = g2.waitFor('series:next', 3000);
+    const wg2 = await g2.ready;
+    const n2 = await g2n;
+    check('J2 resume during the countdown: series:next again with the time left', wg2.resumed === true && !!n2 && n2.gameNum === 1 && n2.inSec >= 1 && n2.inSec <= 5, JSON.stringify(n2 && { inSec: n2.inSec }));
+    const g2s = await g2.waitFor('match:start', 9000);
+    await hs;
+    check('J3 and then the game starts for the returned player in their old seat', !!g2s && g2s.youSlot === 1 && !g2s.resume);
+    await sleep(300);
+    const ru = h.last['room:update'];
+    check('J4 the returned player is a member of the room again', !!ru && ru.players.length === 2 && ru.phase === 'series' && ru.players[0].host, JSON.stringify(ru?.players.map((p) => p.name)));
+
+    // The host's tab reloads: a new connection with the same tab id while the old one is still open.
+    h.ticks.length = 0;
+    const hDown = new Promise((res) => h.s.on('disconnect', () => res(true)));
+    const h2 = client('Hana', { url: SLOW, token: wh.token, sid: 'tab-h', resume: true });
+    const h2s = h2.waitFor('match:start', 3000);
+    const wh2 = await h2.ready;
+    const mh2 = await h2s;
+    check('J5 same tab signs in again: resumed straight into its seat', wh2.resumed === true && !!mh2 && mh2.youSlot === 0 && mh2.resume === true);
+    check('J6 and the old connection of that tab is closed by the server', (await Promise.race([hDown, sleep(1500).then(() => false)])) === true);
+    await sleep(300);
+    const ru2 = g2.last['room:update'];
+    check('J7 the host is still the host after coming back', !!ru2 && ru2.players.find((p) => p.name === 'Hana')?.host === true, JSON.stringify(ru2?.players));
+    // A second tab of the same account (different tab id) is left alone.
+    const tab2 = client('Hana', { url: SLOW, token: wh.token, sid: 'tab-h-2', resume: true });
+    const wt = await tab2.ready;
+    await sleep(300);
+    check('J8 another tab of the same account neither steals the seat nor kicks the player', wt.resumed === undefined && h2.s.connected);
+    tab2.close();
+
+    // Everybody drops: the series waits BA_HOLD_SEC (5 s here) for someone to come back.
+    if (EXTERNAL) skip('J9–J11 hold timer', 'needs the spawned server (BA_HOLD_SEC=5)');
+    else {
+      h2.close(); g2.close();
+      await sleep(2500);
+      const g3 = client('Gus', { url: SLOW, token: wg.token, sid: 'tab-g', resume: true });
+      const g3s = g3.waitFor('match:start', 3000);
+      const wg3 = await g3.ready;
+      const m3 = await g3s;
+      check('J9 everyone dropped for 2.5 s: the series is still there and the seat comes back', wg3.resumed === true && !!m3 && m3.youSlot === 1);
+      check('J10 the absent host is shown as a bot meanwhile', !!m3 && m3.players[0].bot === true && m3.players[0].name === 'Hana');
+      g3.close();
+      await sleep(6500);
+      const g4 = client('Gus', { url: SLOW, token: wg.token, sid: 'tab-g', resume: true });
+      const wg4 = await g4.ready;
+      check('J11 after the hold time with nobody connected the series is closed', wg4.resumed === undefined);
+      await sleep(4500);
+      check('J12 its room code is gone too once the grace time (4 s here) has passed', (await g4.ask('room:join', rc)) === null);
+      g4.close();
+    }
+    for (const c of [h, g, g2, h2]) c.close();
+  }
+
+  // ===== K. late join into a bot seat; TV re-attaches to a running series =======
+  {
+    const tv = client('TVK', { tv: true, url: SLOW }), a = client('Ann', { url: SLOW }), b = client('Ben', { url: SLOW });
+    await Promise.all([tv.ready, a.ready, b.ready]);
+    const code = await tv.ask('tv:create');
+    await a.ask('room:join', code);
+    const as = a.waitFor('match:start', 14000);
+    const sn = a.waitFor('series:next');
+    a.s.emit('room:start');
+    const n1 = await sn;
+    check('K1 phones are told a TV is watching the series', n1?.tv === 1);
+    // Ben joins during the countdown: seated at once.
+    await sleep(600);
+    const an = a.waitFor('series:next', 3000, (m) => m.players.filter((p) => !p.bot).length === 2);
+    const bn = b.waitFor('series:next', 3000);
+    check('K2 the code still works while the series runs (late join)', (await b.ask('room:join', code)) === code);
+    const [an2, bn2] = await Promise.all([an, bn]);
+    check('K3 joined during the countdown: seated right away, everyone is told', !!an2 && !!bn2 && bn2.players.filter((p) => !p.bot).map((p) => p.name).join() === 'Ann,Ben', names(bn2));
+    check('K4 four different heroes after the late join', !!bn2 && new Set(bn2.players.map((p) => p.heroKey)).size === 4, bn2?.players.map((p) => p.heroKey).join());
+    const bs = await b.waitFor('match:start', 9000);
+    const am = await as;
+    check('K5 the late joiner plays this very game in a former bot seat', !!bs && bs.youSlot === 1 && am?.players[1].name === 'Ben' && am.players[1].bot === false && bs.tv === 1);
+
+    // Cy joins while the game is running: waits in the room.
+    const c = client('Cy', { url: SLOW });
+    await c.ready;
+    await sleep(500);
+    check('K6 joining mid-game is accepted', (await c.ask('room:join', code)) === code);
+    await sleep(300);
+    const cu = c.last['room:update'];
+    check('K7 the mid-game joiner waits in the room (phase series, 3 members, no game yet)', !!cu && cu.phase === 'series' && cu.players.length === 3 && !c.counts['match:start'] && c.ticks.length === 0, JSON.stringify(cu && { phase: cu.phase, n: cu.players.length }));
+    const d = client('Di', { url: SLOW }), e = client('Eve', { url: SLOW });
+    await Promise.all([d.ready, e.ready]);
+    await d.ask('room:join', code);
+    check('K8 the room is full at 4 players, waiting ones included', (await e.ask('room:join', code)) === null);
+    d.s.emit('room:leave'); e.close();
+
+    // The TV reloads mid-game: a new screen attaches with the code.
+    tv.close();
+    await sleep(300);
+    const tv2 = client('TVK2', { tv: true, url: SLOW });
+    await tv2.ready;
+    const t2s = tv2.waitFor('match:start', 3000);
+    const t0 = Date.now();
+    const ack = await tv2.ask('tv:join', code);
+    const tm = await t2s;
+    check('K9 tv:join on a running series: ok + live', ack?.ok === true && ack.live === true && ack.code === code, JSON.stringify(ack));
+    check('K10 the TV is put straight into the running game as a viewer', !!tm && tm.youSlot === -1 && tm.resume === true && tm.players[1].name === 'Ben');
+    await tv2.waitFor('state', 2000);
+    check('K11 and receives states again within 1 s of asking', tv2.firstStateAt > 0 && tv2.firstStateAt - t0 < 1000 && tv2.acks.has(0), `${tv2.firstStateAt - t0} ms`);
+
+    // Both seated phones drop: the TV keeps its picture (bots play) while the seats are held.
+    a.close(); b.close();
+    await sleep(400);
+    tv2.ticks.length = 0;
+    await sleep(1000);
+    check('K12 no player connected: the TV still gets every tick', tv2.ticks.length >= 25 && new Set(tv2.ticks).size === tv2.ticks.length, `${tv2.ticks.length} states in 1 s`);
+    for (const x of [tv2, c, d]) x.close();
+  }
+
+  // ===== L. the room returns to its lobby after a series (fast server) ==========
+  {
+    const tv = client('TVL', { tv: true }), a = client('Lea'), b = client('Max');
+    await Promise.all([tv.ready, a.ready, b.ready]);
+    const code = await tv.ask('tv:create');
+    await a.ask('room:join', code);
+    await b.ask('room:join', code);
+    a.s.emit('room:start');
+    const end = await a.waitFor('series:end', SERIES_MS);
+    if (!end) check('L1 series:end', false, 'series did not finish in time');
+    else {
+      check('L1 series:end says the room returns to its lobby', end.room === code && end.lobbyInSec > 0, JSON.stringify({ room: end.room, in: end.lobbyInSec }));
+      // A third friend arrives during the results: they are in for the next series.
+      const c = client('Noa');
+      await c.ready;
+      check('L2 a friend can join by the same code during the results', (await c.ask('room:join', code)) === code);
+      // A TV re-attaching during the results is shown the results.
+      const tv2 = client('TVL2', { tv: true });
+      await tv2.ready;
+      const t2e = tv2.waitFor('series:end', 3000);
+      const ack = await tv2.ask('tv:join', code);
+      check('L3 a second screen attaching during the results gets series:end', ack?.ok === true && ack.live === true && !!(await t2e));
+      const lobTv = tv.waitFor('room:update', 3000, (m) => m.phase === 'lobby');
+      const lobB = b.waitFor('room:update', 3000, (m) => m.phase === 'lobby');
+      a.s.emit('room:lobby');
+      const [lt, lb] = await Promise.all([lobTv, lobB]);
+      check('L4 room:lobby from a phone: everyone is back in the lobby, same code', !!lt && !!lb && lt.code === code && lb.code === code && lt.players.length === 3, JSON.stringify(lt && { n: lt.players.length, code: lt.code }));
+      check('L5 the host is still the host and can change the mode', lb?.players[0].host === true && lb.players[0].name === 'Lea');
+      const sn = tv.waitFor('series:next', 4000);
+      const cs = c.waitFor('match:start', 12000);
+      a.s.emit('room:start');
+      const n = await sn;
+      check('L6 START again: a new series in the same room, now with 3 players', !!n && n.gameNum === 1 && n.room === code && n.players.filter((p) => !p.bot).length === 3 && n.score.every((x) => x === 0), names(n));
+      check('L7 the friend who joined during the results plays', !!(await cs));
+      if (EXTERNAL) skip('L8 automatic return to the lobby', 'needs the spawned server (BA_RESULTS_SEC=8)');
+      else {
+        const end2 = await a.waitFor('series:end', SERIES_MS);
+        const t0 = Date.now();
+        const auto = await tv.waitFor('room:update', 12000, (m) => m.phase === 'lobby');
+        const took = (Date.now() - t0) / 1000;
+        check('L8 nobody presses anything: the room returns to its lobby by itself after the results time', !!end2 && !!auto && auto.code === code && took > 6 && took < 11, `${took.toFixed(1)} s`);
+        // Phones and TV all vanish from the lobby for a moment (router blip): the code survives.
+        for (const x of [tv, tv2, a, b, c]) x.close();
+        await sleep(600);
+        const tv3 = client('TVL3', { tv: true });
+        await tv3.ready;
+        const ack3 = await tv3.ask('tv:join', code);
+        check('L9 everyone dropped out of the lobby: the code is kept, the TV re-attaches', ack3?.ok === true && ack3.live === false && ack3.code === code, JSON.stringify(ack3));
+        tv3.close();
+      }
+      for (const x of [tv2, c]) x.close();
+    }
+    for (const x of [tv, a, b]) x.close();
+  }
+
+  // ===== M. ping probe ===========================================================
+  {
+    const a = client('Pia');
+    await a.ready;
+    const t0 = Date.now();
+    const r = await a.ask('net:ping', t0);
+    check('M1 net:ping is answered through its ack', typeof r === 'number' && Date.now() - t0 < 500, `${Date.now() - t0} ms`);
+    for (let i = 0; i < 40; i++) a.s.emit('net:ping', 1, () => {});
+    await sleep(200);
+    check('M2 a ping flood is rate-limited, the socket survives', a.s.connected && (await a.ask('room:create')) !== '__timeout__');
+    a.close();
+  }
 } catch (e) {
   check('test run completed without an exception', false, e?.stack ?? String(e));
 } finally {
   for (const c of all) c.close();
   if (child) child.kill();
+  for (const ch of children) ch.kill();
 }
 
-console.log(`\n${pass} passed, ${fail} failed`);
+console.log(`\n${pass} passed, ${fail} failed${skipped ? `, ${skipped} skipped` : ''}`);
 process.exit(fail ? 1 : 0);

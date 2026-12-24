@@ -16,6 +16,8 @@ export interface HelloMsg {
   token?: string;
   name?: string;
   tv?: boolean; // TV mode: sign in as a big-screen viewer (no account, no seat)
+  sid?: string; // random id of this browser tab (kept across a reload of the same tab)
+  resume?: boolean; // this client was in a series: give it its seat back if it is still held
 }
 export interface WelcomeMsg {
   token: string;
@@ -26,6 +28,7 @@ export interface WelcomeMsg {
   wins: number;
   features?: string[]; // server capabilities, e.g. 'tv' (absent on old servers)
   lanUrl?: string; // TV on localhost only: the server's home-network address, for the QR
+  resumed?: boolean; // the seat this player held before a drop / reload is theirs again (series messages follow)
 }
 
 export interface QueueUpdateMsg {
@@ -50,6 +53,8 @@ export interface RoomUpdateMsg {
   gameId: string; // 'random' or a catalog id chosen by the host
   players: RoomPlayerInfo[];
   tv?: number; // big screens watching this room (TV mode)
+  // 'lobby' = waiting for START; 'series' = a best-of-5 is running (a late joiner waits for the next game).
+  phase?: 'lobby' | 'series';
 }
 
 export interface MatchPlayerInfo {
@@ -65,6 +70,8 @@ export interface MatchStartMsg {
   players: MatchPlayerInfo[];
   youSlot: number; // -1 for a TV-mode viewer (no seat)
   duration: number;
+  resume?: boolean; // joining a game that is already running (reconnect, or a TV re-attaching)
+  tv?: number; // big screens watching (phones then leave the music to the TV)
 }
 
 export interface InputMsg {
@@ -137,6 +144,8 @@ export interface SeriesNextMsg {
   inSec: number; // countdown before the game starts
   lastRanking?: MatchEndMsg['ranking']; // omitted before game 1
   lastWinnerTeam?: number;
+  tv?: number; // big screens watching this series
+  room?: string; // party-room code this series belongs to (absent in quick play / on old servers)
 }
 
 export interface SeriesEndMsg {
@@ -145,6 +154,8 @@ export interface SeriesEndMsg {
   winnerTeam: number; // FFA: -1, 2v2: 0 | 1
   standings: { slot: number; name: string; heroKey: string; team: number; wins: number }[];
   players: MatchPlayerInfo[];
+  room?: string; // party-room code: the room returns to its lobby after the results
+  lobbyInSec?: number; // seconds until that happens (unless everyone votes rematch first)
 }
 
 export interface ReactionShowMsg { slot: number; emoji: string; }
@@ -154,6 +165,17 @@ export interface RematchUpdateMsg { votedSlots: number[]; humanSlots: number[]; 
 // A big screen signs in with hello{tv:true}, then `tv:create` (ack: room code) or
 // `tv:join` (ack: TvJoinAck). It receives room:update, series:*, match:start with
 // youSlot -1, state and match:end like a player, but never holds a seat.
-export interface TvJoinAck { ok: boolean; code?: string; reason?: 'not_found' | 'full'; }
+export interface TvJoinAck { ok: boolean; code?: string; reason?: 'not_found' | 'full'; live?: boolean; /* a series is running: its messages follow */ }
 /** Sent to a screen when the series it was watching closed because every player left. */
 export interface TvClosedMsg { reason: 'empty'; }
+
+// --- Round 2: seats that survive a drop, rooms that last all evening -------------
+// Server features announced in welcome.features:
+//  'resume' — a dropped / reloaded player gets the same seat back: hello{resume:true}
+//             → welcome.resumed, then series:next / match:start{resume:true} / series:end.
+//  'rooms2' — a party room keeps its code for the whole evening: it returns to its
+//             lobby after a series, late joiners take a bot seat at the next game,
+//             and a TV can re-attach to a running series with tv:join.
+//  'ping'   — `net:ping` is answered through its acknowledgement (round-trip time).
+// New client → server events: `room:lobby` (results screen → back to the party
+// room for everyone), `net:ping`.

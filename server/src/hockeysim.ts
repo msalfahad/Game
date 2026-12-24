@@ -95,6 +95,14 @@ export class HockeySim {
     const p = this.players.find((q) => q.socketId === socketId);
     if (p) p.socketId = null;
   }
+  /** A returning player takes their hero back from the bot (seat reclaim after a drop). */
+  takeSeat(slot: number, socketId: string) {
+    const p = this.players[slot];
+    if (!p) return;
+    p.socketId = socketId;
+    p.input = { seq: 0, ax: 0, ay: 0 };
+    p.ackSeq = 0;
+  }
   get humanCount(): number {
     return this.players.filter((p) => p.socketId !== null).length;
   }
@@ -287,18 +295,19 @@ export class HockeySim {
         b.power > 0 ? 1 : 0,
       ] as [number, number, number, number]),
     };
-    for (const p of this.players) {
-      if (!p.socketId) continue;
+    // `null` = the screen feed (TV viewers): one copy per tick with ack 0, sent even when no player is connected.
+    for (const p of [...this.players, null]) {
+      if (p && !p.socketId) continue;
       const msg: StateMsg = {
         tick: this.tick,
         timeLeft: Math.max(0, Math.round(this.timeLeft * 10) / 10),
         ring: HALF,
-        ack: p.ackSeq,
+        ack: p ? p.ackSeq : 0,
         players: [],
         events: this.events,
         hockey,
       };
-      this.broadcast(p.socketId, msg);
+      this.broadcast(p?.socketId ?? '', msg);
     }
   }
 
