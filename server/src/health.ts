@@ -27,6 +27,7 @@ export function installHealth(app: Express, io: Server, lobbyStats: () => LobbyS
   }
 
   app.get('/healthz', (_req, res) => {
+    res.set('Access-Control-Allow-Origin', '*'); // the game asks this to see whether a sleeping server is up yet
     res.set('Cache-Control', 'no-store');
     res.status(state.draining ? 503 : 200).json({ ok: !state.draining });
   });

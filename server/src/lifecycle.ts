@@ -42,7 +42,8 @@ export function installGate(io: Server) {
   // Whole mobile networks share one address (carrier NAT), so the per-address
   // limits are generous: they stop one machine from opening thousands of
   // sockets, not a family or a school.
-  const NEW_PER_IP = [60, 2] as const; // burst, refill per second
+  // New sockets per address: a burst of 1.5x the limit, refilled over 20 s (60 and 2/s by default).
+  const NEW_PER_IP = [Math.ceil(config.maxConnPerIp * 1.5), config.maxConnPerIp / 20] as const;
   setInterval(() => {
     const cutoff = Date.now() - 120000;
     for (const [ip, e] of perIp) if (e.n <= 0 && e.seen < cutoff) perIp.delete(ip);
