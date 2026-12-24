@@ -110,7 +110,12 @@ are saved.
 The free plan stops the server after 15 minutes without visitors and needs up
 to a minute to start it again. The game shows this honestly ("WAKING THE
 SERVER… 23 s so far") and connects by itself as soon as the server is up.
-If you want it gone:
+While at least one phone is signed in to PLAY ONLINE, the game quietly asks
+the server "are you there?" every 4 minutes, so it should not fall asleep in
+the middle of a party. (We tested that the phone sends this; whether Render
+counts it could only be checked on Render itself — if a party is ever cut off
+after 15 minutes, use choice B.)
+If you want the wait gone completely:
 
 | Choice | Cost per month (approx.) | Wake-up wait | Lag from Kuwait | Scores kept | Good | Not so good |
 |---|---|---|---|---|---|---|
@@ -131,7 +136,7 @@ monitor** → type **HTTP(s)** → URL: your server address followed by `/health
 
 **To move to choice C:** Render → **bash-arena** → **Settings** → **Instance
 type** → **Starter**. Then add the disk as described under "Keep the scores",
-option 2.
+option 2, and in **Environment** change `MAX_CONNECTIONS` from `30` to `150`.
 
 ---
 
@@ -208,7 +213,7 @@ Settings (all optional — the defaults work on Render and in Docker):
 | `ALLOWED_ORIGINS` | extra web sites that may connect, comma-separated; `https://*.example.com` and `*` work | the repo's GitHub Pages site, the server's own address and localhost are always allowed |
 | `TRUST_PROXY` | proxies in front: `0`, `1` (Caddy), `2`…, or `first` (Render) — check with `/health?whoami=1` | `0` |
 | `PING_INTERVAL_MS` / `PING_TIMEOUT_MS` | socket keep-alive | `10000` / `20000` |
-| `MAX_CONNECTIONS` / `MAX_CONN_PER_IP` | socket limits | `400` / `40` |
+| `MAX_CONNECTIONS` / `MAX_CONN_PER_IP` | socket limits; a refused phone is told "the server is full" | `400` / `40` (`render.yaml` sets 30 for the free plan) |
 | `STORE_URL` / `STORE_TOKEN` / `STORE_KEY` | Upstash-compatible backup of accounts | off |
 | `GIT_SHA` | shown by `/health` (Render fills it in by itself) | `unknown` |
 
@@ -217,7 +222,7 @@ Checks and tools (all in `scripts/load/`):
 ```bash
 npm ci && npm run build && (cd server && npm ci && npm run build)
 node scripts/load/smoke.mjs                      # 70 s: routes, sign-in, a match, graceful stop, persistence
-node scripts/load/smoke.mjs https://your-server  # read-only check of a live server
+node scripts/load/smoke.mjs https://your-server  # check a live server (signs in test players and plays one short match)
 node scripts/load/backup-test.mjs                # scores survive an empty disk
 node scripts/load/flow-connect.mjs               # browser: asleep / waking / dead / refused server
 node scripts/load/loadtest.mjs --clients 40 --minutes 3            # 10 full rooms
@@ -227,6 +232,10 @@ node scripts/load/loadtest.mjs --url http://host:3001 --clients 200 --minutes 20
 The same smoke test runs on every push (GitHub → **Actions** → **Server
 check**). To make Render wait for it before deploying: Render → the service →
 **Settings** → **Build & Deploy** → **Auto-Deploy** → **After CI Checks Pass**.
+
+On a plan with a fraction of a CPU core start Node with `--single-threaded-gc`
+(`render.yaml` does): in our test on a tenth of a core it removed a 0.3 s
+freeze of every match that happened about once a minute.
 
 One server process holds all rooms in memory: run **one instance** only.
 WebSockets work on Render and behind Caddy without extra settings, and no
