@@ -40,6 +40,8 @@ function precompress(): Plugin {
 export default defineConfig({
   base: './',
   server: { host: true, port: 5173 },
-  build: { target: 'es2021', outDir: 'dist', sourcemap: true },
+  // No source map in the published build: it was 4 MB of full source next to a
+  // 1 MB script. `npm run build:debug` writes one for chasing a production bug.
+  build: { target: 'es2021', outDir: 'dist', sourcemap: process.env.BA_SOURCEMAP === '1' },
   plugins: [precompress()],
 });

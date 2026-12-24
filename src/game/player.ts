@@ -57,7 +57,7 @@ function loadAnim(hero: Hero, onReady: (t: THREE.Texture | null) => void) {
   // stale phone caches whenever the art generation changes.
   const inline = (globalThis as any).__CHAR_ANIM as Record<string, string> | undefined;
   const img = new Image();
-  img.src = inline?.[hero.key] ?? animBase() + 'chars/anim/' + hero.key + '.png?v=3';
+  img.src = inline?.[hero.key] ?? animBase() + 'chars/anim/' + hero.key + '.webp?v=4';
   img.onload = () => {
     const t = new THREE.Texture(img);
     t.colorSpace = THREE.SRGBColorSpace;
