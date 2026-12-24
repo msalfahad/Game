@@ -13,6 +13,39 @@ import { store } from '../core/storage';
 const TOKEN_KEY = 'ba-token';
 const NAME_KEY = 'ba-name';
 const SERVER_KEY = 'ba-server';
+const LIVE_KEY = 'ba-live'; // "this device is in an online series" + when it was last seen there
+const LIVE_TTL_MS = 10 * 60 * 1000; // a best-of-5 lasts about 8 minutes
+
+/**
+ * A random id for this browser TAB (sessionStorage: it survives a reload of the
+ * tab and differs between tabs). The server uses it to tell "the same tab came
+ * back" (replace the old connection) from "a second tab of the same account".
+ */
+let tabId = '';
+function tabSid(): string {
+  if (tabId) return tabId;
+  try { tabId = sessionStorage.getItem('ba-sid') ?? ''; } catch { /* storage blocked */ }
+  if (!tabId) {
+    tabId = Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
+    try { sessionStorage.setItem('ba-sid', tabId); } catch { /* memory only */ }
+  }
+  return tabId;
+}
+/** This tab's connection was replaced by another one with the same id (a duplicated tab): take a new id. */
+function newTabSid() {
+  tabId = '';
+  try { sessionStorage.removeItem('ba-sid'); } catch { /* memory only */ }
+}
+
+/** Remember (or forget) that this device is in a series, so a reload / re-open can ask for its seat back. */
+export function markLive(on: boolean) {
+  if (on) store.set(LIVE_KEY, String(Date.now()));
+  else store.remove(LIVE_KEY);
+}
+export function isMarkedLive(): boolean {
+  const at = Number(store.get(LIVE_KEY) ?? 0);
+  return at > 0 && Date.now() - at < LIVE_TTL_MS;
+}
 
 export function savedName(): string | null {
   return store.get(NAME_KEY);
@@ -49,7 +82,10 @@ export interface NetCallbacks {
   onMatchStart?: (m: MatchStartMsg) => void;
   onState?: (m: StateMsg) => void;
   onMatchEnd?: (m: MatchEndMsg) => void;
-  onDisconnect?: () => void;
+  /** The connection dropped. socket.io keeps re-connecting by itself; onReady(…, true) follows when it is back. */
+  onDisconnect?: (reason: string) => void;
+  /** A running game continues after a re-connect: the controller clears its buffers and prediction. */
+  onResync?: () => void;
   // Best-of-5 series (owned by the online UI, not the per-game controller).
   onSeriesNext?: (m: SeriesNextMsg) => void;
   onSeriesEnd?: (m: SeriesEndMsg) => void;
@@ -57,7 +93,8 @@ export interface NetCallbacks {
   onRematch?: (m: RematchUpdateMsg) => void;
   // TV mode (src/ui/tv.ts): fired after every sign-in, including automatic
   // re-connects, and when the watched series closed because every player left.
-  onReady?: (w: WelcomeMsg) => void;
+  // `again` = this is a re-connect of a session that was signed in before.
+  onReady?: (w: WelcomeMsg, again: boolean) => void;
   onTvClosed?: (m: TvClosedMsg) => void;
 }
 
@@ -67,9 +104,72 @@ export class Net {
   /** Set while a connect attempt is pending; call to abandon it. */
   cancelConnect: (() => void) | null = null;
   cb: NetCallbacks = {};
+  /** False between a drop and the next completed sign-in. */
+  private signedIn = false;
+  /** Smoothed round-trip time in ms (0 = not measured yet / old server). */
+  pingMs = 0;
+  /** Probes in a row that got no answer: the link is stalling. */
+  pingMissed = 0;
+  private pingTimer: ReturnType<typeof setInterval> | null = null;
 
   get connected(): boolean {
-    return !!this.socket?.connected && !!this.me;
+    return !!this.socket?.connected && !!this.me && this.signedIn;
+  }
+
+  /** Does the server know this feature ('tv', 'resume', 'rooms2', 'ping')? */
+  has(feature: string): boolean {
+    return !!this.me?.features?.includes(feature);
+  }
+
+  /** Close the connection for good (no automatic re-connect). */
+  close() {
+    this.cancelConnect = null;
+    const s = this.socket;
+    this.socket = null;
+    this.me = null;
+    this.signedIn = false;
+    this.pingMs = 0;
+    this.pingMissed = 0;
+    try { s?.close(); } catch { /* already closed */ }
+  }
+
+  /** Try to re-connect right now (the page became visible again, the network came back). */
+  kick() {
+    const s = this.socket;
+    if (!s || s.connected || Date.now() - this.kickedAt < 1500) return;
+    this.kickedAt = Date.now();
+    // disconnect() first: it abandons an attempt that may be hanging on the old,
+    // dead network (it would otherwise sit there for its full 10 s timeout) and
+    // the wait before the next retry; connect() then starts a fresh one now.
+    try { s.disconnect(); s.connect(); } catch { /* socket.io retries by itself */ }
+  }
+  private kickedAt = 0;
+
+  /** Measure the round trip every 2 s while connected (connection-quality chip). */
+  private startPing() {
+    if (this.pingTimer) return;
+    this.pingTimer = setInterval(() => {
+      const s = this.socket;
+      if (!s || !s.connected || !this.signedIn || !this.has('ping')) return;
+      const t0 = performance.now();
+      s.timeout(1800).emit('net:ping', 0, (err: unknown) => {
+        if (s !== this.socket) return;
+        if (err) {
+          // Three probes (about 6 s) without an answer on a link that still
+          // looks open: it is dead in all but name (Wi-Fi gone, phone woke up
+          // on another network). Drop it now — socket.io re-connects at once —
+          // instead of waiting for the transport's own 12 s timeout.
+          if (++this.pingMissed >= 3 && s.connected) {
+            this.pingMissed = 0;
+            try { s.io.engine.close(); } catch { /* already closing */ }
+          }
+          return;
+        }
+        const rtt = performance.now() - t0;
+        this.pingMissed = 0;
+        this.pingMs = this.pingMs ? this.pingMs * 0.6 + rtt * 0.4 : rtt;
+      });
+    }, 2000);
   }
 
   /**
@@ -80,18 +180,23 @@ export class Net {
   connect(serverUrl: string, name: string, opts: { tv?: boolean } = {}): Promise<WelcomeMsg> {
     return new Promise((resolve, reject) => {
       const tv = !!opts.tv;
+      if (this.socket) this.close(); // never leave an older connection half-alive behind this one
       const socket = io(serverUrl, {
         transports: ['websocket', 'polling'],
         timeout: 10000,
-        // A TV sits in the living room all evening: never give up re-connecting.
-        reconnectionAttempts: tv ? Infinity : 8,
-        reconnectionDelay: 2000,
+        // Keep re-connecting, quickly at first: a phone that was locked for a few
+        // seconds should be back in its seat within a second or two. The online
+        // UI decides when to give up; a TV never does.
+        reconnectionAttempts: Infinity,
+        reconnectionDelay: 400,
+        reconnectionDelayMax: 1500,
+        randomizationFactor: 0.3,
       });
       this.socket = socket;
+      let first = true;
       const fail = (why: string) => {
-        this.cancelConnect = null;
-        socket.close();
-        this.socket = null;
+        if (this.socket === socket) this.close();
+        else socket.close();
         reject(new Error(why));
       };
       // Lets the UI abandon a connect attempt (dead/sleeping server) without
@@ -101,17 +206,25 @@ export class Net {
       socket.on('connect', () => {
         // A TV signs in as a viewer: no stored token is sent and nothing is saved,
         // so a laptop used both to play and as the TV keeps its player account.
-        const hello = tv ? { name, tv: true } : { token: store.get(TOKEN_KEY) ?? undefined, name };
+        // A player who was in a series asks for the same seat back (see markLive).
+        const hello = tv
+          ? { name, tv: true }
+          : { token: store.get(TOKEN_KEY) ?? undefined, name, sid: tabSid(), resume: isMarkedLive() || undefined };
         socket.emit('hello', hello, (w: WelcomeMsg) => {
+          if (socket !== this.socket) return;
           clearTimeout(timer);
           this.cancelConnect = null;
           this.me = w;
+          this.signedIn = true;
           if (!tv) {
             store.set(TOKEN_KEY, w.token);
             store.set(NAME_KEY, w.name);
           }
+          const again = !first;
+          first = false;
+          this.startPing();
           resolve(w);
-          this.cb.onReady?.(w);
+          this.cb.onReady?.(w, again);
         });
       });
       socket.on('queue:update', (m: QueueUpdateMsg) => this.cb.onQueue?.(m));
@@ -129,7 +242,20 @@ export class Net {
       socket.on('reaction:show', (m: ReactionShowMsg) => this.cb.onReaction?.(m));
       socket.on('rematch:update', (m: RematchUpdateMsg) => this.cb.onRematch?.(m));
       socket.on('tv:closed', (m: TvClosedMsg) => this.cb.onTvClosed?.(m));
-      socket.on('disconnect', () => this.cb.onDisconnect?.());
+      socket.on('disconnect', (reason: string) => {
+        if (socket !== this.socket) return;
+        this.signedIn = false;
+        this.pingMs = 0;
+        // socket.io does not re-connect by itself when the SERVER closed the link
+        // (e.g. this tab's older connection was replaced): do it by hand.
+        // If it was replaced by a duplicate of this tab, coming back under the same
+        // tab id would throw THAT one out in turn, for ever: take a new id first.
+        if (reason === 'io server disconnect') {
+          newTabSid();
+          setTimeout(() => { if (socket === this.socket) socket.connect(); }, 300);
+        }
+        this.cb.onDisconnect?.(reason);
+      });
     });
   }
 
@@ -143,10 +269,10 @@ export class Net {
     this.socket?.emit('queue:leave');
   }
   createRoom(): Promise<string | null> {
-    return new Promise((res) => this.socket?.emit('room:create', (code: string | null) => res(code)));
+    return this.ask<string | null>('room:create', [], null);
   }
   joinRoom(code: string): Promise<string | null> {
-    return new Promise((res) => this.socket?.emit('room:join', code, (ok: string | null) => res(ok)));
+    return this.ask<string | null>('room:join', [code], null);
   }
   leaveRoom() {
     this.socket?.emit('room:leave');
@@ -163,8 +289,13 @@ export class Net {
   startRoom() {
     this.socket?.emit('room:start');
   }
+  /** Results screen of a party-room series: take the whole room back to its lobby now. */
+  backToLobby() {
+    this.socket?.emit('room:lobby');
+  }
   sendInput(msg: InputMsg) {
-    this.socket?.emit('input', msg);
+    // Never queue inputs while the link is down: socket.io would replay them all on re-connect.
+    if (this.socket?.connected) this.socket.emit('input', msg);
   }
   sendReaction(emoji: string) {
     this.socket?.emit('reaction', emoji);
@@ -180,7 +311,7 @@ export class Net {
   /** Ask the server for an ack; resolves `fallback` if it never answers (old server). */
   private ask<T>(event: string, args: unknown[], fallback: T, ms = 5000): Promise<T> {
     return new Promise((res) => {
-      if (!this.socket) { res(fallback); return; }
+      if (!this.socket || !this.socket.connected) { res(fallback); return; }
       const t = setTimeout(() => res(fallback), ms);
       this.socket.emit(event, ...args, (v: T) => { clearTimeout(t); res(v); });
     });
