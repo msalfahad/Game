@@ -49,10 +49,10 @@ const io = new Server(http, {
   cors: { origin: '*', methods: ['GET', 'POST'] },
   // The largest legitimate packet is a ~100-byte input or hello message.
   maxHttpBufferSize: 16 * 1024,
-  // Notice a dead connection (locked phone, lost Wi-Fi) within ~12 s instead of
+  // Notice a dead connection (locked phone, lost Wi-Fi) within ~15 s instead of
   // the default 45 s, so the seat is handed to a bot — and can be reclaimed — soon.
   pingInterval: 5000,
-  pingTimeout: 7000,
+  pingTimeout: 10000,
 });
 
 loadAccounts();

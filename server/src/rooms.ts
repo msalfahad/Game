@@ -169,11 +169,12 @@ export class Lobby {
    * running series. Bookkeeping only — call afterResume() once the welcome has
    * been sent, so the client learns `resumed` before the series messages arrive.
    */
-  resume(socketId: string): boolean {
+  resume(socketId: string, only?: SeriesState): boolean {
     const s = this.sessions.get(socketId);
     if (!s || s.spectator || s.series || s.match) return false;
     const token = s.account.token;
-    for (const state of this.live) {
+    // Newest series first: an older one may still hold a seat this player gave up on.
+    for (const state of only ? [only] : [...this.live].reverse()) {
       const slot = state.owners.findIndex((o, i) => o === token && !state.seats[i].socketId);
       if (slot < 0) continue;
       this.leaveQueue(socketId);
@@ -216,9 +217,9 @@ export class Lobby {
       const msg: MatchStartMsg = { gameId: state.game.gameId, mode: state.mode, youSlot: slot, duration: state.game.duration, players: this.playersInfo(state), resume: true, tv };
       sess.socket.emit('match:start', msg);
     } else if (state.phase === 'countdown' && state.next) {
-      sess.socket.emit('series:next', this.nextNow(state));
+      sess.socket.emit('series:next', { ...this.nextNow(state), youSlot: slot });
     } else if (state.phase === 'ended' && state.lastEnd) {
-      sess.socket.emit('series:end', { ...state.lastEnd, players: this.playersInfo(state) });
+      sess.socket.emit('series:end', { ...state.lastEnd, players: this.playersInfo(state), youSlot: slot });
       sess.socket.emit('rematch:update', { votedSlots: [...state.rematch], humanSlots: this.humanSlots(state) } as RematchUpdateMsg);
     }
     // Otherwise: the short gap between the last game and the results — series:end follows by itself.
@@ -348,6 +349,13 @@ export class Lobby {
     if (!s || !code || !room || s.spectator) return null;
     if (room.members.includes(socketId)) return code; // already in this room
     if (s.match) return null;
+    // Their own held seat in this room's series (they dropped, gave up waiting
+    // and now come back by the code): hand it back right away, like a resume.
+    // The series messages go out after the join has been acknowledged.
+    if (room.series && !s.series && this.resume(socketId, room.series)) {
+      setTimeout(() => this.afterResume(socketId), 0);
+      return code;
+    }
     // A held seat belongs to someone who is coming back: it counts as taken.
     if (room.members.length + this.heldSeats(room) >= MAX_PLAYERS) return null;
     this.leaveQueue(socketId);
@@ -520,6 +528,7 @@ export class Lobby {
       sim: null, phase: 'countdown', timer: null, rematch: new Set(),
       room, deadline: 0, next: null, game: null, lastEnd: null, emptyTimer: null, lobbyTimer: null,
     };
+    for (const s of humans) this.releaseHolds(s.account.token, null);
     this.live.add(state);
     if (room) room.series = state;
     for (const seat of seats) {
@@ -582,6 +591,7 @@ export class Lobby {
       } else sess.heroKey = seat.heroKey; // a player already wears it: play the seat's hero
       seat.socketId = id;
       seat.name = sess.account.name;
+      this.releaseHolds(sess.account.token, state);
       state.owners[slot] = sess.account.token;
       sess.series = state;
       sess.match = null;
@@ -589,6 +599,14 @@ export class Lobby {
       changed = true;
     }
     return changed;
+  }
+
+  /** A player who starts playing somewhere else no longer wants the seats still held for them. */
+  private releaseHolds(token: string, keep: SeriesState | null) {
+    for (const st of this.live) {
+      if (st === keep) continue;
+      st.owners.forEach((o, i) => { if (o === token && !st.seats[i].socketId) st.owners[i] = null; });
+    }
   }
 
   /** 5 games for the series — random from the mode pool (host's pick leads). */

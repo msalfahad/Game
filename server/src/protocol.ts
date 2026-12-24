@@ -146,6 +146,7 @@ export interface SeriesNextMsg {
   lastWinnerTeam?: number;
   tv?: number; // big screens watching this series
   room?: string; // party-room code this series belongs to (absent in quick play / on old servers)
+  youSlot?: number; // only when sent to ONE returning player / screen: their seat (-1 = viewer)
 }
 
 export interface SeriesEndMsg {
@@ -156,6 +157,7 @@ export interface SeriesEndMsg {
   players: MatchPlayerInfo[];
   room?: string; // party-room code: the room returns to its lobby after the results
   lobbyInSec?: number; // seconds until that happens (unless everyone votes rematch first)
+  youSlot?: number; // only when sent to ONE returning player / screen: their seat (-1 = viewer)
 }
 
 export interface ReactionShowMsg { slot: number; emoji: string; }

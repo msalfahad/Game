@@ -606,6 +606,51 @@ try {
     check('M2 a ping flood is rate-limited, the socket survives', a.s.connected && (await a.ask('room:create')) !== '__timeout__');
     a.close();
   }
+
+  // ===== N. coming back WITHOUT asking for the seat (gave up, then returns) ======
+  {
+    const h = client('Nora'), g = client('Nils');
+    const wh = await h.ready, wg = await g.ready;
+    const rc = await h.ask('room:create');
+    await g.ask('room:join', rc);
+    const gs = g.waitFor('match:start', 12000);
+    h.s.emit('room:start');
+    const m0 = await gs;
+    await sleep(500);
+    g.close();
+    await sleep(400);
+    // No `resume` in the hello: the phone gave up waiting, now its owner types the room code again.
+    const g2 = client('Nils', { token: wg.token });
+    const wg2 = await g2.ready;
+    check('N1 a hello without `resume` does not put the player back by itself', wg2.resumed !== true && !g2.counts['match:start']);
+    const g2s = g2.waitFor('match:start', 3000);
+    const joined = await g2.ask('room:join', rc);
+    const m2 = await g2s;
+    check('N2 joining the room by its code hands the held seat back at once (mid-game)', joined === rc && !!m2 && m2.resume === true && m2.youSlot === m0.youSlot, JSON.stringify({ joined, slot: m2?.youSlot }));
+    const t0 = g2.ticks.length;
+    await sleep(400);
+    check('N3 and states flow again for that player', g2.ticks.length > t0 + 5);
+    // The host drops, gives up, and starts Quick Play instead: the old seat must not pull them back later.
+    h.close();
+    await sleep(300);
+    const h2 = client('Nora', { token: wh.token });
+    await h2.ready;
+    const qn = h2.waitFor('series:next', 9000);
+    h2.s.emit('queue:join');
+    const n = await qn;
+    check('N4 the same account can start a Quick Play series while a seat is still held elsewhere', !!n && !n.room);
+    h2.close();
+    await sleep(300);
+    const h3 = client('Nora', { token: wh.token, resume: true });
+    const h3n = h3.waitFor('series:next', 3000);
+    const wh3 = await h3.ready;
+    const n3 = await h3n;
+    check('N5 a later resume returns to the NEW series, not the abandoned seat', wh3.resumed === true && !!n3 && !n3.room && n3.youSlot === 0, JSON.stringify(n3 && { room: n3.room, youSlot: n3.youSlot }));
+    h3.s.emit('series:leave');
+    g2.s.emit('series:leave');
+    await sleep(200);
+    h3.close(); g2.close();
+  }
 } catch (e) {
   check('test run completed without an exception', false, e?.stack ?? String(e));
 } finally {
