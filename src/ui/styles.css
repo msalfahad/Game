@@ -193,6 +193,95 @@ button.daily { font-family: 'Bungee', cursive; display: flex; flex-direction: co
 button.daily small { font-family: 'Nunito', sans-serif; font-weight: 800; font-size: 12px; opacity: .92; }
 button.daily.done { background: linear-gradient(180deg, #3DBE6C, #25894A); box-shadow: 0 5px 0 #17612F; }
 
+/* ---------------------------------------------------------------------------
+   HOW TO PLAY card (versus screen + online intermission). One panel: big game
+   name, type chip, then icon rows. Sized for a 390 px phone: 15 px body text,
+   nothing below 12 px.
+   --------------------------------------------------------------------------- */
+.htCard { width: min(372px, 94vw); background: var(--panel); border: 2px solid var(--panel2); border-radius: 18px; padding: 12px 14px 12px; text-align: left; display: flex; flex-direction: column; gap: 7px; }
+.htHead { display: flex; align-items: center; gap: 8px; margin-bottom: 2px; }
+.htGameIc { font-size: 30px; line-height: 1; }
+.htName { flex: 1; font-family: 'Bungee', system-ui, sans-serif; font-size: clamp(18px, 5.6vw, 23px); line-height: 1.05; color: var(--gold); }
+.htType { font-weight: 900; font-size: 12px; letter-spacing: .5px; color: var(--night); background: var(--aqua); border-radius: 8px; padding: 3px 8px; white-space: nowrap; }
+.htRow { display: flex; gap: 9px; align-items: flex-start; font-weight: 800; font-size: 15px; line-height: 1.28; }
+.htRow b { display: block; font-family: 'Bungee', system-ui, sans-serif; font-weight: 400; font-size: 12px; letter-spacing: .6px; color: var(--aqua); line-height: 1.2; }
+.htWin b { color: var(--gold); }
+.htIc { flex: 0 0 24px; font-size: 19px; line-height: 1.25; text-align: center; }
+/* The second control line (keys on a phone, touch on a desktop) is secondary. */
+.htRow + .htRow.htKeys, .htRow + .htRow.htTouch { font-size: 13px; opacity: .82; margin-top: -2px; }
+.htRow + .htRow.htKeys .htIc, .htRow + .htRow.htTouch .htIc { font-size: 15px; }
+.htTip { display: flex; gap: 9px; align-items: flex-start; font-weight: 800; font-size: 14px; line-height: 1.28; background: rgba(255, 210, 63, .1); border: 1.5px solid rgba(255, 210, 63, .55); border-radius: 12px; padding: 6px 9px 6px 0; margin-top: 2px; }
+.htTip .htIc { margin-left: 5px; }
+#overTip { width: min(320px, 90vw); text-align: left; }
+
+#scrVs { gap: 10px; }
+#scrVs h2 { font-size: 15px; letter-spacing: 1px; opacity: .9; }
+#scrSeries .htCard { margin: 0 auto; }
+#scrSeries .serCount { font-size: 52px; margin: 0; }
+#scrSeries { gap: 8px; }
+
+/* Landscape phones: card on the left, roster + START on the right, so START is
+   on screen without scrolling. */
+@media (orientation: landscape) and (max-height: 620px) {
+  #scrVs:not(.hidden) { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); grid-template-rows: auto auto auto auto; align-content: start; justify-items: center; column-gap: 14px; row-gap: 8px; padding: 10px 14px; }
+  #scrVs::before, #scrVs::after { display: none; }
+  #scrVs h2 { grid-column: 2; grid-row: 1; }
+  #scrVs #vsHow { grid-column: 1; grid-row: 1 / span 4; align-self: start; }
+  #scrVs .vsRow { grid-column: 2; grid-row: 2; }
+  #scrVs #startBtn { grid-column: 2; grid-row: 3; }
+  #scrVs #vsBack { grid-column: 2; grid-row: 4; }
+  #scrVs .htCard { width: 100%; padding: 8px 12px; gap: 4px; }
+  #scrVs .htRow { font-size: 13px; }
+  #scrVs .htTip { font-size: 13px; }
+  #scrVs .htName { font-size: 18px; }
+  #scrVs .vsCard img { height: 50px; }
+  #scrVs .vsCard.you img { height: 62px; }
+}
+
+/* ---------------------------------------------------------------------------
+   Match intro overlays: 3-2-1-GO, control ribbon, "YOU" marker.
+   --------------------------------------------------------------------------- */
+#countNum { position: fixed; top: 42%; left: 0; right: 0; text-align: center; z-index: 9; pointer-events: none; display: none;
+  font-family: 'Bungee', system-ui, sans-serif; font-size: min(30vw, 26vh, 132px); line-height: 1; color: #fff;
+  text-shadow: 0 6px 0 rgba(0, 0, 0, .55), 0 0 26px rgba(46, 242, 255, .7); animation: countPop .32s cubic-bezier(.2, 1.6, .4, 1) both; }
+#countNum.go { color: var(--gold); font-size: min(24vw, 24vh, 112px); text-shadow: 0 6px 0 rgba(0, 0, 0, .55), 0 0 26px rgba(255, 210, 63, .7); }
+@keyframes countPop { from { transform: scale(1.9); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+
+#howLine { position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%); z-index: 7; pointer-events: none; display: none;
+  align-items: center; gap: 9px; width: max-content; max-width: min(94vw, 430px); background: rgba(13, 16, 38, .88);
+  border: 2px solid var(--gold); border-radius: 14px; padding: 8px 13px 8px 10px; font-weight: 800; font-size: 15px;
+  line-height: 1.28; color: var(--ink); text-align: left; box-shadow: 0 4px 0 rgba(0, 0, 0, .35); transition: opacity .5s; }
+#howLine .hi { font-size: 24px; line-height: 1; flex: 0 0 auto; }
+
+#youMark { position: fixed; left: 0; top: 0; z-index: 10; pointer-events: none; display: none; will-change: transform; }
+#youMark span { display: block; font-family: 'Bungee', system-ui, sans-serif; font-size: 17px; line-height: .95; text-align: center; color: var(--gold);
+  text-shadow: 0 2px 0 #000, 0 0 6px rgba(0, 0, 0, .9), 0 0 2px #000; animation: youBob .45s ease-in-out infinite alternate; }
+@keyframes youBob { from { transform: translateY(-7px); } to { transform: translateY(0); } }
+
+/* While the countdown runs the game's buttons are visibly "not yet". */
+body.counting > div[id$="UI"] button { opacity: .45 !important; filter: grayscale(.6); }
+body.counting #abilityHint { opacity: .14 !important; }
+
+/* Per-game HUD widgets (minimaps, counters, team hearts) live in one band under
+   the rule line instead of each hard-coding a `top` that lands on the clock. */
+.hudBand { position: fixed; top: 134px; left: 50%; transform: translateX(-50%); }
+.hudBand.dockL { left: 8px; transform: none; }
+.hudBand.dockR { left: auto; right: 8px; transform: none; }
+@media (orientation: landscape) and (max-height: 480px) {
+  /* One compact HUD row: heads left, clock + rule beside them. */
+  #hudHeads { justify-content: flex-start; left: 62px; gap: 6px; }
+  #clock { top: 8px; left: auto; right: 62px; transform: none; }
+  #objective { top: 46px; left: auto; right: 8px; transform: none; max-width: 46vw; text-align: right; }
+  #quit { top: 26px; }
+  #mute { top: 8px; }
+  #banner { top: 76px; }
+  .hudBand { top: 78px; }
+  .hudBand.dockL, .hudBand.dockR { top: 74px; }
+  #howLine { max-width: min(46vw, 430px); font-size: 13px; }
+  #countNum { top: 36%; }
+}
+
+/* ==========================================================================
    TV MODE (src/ui/tv.ts) — big-screen spectator. Everything here is scoped to
    html.tv / .tv* so phones are untouched. Sizes are in vh so a 720p laptop and
    a 4K TV get the same layout; nothing readable is under 2.2vh (24px at 1080p).
@@ -299,93 +388,4 @@ html.tvMatch #tvGesture { right: auto; bottom: auto; left: 2vw; top: 17vh; }
   #tvGesture, #tvMuted { font-size: 3.2vw; }
   html.tv .head { min-width: 0; padding: .5vh 1.6vw; } html.tv .head img { height: 9vw; width: 9vw; } html.tv .head .nm { font-size: 2.6vw; max-width: 14vw; } html.tv .head .sc { font-size: 4.4vw; }
   html.tv #hudHeads { gap: 1vw; } html.tv #clock { top: 9vh; right: 3vw; font-size: 4.6vw; } html.tv #objective { font-size: 3vw; } html.tv #banner { font-size: 9vw; }
-=======
-/* ---------------------------------------------------------------------------
-   HOW TO PLAY card (versus screen + online intermission). One panel: big game
-   name, type chip, then icon rows. Sized for a 390 px phone: 15 px body text,
-   nothing below 12 px.
-   --------------------------------------------------------------------------- */
-.htCard { width: min(372px, 94vw); background: var(--panel); border: 2px solid var(--panel2); border-radius: 18px; padding: 12px 14px 12px; text-align: left; display: flex; flex-direction: column; gap: 7px; }
-.htHead { display: flex; align-items: center; gap: 8px; margin-bottom: 2px; }
-.htGameIc { font-size: 30px; line-height: 1; }
-.htName { flex: 1; font-family: 'Bungee', system-ui, sans-serif; font-size: clamp(18px, 5.6vw, 23px); line-height: 1.05; color: var(--gold); }
-.htType { font-weight: 900; font-size: 12px; letter-spacing: .5px; color: var(--night); background: var(--aqua); border-radius: 8px; padding: 3px 8px; white-space: nowrap; }
-.htRow { display: flex; gap: 9px; align-items: flex-start; font-weight: 800; font-size: 15px; line-height: 1.28; }
-.htRow b { display: block; font-family: 'Bungee', system-ui, sans-serif; font-weight: 400; font-size: 12px; letter-spacing: .6px; color: var(--aqua); line-height: 1.2; }
-.htWin b { color: var(--gold); }
-.htIc { flex: 0 0 24px; font-size: 19px; line-height: 1.25; text-align: center; }
-/* The second control line (keys on a phone, touch on a desktop) is secondary. */
-.htRow + .htRow.htKeys, .htRow + .htRow.htTouch { font-size: 13px; opacity: .82; margin-top: -2px; }
-.htRow + .htRow.htKeys .htIc, .htRow + .htRow.htTouch .htIc { font-size: 15px; }
-.htTip { display: flex; gap: 9px; align-items: flex-start; font-weight: 800; font-size: 14px; line-height: 1.28; background: rgba(255, 210, 63, .1); border: 1.5px solid rgba(255, 210, 63, .55); border-radius: 12px; padding: 6px 9px 6px 0; margin-top: 2px; }
-.htTip .htIc { margin-left: 5px; }
-#overTip { width: min(320px, 90vw); text-align: left; }
-
-#scrVs { gap: 10px; }
-#scrVs h2 { font-size: 15px; letter-spacing: 1px; opacity: .9; }
-#scrSeries .htCard { margin: 0 auto; }
-#scrSeries .serCount { font-size: 52px; margin: 0; }
-#scrSeries { gap: 8px; }
-
-/* Landscape phones: card on the left, roster + START on the right, so START is
-   on screen without scrolling. */
-@media (orientation: landscape) and (max-height: 620px) {
-  #scrVs:not(.hidden) { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); grid-template-rows: auto auto auto auto; align-content: start; justify-items: center; column-gap: 14px; row-gap: 8px; padding: 10px 14px; }
-  #scrVs::before, #scrVs::after { display: none; }
-  #scrVs h2 { grid-column: 2; grid-row: 1; }
-  #scrVs #vsHow { grid-column: 1; grid-row: 1 / span 4; align-self: start; }
-  #scrVs .vsRow { grid-column: 2; grid-row: 2; }
-  #scrVs #startBtn { grid-column: 2; grid-row: 3; }
-  #scrVs #vsBack { grid-column: 2; grid-row: 4; }
-  #scrVs .htCard { width: 100%; padding: 8px 12px; gap: 4px; }
-  #scrVs .htRow { font-size: 13px; }
-  #scrVs .htTip { font-size: 13px; }
-  #scrVs .htName { font-size: 18px; }
-  #scrVs .vsCard img { height: 50px; }
-  #scrVs .vsCard.you img { height: 62px; }
 }
-
-/* ---------------------------------------------------------------------------
-   Match intro overlays: 3-2-1-GO, control ribbon, "YOU" marker.
-   --------------------------------------------------------------------------- */
-#countNum { position: fixed; top: 42%; left: 0; right: 0; text-align: center; z-index: 9; pointer-events: none; display: none;
-  font-family: 'Bungee', system-ui, sans-serif; font-size: min(30vw, 26vh, 132px); line-height: 1; color: #fff;
-  text-shadow: 0 6px 0 rgba(0, 0, 0, .55), 0 0 26px rgba(46, 242, 255, .7); animation: countPop .32s cubic-bezier(.2, 1.6, .4, 1) both; }
-#countNum.go { color: var(--gold); font-size: min(24vw, 24vh, 112px); text-shadow: 0 6px 0 rgba(0, 0, 0, .55), 0 0 26px rgba(255, 210, 63, .7); }
-@keyframes countPop { from { transform: scale(1.9); opacity: 0; } to { transform: scale(1); opacity: 1; } }
-
-#howLine { position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%); z-index: 7; pointer-events: none; display: none;
-  align-items: center; gap: 9px; width: max-content; max-width: min(94vw, 430px); background: rgba(13, 16, 38, .88);
-  border: 2px solid var(--gold); border-radius: 14px; padding: 8px 13px 8px 10px; font-weight: 800; font-size: 15px;
-  line-height: 1.28; color: var(--ink); text-align: left; box-shadow: 0 4px 0 rgba(0, 0, 0, .35); transition: opacity .5s; }
-#howLine .hi { font-size: 24px; line-height: 1; flex: 0 0 auto; }
-
-#youMark { position: fixed; left: 0; top: 0; z-index: 10; pointer-events: none; display: none; will-change: transform; }
-#youMark span { display: block; font-family: 'Bungee', system-ui, sans-serif; font-size: 17px; line-height: .95; text-align: center; color: var(--gold);
-  text-shadow: 0 2px 0 #000, 0 0 6px rgba(0, 0, 0, .9), 0 0 2px #000; animation: youBob .45s ease-in-out infinite alternate; }
-@keyframes youBob { from { transform: translateY(-7px); } to { transform: translateY(0); } }
-
-/* While the countdown runs the game's buttons are visibly "not yet". */
-body.counting > div[id$="UI"] button { opacity: .45 !important; filter: grayscale(.6); }
-body.counting #abilityHint { opacity: .14 !important; }
-
-/* Per-game HUD widgets (minimaps, counters, team hearts) live in one band under
-   the rule line instead of each hard-coding a `top` that lands on the clock. */
-.hudBand { position: fixed; top: 134px; left: 50%; transform: translateX(-50%); }
-.hudBand.dockL { left: 8px; transform: none; }
-.hudBand.dockR { left: auto; right: 8px; transform: none; }
-@media (orientation: landscape) and (max-height: 480px) {
-  /* One compact HUD row: heads left, clock + rule beside them. */
-  #hudHeads { justify-content: flex-start; left: 62px; gap: 6px; }
-  #clock { top: 8px; left: auto; right: 62px; transform: none; }
-  #objective { top: 46px; left: auto; right: 8px; transform: none; max-width: 46vw; text-align: right; }
-  #quit { top: 26px; }
-  #mute { top: 8px; }
-  #banner { top: 76px; }
-  .hudBand { top: 78px; }
-  .hudBand.dockL, .hudBand.dockR { top: 74px; }
-  #howLine { max-width: min(46vw, 430px); font-size: 13px; }
-  #countNum { top: 36%; }
-}
-
-/* ===================================================================}
