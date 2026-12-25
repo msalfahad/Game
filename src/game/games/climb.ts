@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { pickupBadge } from '../art/pickups';
 import type { GameModule, MatchContext } from '../context';
 import type { Player } from '../player';
 import { HITBOX_RADIUS } from '../player';
@@ -304,6 +305,9 @@ export class ClimbGame implements GameModule {
     );
     crate.castShadow = true;
     grp.add(crate);
+    const flake = pickupBadge('freeze', 3.4); // says what is in the box
+    flake.position.y = 3.4;
+    grp.add(flake);
     // Drop it ANYWHERE random along the pack's active stretch (a bit past the
     // leader down to a bit behind the last climber) — luck joins the skill.
     const alive = this.ctx.players.filter((p) => !p.dead);

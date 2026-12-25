@@ -1,6 +1,7 @@
 import { softSpeedLimit } from '../game/physics';
 import * as THREE from 'three';
 import { artMesh, crusherGeo, iceMaterial, iceWallGeo, powerCrateGeo, bombGeo, boulderGeo, cannonballGeo, coinGeo, crateGeo, floorTileMaterial, gemGeo, logGeo, mashTargetGeo, robotGeo, snowballGeo, tileGeo } from '../game/art/objects';
+import { animatePickup, makePickup, pickupBadge } from '../game/art/pickups';
 import type { Engine } from '../core/engine';
 import type { Input } from '../core/input';
 import { SFX } from '../core/audio';
@@ -60,6 +61,7 @@ export class OnlineFreeRoam {
   private view: Body = { x: 0, z: 0, vx: 0, vz: 0 };
   private pred = new Predictor((b, ax, ay, dt) => this.moveStep(b, ax, ay, dt));
   private entMeshes = new Map<number, THREE.Object3D>();
+  private pickAt = 0;
   private tileMeshes: THREE.Mesh[] = [];
   private beamMeshes: THREE.Group[] = [];
   private gateMeshes: THREE.Mesh[] = [];
@@ -357,27 +359,8 @@ export class OnlineFreeRoam {
   private makeEntMesh(type: number, extra: number): THREE.Object3D {
     if (type === ET.LOOT && extra >= 4 && this.game.mechanic === 'throwfight') {
       // Snowball Smash perks: 4 = shoes, 5 = zap, 6 = shield.
-      const emoji = extra === 4 ? '\u{1F45F}' : extra === 5 ? '\u26A1' : '\u{1F6E1}\uFE0F';
-      const grp = new THREE.Group();
-      const base = new THREE.Mesh(
-        new THREE.CylinderGeometry(1.5, 1.7, 0.5, 16),
-        new THREE.MeshStandardMaterial({ color: 0x9adfff, emissive: 0x2a6a9a, emissiveIntensity: 0.5 }),
-      );
-      grp.add(base);
-      const c = document.createElement('canvas');
-      c.width = c.height = 64;
-      const x2 = c.getContext('2d')!;
-      x2.font = '50px serif';
-      x2.textAlign = 'center';
-      x2.textBaseline = 'middle';
-      x2.fillText(emoji, 32, 36);
-      const t = new THREE.CanvasTexture(c);
-      t.colorSpace = THREE.SRGBColorSpace;
-      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false }));
-      sp.scale.set(3.2, 3.2, 1);
-      sp.position.y = 2.6;
-      grp.add(sp);
-      return grp;
+      // The same shared pick-up art as offline (shape + icon badge + ground ring; nothing built per item).
+      return makePickup(extra === 4 ? 'speed' : extra === 5 ? 'zap' : 'shield');
     }
     if (type === ET.LOOT && extra >= 2) {
       // Power boxes: 2 = freeze (climb), 3 = thunder (icepush).
@@ -385,11 +368,10 @@ export class OnlineFreeRoam {
       const grp = new THREE.Group();
       const crate = artMesh(powerCrateGeo(2.5, freeze ? 0x9adfff : 0xffd23f));
       grp.add(crate);
-      if (!freeze) {
-        const bolt = new THREE.Mesh(new THREE.ConeGeometry(0.8, 2.2, 4), new THREE.MeshBasicMaterial({ color: 0xfff7aa }));
-        bolt.position.y = 2.5;
-        grp.add(bolt);
-      }
+      // The badge says what is in the box, exactly as offline.
+      const badge = pickupBadge(freeze ? 'freeze' : 'zap', 3.4);
+      badge.position.y = freeze ? 3.4 : 3.6;
+      grp.add(badge);
       return grp;
     }
     if (type === ET.LOG && this.game.mechanic === 'climb') {
@@ -789,19 +771,24 @@ export class OnlineFreeRoam {
     const bEnts = b.msg.entities ?? [];
     const aById = new Map((a.msg.entities ?? []).map((e) => [e[0], e]));
     const seen = new Set<number>();
+    const now = performance.now();
+    const pickDt = Math.min(0.05, Math.max(0, (now - this.pickAt) / 1000)); // frame time for the pick-up bob
+    this.pickAt = now;
     for (const e of bEnts) {
       const [id, type, x, z, y, extra] = e;
       seen.add(id);
       let mesh = this.entMeshes.get(id);
       if (!mesh) {
         mesh = this.makeEntMesh(type, extra);
-        mesh.traverse((o) => ((o as THREE.Mesh).castShadow = true));
+        // Pick-ups glow and have a ground ring: a shadow under them would only be a dark blob.
+        if (!mesh.userData.pickup) mesh.traverse((o) => ((o as THREE.Mesh).castShadow = (o as THREE.Mesh).isMesh === true));
         this.engine.scene.add(mesh);
         this.entMeshes.set(id, mesh);
       }
       const ea = aById.get(id) ?? e;
       mesh.position.set(ea[2] + (x - ea[2]) * t, Math.max(ea[4] + (y - ea[4]) * t, type === ET.LOG ? 1.6 : 0.2), ea[3] + (z - ea[3]) * t);
-      if (type === ET.LOOT || type === ET.MISSILE) mesh.rotation.y += 0.08;
+      if (mesh.userData.pickup) { mesh.position.y = 0; animatePickup(mesh, pickDt); }
+      else if (type === ET.LOOT || type === ET.MISSILE) mesh.rotation.y += 0.08;
     }
     for (const [id, mesh] of this.entMeshes) {
       if (!seen.has(id)) {
