@@ -100,7 +100,7 @@ export class OnlineMatch {
 
     this.engine.clearScene();
     this.world = buildWorld(this.engine.scene, family, game, this.half);
-    this.engine.camera.frame(this.half, this.spectator ? tvZoom(1.0) : 1.0);
+    this.engine.camera.frame(this.half, this.spectator ? tvZoom(1.0) : 1.0, { shape: game.shape });
     this.engine.post.setGrade(FAMILY_GRADE[family.id] ?? {});
 
     const is2v2 = msg.mode === '2v2';

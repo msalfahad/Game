@@ -111,8 +111,9 @@ export class OnlineFreeRoam {
       isClimb ? { w: CLIMB_W, l: CLIMB_L } : undefined,
     );
     // Ice push pulls back a touch so the FULL circular rink fits on phones.
-    const zoom = this.game.mechanic === 'icepush' ? 1.18 : 1.0;
-    this.engine.camera.frame(isClimb ? 17 : this.half, this.spectator && !isClimb ? tvZoom(zoom) : zoom);
+    const zoom = this.game.mechanic === 'icepush' ? 1.12 : 1.0;
+    if (isClimb) this.engine.camera.frame(17, 1, { halfW: CLIMB_W * 1.06, anchor: 0.6, track: true });
+    else this.engine.camera.frame(this.half, this.spectator ? tvZoom(zoom) : zoom, { shape: this.game.shape });
     this.engine.post.setGrade(FAMILY_GRADE[family.id] ?? {});
 
     const is2v2 = msg.mode === '2v2';

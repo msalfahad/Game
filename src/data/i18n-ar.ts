@@ -74,6 +74,7 @@ export const AR: Record<string, string> = {
   'TUNING': 'الضبط',
   'SETTINGS': 'الإعدادات',
   'INSTALL APP': 'ثبّت التطبيق',
+  'Full screen, no browser bars: tap Share, then “Add to Home Screen”.': 'ملء الشاشة بدون أشرطة المتصفح: اضغط «مشاركة» ثم «إضافة إلى الشاشة الرئيسية».',
   'Win it to start a streak': 'فُز لتبدأ سلسلة انتصارات',
   'CHOOSE YOUR HERO': 'اختر بطلك',
   'EASY': 'سهل',

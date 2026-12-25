@@ -46,6 +46,30 @@ class AudioEngine {
     // A phone that switches app / locks the screen must go quiet at once and
     // must not replay queued sounds when the player comes back.
     document.addEventListener('visibilitychange', () => this.onVisibility());
+    // iOS only lets sound start (or start again after a phone call, Siri or a
+    // trip to another app, which leave the context "interrupted") from inside
+    // a real tap: touchend / click, not pointerdown. Wake it on every tap.
+    const wake = () => this.wake();
+    for (const ev of ['touchend', 'pointerup', 'click', 'keydown']) addEventListener(ev, wake, { capture: true, passive: true });
+    addEventListener('pageshow', wake);
+  }
+
+  /** Inside a user gesture: get a context that exists but is not running going again. */
+  private wake() {
+    const ac = this.ac;
+    if (!ac || document.hidden || ac.state === 'running' || ac.state === 'closed') return;
+    ac.resume().then(() => { this.musicNextTime = Math.max(this.musicNextTime, ac.currentTime + 0.08); }).catch(() => { /* not a gesture: the next tap tries again */ });
+    this.prime(ac);
+  }
+
+  /** iOS keeps a resumed context silent until a sound is started inside the gesture. */
+  private prime(ac: AudioContext) {
+    try {
+      const src = ac.createBufferSource();
+      src.buffer = ac.createBuffer(1, 1, 22050);
+      src.connect(ac.destination);
+      src.start(0);
+    } catch { /* older browsers */ }
   }
 
   private noAudio = false;
@@ -69,7 +93,8 @@ class AudioEngine {
         return null;
       }
     }
-    if (this.ac.state === 'suspended' && !document.hidden) this.ac.resume().catch(() => {});
+    // ('interrupted' is iOS's word for suspended-by-the-system)
+    if (this.ac.state !== 'running' && this.ac.state !== 'closed' && !document.hidden) this.ac.resume().catch(() => { /* needs a tap: wake() */ });
     return this.ac;
   }
 
@@ -155,7 +180,7 @@ class AudioEngine {
         this.primed = true;
       } catch { /* older browsers */ }
     }
-    if (ac.state === 'suspended') ac.resume().catch(() => {});
+    if (ac.state !== 'running' && ac.state !== 'closed') ac.resume().catch(() => { /* needs a tap: wake() */ });
   }
 
   private tone(f0: number, f1: number, dur: number, type: OscillatorType, vol: number, delay = 0) {

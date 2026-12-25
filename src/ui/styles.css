@@ -216,23 +216,7 @@ button.daily.done { background: linear-gradient(180deg, #3DBE6C, #25894A); box-s
 #scrSeries .serCount { font-size: 52px; margin: 0; }
 #scrSeries { gap: 8px; }
 
-/* Landscape phones: card on the left, roster + START on the right, so START is
-   on screen without scrolling. */
-@media (orientation: landscape) and (max-height: 620px) {
-  #scrVs:not(.hidden) { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); grid-template-rows: auto auto auto auto; align-content: start; justify-items: center; column-gap: 14px; row-gap: 8px; padding: 10px 14px; }
-  #scrVs::before, #scrVs::after { display: none; }
-  #scrVs h2 { grid-column: 2; grid-row: 1; }
-  #scrVs #vsHow { grid-column: 1; grid-row: 1 / span 4; align-self: start; }
-  #scrVs .vsRow { grid-column: 2; grid-row: 2; }
-  #scrVs #startBtn { grid-column: 2; grid-row: 3; }
-  #scrVs #vsBack { grid-column: 2; grid-row: 4; }
-  #scrVs .htCard { width: 100%; padding: 8px 12px; gap: 4px; }
-  #scrVs .htRow { font-size: 13px; }
-  #scrVs .htTip { font-size: 13px; }
-  #scrVs .htName { font-size: 18px; }
-  #scrVs .vsCard img { height: 50px; }
-  #scrVs .vsCard.you img { height: 62px; }
-}
+/* (Landscape layout of this screen: see MOBILE FIT, section 10.) */
 
 /* ---------------------------------------------------------------------------
    Match intro overlays: 3-2-1-GO, control ribbon, "YOU" marker.
@@ -359,7 +343,7 @@ h1.logo { background: none; -webkit-background-clip: border-box; background-clip
 @keyframes castBob { from { transform: translateY(0) rotate(-1.2deg); } to { transform: translateY(-5px) rotate(1.2deg); } }
 #scrTitle .tag { font-size: 14px; line-height: 1.35; text-shadow: 0 2px 4px rgba(0, 0, 0, .7); }
 #scrTitle .tag b { color: var(--gold); font-weight: 900; }
-@media (max-height: 700px) { .titleCast { display: none; } h1.logo { font-size: clamp(34px, 9.5vh, 60px); } }
+/* (The old max-height rule that hid the cast is gone: the MOBILE FIT block sizes the title art by what fits.) */
 
 /* --- D. hero select ------------------------------------------------------ */
 .cc { --hc: var(--gold); position: relative; overflow: hidden; border: 3px solid rgba(255, 255, 255, .07); border-radius: 16px; padding: 6px 4px 0;
@@ -729,6 +713,378 @@ html[lang=ar] :is(.findSeat .n, .pSeat .n, .pTeam b, .pResTitle, .podPts, #party
 html[dir=rtl] :is(.pSeat em, .pTeam em, .podPts, #afkAsk em) { direction: ltr; }
 @media (prefers-reduced-motion: reduce) { .findSeat, .findSeat.empty, #afkAsk .box, #afkAsk .afkIc, #partyToast { animation: none !important; } }
 /* PARTY (round 4) — END ===================================================== */
+
+/* ==========================================================================
+   MOBILE FIT (round 4) — every screen fits every phone and tablet.
+   Works together with src/core/viewport.ts, which measures the visible area
+   and writes the variables below. Rules of this block:
+     - nothing is sized with raw 100vh / 100vw (iOS: 100vh is the screen WITHOUT
+       its toolbars) — use var(--app-h) / var(--vh);
+     - everything that touches an edge adds the safe area (--sat/--sar/--sab/--sal);
+     - a menu never scrolls: its art, gaps and headline type are multiplied by
+       --fit, which viewport.ts lowers (1 … 0.5) until the screen fits. Only a
+       real list scrolls, inside its own panel;
+     - buttons never shrink below 44 px (flex-shrink 0 + min-height);
+     - --ui (menus) and --hud (in-match HUD) are 1 on phones, larger on tablets.
+   Sections: 1 page lock · 2 screens · 3 title · 4 hero / world / game lists ·
+   5 how-to · 6 results · 7 settings · 8 online · 9 in-match HUD + controls ·
+   10 landscape · 11 tablets · 12 TV lobby on a phone · 13 install tip.
+   KEEP THIS BLOCK BEFORE THE TV BLOCK.
+   ========================================================================== */
+
+/* --- 1. Real viewport, safe area, page lock ------------------------------- */
+:root {
+  --safe-t: env(safe-area-inset-top, 0px); --safe-r: env(safe-area-inset-right, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px); --safe-l: env(safe-area-inset-left, 0px);
+  --vv-bottom: 0px;
+  --sat: var(--safe-t); --sar: var(--safe-r); --sal: var(--safe-l);
+  --sab: calc(var(--safe-b) + var(--vv-bottom));
+  --app-w: 100vw; --app-h: 100vh;
+  --vh: calc(var(--app-h) / 100);
+  --ui: 1; --hud: 1; --fit: 1;
+}
+@supports (height: 100dvh) { :root { --app-h: 100dvh; } }
+
+/* The page itself can never scroll, bounce or be pulled to refresh. */
+html { position: fixed; top: 0; left: 0; width: 100%; height: 100%; overflow: hidden; overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body { position: fixed; top: 0; left: 0; width: 100%; height: var(--app-h); overflow: hidden; overscroll-behavior: none;
+  -webkit-touch-callout: none; touch-action: none; }
+body > canvas { position: fixed; top: 0; left: 0; touch-action: none; -webkit-user-select: none; user-select: none; }
+img { -webkit-user-drag: none; -webkit-touch-callout: none; }
+#safeProbe { position: fixed; top: 0; left: 0; width: 0; height: 0; visibility: hidden; pointer-events: none;
+  padding: var(--sat) var(--sar) var(--sab) var(--sal); }
+/* Text fields: selectable, and 16 px so iOS does not zoom the page on focus. */
+input:not([type=range]):not([type=checkbox]):not([type=radio]), textarea, select { font-size: max(16px, 1em); touch-action: manipulation; }
+input:not([type=range]), textarea { -webkit-user-select: text; user-select: text; }
+button, select, input, [role=button], .diff, .cc, .famCard, .gameBtn { touch-action: manipulation; }
+#loading { top: 0; left: 0; right: 0; bottom: auto; height: var(--app-h); padding: var(--sat) calc(var(--sar) + 16px) var(--sab) calc(var(--sal) + 16px); text-align: center; }
+#loading button { min-height: 46px; }
+
+/* --- 2. Menu screens ------------------------------------------------------ */
+.screen { --u: calc(var(--ui) * var(--fit)); top: 0; left: 0; right: 0; bottom: auto; height: var(--app-h);
+  padding: max(14px, calc(var(--sat) + 8px)) max(16px, calc(var(--sar) + 10px)) max(14px, calc(var(--sab) + 8px)) max(16px, calc(var(--sal) + 10px));
+  gap: calc(12px * var(--u)); overflow: hidden; overscroll-behavior: none; touch-action: manipulation; }
+.screen::before, .screen::after { margin: calc(-6px * var(--u)) 0; }
+.screen > * { flex-shrink: 0; max-width: 100%; }
+/* Last resort (see viewport.ts): at the smallest size it still does not fit, so it may scroll. */
+.screen.fitScroll { overflow-x: hidden; overflow-y: auto; touch-action: pan-y; -webkit-overflow-scrolling: touch; }
+/* A real list: it takes the height that is left and scrolls inside itself. */
+.setList, #boardList, #scrGames .gameRow, #onlineResList { flex: 0 1 auto; min-height: min(150px, 100%); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
+  touch-action: pan-y; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+.setList::-webkit-scrollbar, #boardList::-webkit-scrollbar, #scrGames .gameRow::-webkit-scrollbar, #onlineResList::-webkit-scrollbar { display: none; }
+.setList > *, #boardList > *, #scrGames .gameRow > *, #onlineResList > * { flex-shrink: 0; }
+/* A soft lower edge says "there is more below" without a scrollbar. */
+.setList, #boardList { padding-bottom: 14px; -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 18px), transparent); mask-image: linear-gradient(180deg, #000 calc(100% - 18px), transparent); }
+
+.screen h2 { font-size: calc(clamp(18px, 5vw, 26px) * var(--ui) * max(.8, var(--fit))); }
+.screen .scrHead { font-size: calc(clamp(20px, 6vw, 30px) * var(--ui) * max(.8, var(--fit))); padding-bottom: calc(9px * var(--u)); }
+.screen .tag { font-size: calc(15px * var(--ui) * max(.87, var(--fit))); max-width: min(100%, calc(460px * var(--ui))); }
+.screen .tinyTag { font-size: calc(12px * var(--ui)); }
+.screen button { flex-shrink: 0; min-height: calc(46px * var(--ui)); font-size: calc(16px * var(--ui)); border-radius: calc(16px * var(--ui));
+  padding: calc(13px * var(--u)) calc(24px * var(--ui)); }
+.screen button.big { max-width: min(100%, calc(320px * var(--ui))); }
+.screen button.play { font-size: calc(26px * var(--ui) * max(.8, var(--fit))); padding: calc(15px * var(--u)) calc(26px * var(--ui)); }
+.screen button.daily { font-size: calc(14px * var(--ui)); padding: calc(10px * var(--u)) calc(14px * var(--ui)); width: 100%; max-width: min(100%, calc(320px * var(--ui))); }
+.screen button.daily small { font-size: calc(12px * var(--ui)); }
+.screen select { min-height: calc(46px * var(--ui)); }
+
+/* --- 3. Title ------------------------------------------------------------- */
+#scrTitle { gap: calc(11px * var(--u)); }
+.titleCast { --ch: calc(clamp(96px, var(--vh) * 21, 190px * var(--ui)) * var(--fit)); width: min(100%, calc(400px * var(--ui))); margin-bottom: calc(var(--ch) * -.38); }
+h1.logo { font-size: calc(clamp(40px, min(17.5vw, var(--vh) * 11.5), 84px * var(--ui)) * var(--fit)); padding: calc(6px * var(--fit)) 0 calc(10px * var(--fit)); max-width: none; }
+#scrTitle .tag { font-size: calc(14px * var(--ui) * max(.87, var(--fit))); }
+#scrTitle.tight .titleCast { --ch: calc(clamp(80px, var(--vh) * 17, 150px * var(--ui)) * var(--fit)); }
+#scrTitle.tighter .titleCast, #scrTitle.tighter .tag { display: none; }
+#titleChips { max-width: min(100%, calc(320px * var(--ui))); gap: calc(10px * var(--ui)); }
+#titleChips button { min-height: calc(46px * var(--ui)); font-size: calc(13px * var(--ui)); padding: calc(8px * var(--u)) calc(8px * var(--ui)); }
+@keyframes taRise { 0% { transform: translate3d(0, 0, 0); opacity: 0; } 12% { opacity: .9; } 80% { opacity: .5; } 100% { transform: translate3d(24px, calc(var(--app-h) * -.76), 0); opacity: 0; } }
+/* The TV chip in the corner: a full 44 px target, below the notch. */
+#scrTitle #tvBtn { min-height: 44px; top: max(8px, calc(var(--sat) + 4px)); right: max(8px, calc(var(--sar) + 4px)); }
+/* (same condition as the chip rule in the TV block) an absolutely placed grid child is positioned in its grid cell: give it the whole screen */
+@media (max-width: 819px), (max-height: 699px) { #scrTitle > #tvBtn { grid-area: auto; } }
+#scrTitle #installBtn { min-height: calc(44px * var(--ui)); font-size: calc(13px * var(--ui)); padding: calc(7px * var(--u)) calc(16px * var(--ui)); }
+
+/* --- 4. Hero select, worlds, game list ------------------------------------ */
+.charGrid { grid-template-columns: repeat(4, minmax(0, calc(94px * var(--ui)))); gap: calc(9px * var(--ui) * max(.7, var(--fit))); width: 100%; }
+.cc img { height: calc(clamp(48px, var(--vh) * 12, 88px * var(--ui)) * var(--fit)); }
+.cc .n { font-size: calc(12px * var(--ui)); }
+#selInfo { max-width: min(100%, calc(340px * var(--ui))); padding: calc(9px * var(--u)) calc(14px * var(--ui)) calc(10px * var(--u)); min-height: 0; }
+#selInfo .selName { font-size: calc(17px * var(--ui)); margin-bottom: calc(5px * var(--u)); }
+#selInfo .selRole, #selInfo .sl { font-size: calc(12px * var(--ui)); }
+#selInfo .stats { max-width: none; row-gap: calc(6px * var(--u)); }
+#selInfo .selUlt { font-size: calc(13px * var(--ui)); margin-top: calc(6px * var(--u)); }
+.screen.tighter #selInfo .stats { display: none; }
+.diffRow { gap: calc(8px * var(--ui)); flex-wrap: nowrap; max-width: 100%; }
+.diff { font-size: calc(13px * var(--ui)); min-height: calc(46px * var(--ui)); padding: 0 calc(12px * var(--ui)); border-radius: calc(12px * var(--ui)); min-width: 0; white-space: nowrap; }
+@media (max-width: 370px) { .diff { font-size: 12px; padding: 0 9px; } }
+
+/* The world cards share the height that is left (up to a comfortable maximum)
+   instead of sitting in the top half of a tall phone. */
+.famGrid { --rows: 4; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: calc(10px * var(--u)); width: min(100%, calc(560px * var(--ui)));
+  flex: 100 1 auto; min-height: calc(var(--rows) * 78px * max(.8, var(--fit)) + (var(--rows) - 1) * 10px * var(--u)); max-height: calc(var(--rows) * 158px * var(--ui) + (var(--rows) - 1) * 10px * var(--u)); }
+.famCard { min-height: 0; }
+.famCard .fi { width: calc(38px * var(--u)); height: calc(38px * var(--u)); line-height: calc(38px * var(--u)); font-size: calc(21px * var(--u)); }
+.famCard .fn { font-size: calc(14px * var(--ui)); }
+.famCard .fd { font-size: calc(12px * var(--ui)); margin-bottom: calc(7px * var(--u)); }
+.screen.tight .famCard .fi { top: 4px; left: 4px; }
+
+.gameRow { width: min(100%, calc(390px * var(--ui))); gap: calc(9px * var(--u)); }
+.gameBtn { padding: calc(10px * var(--u)) calc(14px * var(--ui)) calc(10px * var(--u)) calc(12px * var(--ui)); gap: calc(12px * var(--ui)); min-height: calc(56px * var(--ui)); }
+.gameBtn .ico { width: calc(46px * var(--ui)); height: calc(46px * var(--ui)); line-height: calc(46px * var(--ui)); font-size: calc(26px * var(--ui)); }
+.gameBtn .nm { font-size: calc(15px * var(--ui)); }
+.gameBtn .ds { font-size: calc(14px * var(--ui) * max(.9, var(--fit))); }
+.gameBtn .tier { font-size: calc(12px * var(--ui)); }
+.screen.tighter #famBlurb { display: none; }
+
+/* --- 5. How-to card (versus screen + online intermission) ------------------ */
+.htCard { width: min(100%, calc(372px * var(--ui))); padding: calc(12px * var(--u)) calc(14px * var(--ui)); gap: calc(7px * var(--u)); border-radius: calc(18px * var(--ui)); }
+.htGameIc { font-size: calc(30px * var(--u)); }
+.htName { font-size: calc(clamp(18px, 5.6vw, 23px) * var(--ui) * max(.82, var(--fit))); }
+.htType, .htRow b, .htName small { font-size: calc(12px * var(--ui)); }
+.htRow { font-size: calc(15px * var(--ui) * max(.87, var(--fit))); gap: calc(9px * var(--ui)); }
+.htTip { font-size: calc(14px * var(--ui) * max(.9, var(--fit))); padding: calc(6px * var(--u)) calc(9px * var(--ui)) calc(6px * var(--u)) 0; }
+.htIc { flex-basis: calc(24px * var(--ui)); font-size: calc(19px * var(--ui)); }
+.htRow + .htRow.htKeys, .htRow + .htRow.htTouch { font-size: calc(13px * var(--ui)); }
+/* When it is tight, the second control line (keys on a phone) goes first. */
+.screen.tight .htRow + .htRow.htKeys, .screen.tight .htRow + .htRow.htTouch { display: none; }
+#scrVs { gap: calc(10px * var(--u)); }
+#scrVs h2 { font-size: calc(15px * var(--ui)); }
+.vsRow { gap: calc(10px * var(--ui)); flex-wrap: nowrap; max-width: 100%; }
+.vsCard { min-width: 0; }
+.vsCard img { height: calc(clamp(40px, var(--vh) * 9, 62px * var(--ui)) * var(--fit)); }
+.vsCard.you img { height: calc(clamp(50px, var(--vh) * 11.5, 78px * var(--ui)) * var(--fit)); }
+.vsCard .n { font-size: calc(12px * var(--ui)); }
+.screen.tighter .vsRow .vsCard img { display: none; }
+#overTip { width: min(100%, calc(340px * var(--ui))); }
+
+/* --- 6. Results ----------------------------------------------------------- */
+#scrOver { gap: calc(9px * var(--u)); }
+#overTitle { font-size: calc(clamp(26px, 8.4vw, 40px) * var(--ui) * max(.75, var(--fit))); }
+#overPodium { width: min(100%, calc(340px * var(--ui))); height: calc(clamp(96px, var(--vh) * 30, 250px * var(--ui)) * var(--fit)); }
+.pod1 .podStep { height: calc(58px * var(--u)); } .pod2 .podStep { height: calc(46px * var(--u)); } .pod3 .podStep { height: calc(40px * var(--u)); }
+.podStep b { font-size: calc(20px * var(--u)); } .pod1 .podStep b { font-size: calc(30px * var(--u)); }
+.podStep span { font-size: calc(12px * var(--ui)); }
+.screen.tighter .podStep span { display: none; }
+#resList { width: min(100%, calc(340px * var(--ui))); gap: calc(6px * var(--u)); }
+.resRow { min-height: calc(44px * var(--ui) * max(.82, var(--fit))); gap: calc(9px * var(--ui)); }
+.resRow .rn, .resRow .rs { font-size: calc(15px * var(--ui)); }
+.resRow .face, .resRow > img { width: calc(34px * var(--ui) * max(.82, var(--fit))); height: calc(34px * var(--ui) * max(.82, var(--fit))); object-fit: contain; }
+@keyframes confFall { 0% { transform: translate3d(0, 0, 0) rotate(0deg); opacity: 1; } 85% { opacity: 1; } 100% { transform: translate3d(var(--dx), calc(var(--app-h) * 1.08), 0) rotate(var(--rot)); opacity: 0; } }
+
+/* --- 7. Settings ---------------------------------------------------------- */
+#scrSettings { gap: calc(10px * var(--u)); }
+.setList { width: min(100%, calc(390px * var(--ui))); gap: calc(6px * var(--ui)); }
+.setRow { min-height: calc(56px * var(--ui)); border-radius: calc(14px * var(--ui)); padding: 4px calc(6px * var(--ui)) 4px calc(13px * var(--ui)); }
+.setRow > .setLb { font-size: calc(14px * var(--ui)); min-width: 0; }
+.setRow > .setLb small { font-size: calc(12px * var(--ui)); }
+.seg button, .screen .seg button { min-height: calc(46px * var(--ui)); min-width: calc(62px * var(--ui)); font-size: calc(13px * var(--ui)); padding: 6px calc(9px * var(--ui)); }
+.setRow select, .setRow > button, .screen .setRow > button { min-height: calc(46px * var(--ui)); min-width: calc(118px * var(--ui)); font-size: calc(13px * var(--ui)); padding: 8px calc(10px * var(--ui)); }
+.setRow select { font-size: max(16px, calc(13px * var(--ui))); }
+.setRow input[type=range] { width: calc(150px * var(--ui)); min-width: 0; flex: 0 1 auto; touch-action: pan-x; }
+#setDemo { width: min(100%, calc(390px * var(--ui))); height: calc(100px * var(--fit)); }
+#scrSettings.tight #setDemo { display: none; }
+#setNote { font-size: calc(12px * var(--ui)); }
+
+/* --- 8. Online ------------------------------------------------------------ */
+#scrOnlineHome .gameRow { flex: 0 0 auto; }
+#scrParty.tighter > .tag { display: none; }
+#partyCode { font-size: calc(clamp(30px, 10vw, 52px) * var(--ui) * var(--fit)); max-width: 100%; }
+.settingRow { max-width: min(100%, calc(320px * var(--ui))); font-size: calc(12px * var(--ui)); }
+.settingRow > select { width: auto; min-width: calc(150px * var(--ui)); max-width: 70%; flex: 0 1 auto; min-height: calc(46px * var(--ui)); }
+.teamCols { gap: calc(14px * var(--ui)); max-width: 100%; }
+.teamCol { min-width: 0; flex: 1 1 calc(140px * var(--ui)); min-height: calc(130px * var(--u)); padding: calc(10px * var(--u)) calc(10px * var(--ui)); }
+.tvChip { font-size: calc(12px * var(--ui)); text-align: center; }
+.serCount, #scrSeries .serCount { font-size: calc(52px * var(--ui) * max(.7, var(--fit))); margin: 0; }
+#scrSeries .serCount.count3 { font-size: calc(88px * var(--ui) * max(.6, var(--fit))); }
+#scrSeries { gap: calc(8px * var(--u)); }
+#scrSeries .serScore { margin-bottom: 0; } #scrSeries .serGame { margin: 0; max-width: 100%; }
+.reactBar { margin-top: 0 !important; gap: calc(8px * var(--ui)) !important; flex-wrap: nowrap !important; max-width: 100%; }
+.reactBar .reactBtn { min-width: calc(46px * var(--ui)); min-height: calc(46px * var(--ui)); font-size: calc(18px * var(--ui)) !important; padding: 4px 8px !important; box-shadow: none; }
+#onlineResList { width: min(100%, calc(340px * var(--ui))); }
+#boardList { width: min(100%, calc(420px * var(--ui))) !important; }
+#netLost { top: 0; left: 0; right: 0; bottom: auto; height: var(--app-h); padding: var(--sat) var(--sar) var(--sab) var(--sal); }
+#netLost button { min-height: 46px; min-width: 120px; font-size: 14px; }
+#netLost span { font-size: 14px; }
+#titleBanner { top: max(10px, calc(var(--sat) + 6px)) !important; min-height: 44px; display: flex; align-items: center; justify-content: center; }
+
+/* --- 9. In-match HUD and controls ----------------------------------------- */
+/* The HUD hangs from the safe top edge; --hud scales it on tablets. */
+#hudHeads { top: calc(var(--sat) + 6px * var(--hud)); left: var(--sal); right: var(--sar); gap: calc(10px * var(--hud)); }
+.head { min-width: calc(56px * var(--hud)); padding: calc(3px * var(--hud)); border-radius: calc(15px * var(--hud)); }
+.head .face { width: calc(40px * var(--hud)); height: calc(40px * var(--hud)); }
+.head .sc { font-size: calc(17px * var(--hud)); margin-top: calc(-9px * var(--hud)); min-width: calc(32px * var(--hud)); }
+.head .sc.long { font-size: calc(12px * var(--hud)); line-height: calc(17px * var(--hud)); }
+.head.dead::after { font-size: calc(30px * var(--hud)); top: calc(6px * var(--hud)); }
+/* The clock hangs under the score cards, whatever their height is (--heads-h is measured, see viewport.ts). */
+/* (x 1.09: the leader's card is drawn a little bigger) */
+:root { --hud-row: max(58px * var(--hud), var(--heads-h, 0px) * 1.09 + 1px); }
+#clock { top: calc(var(--sat) + 6px * var(--hud) + var(--hud-row)); font-size: calc(19px * var(--hud)); padding: calc(4px * var(--hud)) calc(14px * var(--hud)); }
+#objective { top: calc(var(--sat) + 42px * var(--hud) + var(--hud-row)); font-size: calc(14px * var(--hud)); max-width: calc(var(--app-w) * .92 - var(--sal) - var(--sar)); }
+/* The control reminder of the first seconds: upright it goes in the bottom
+   corner BESIDE the thumb button (hud.ts lifts it above any button it would
+   still touch), so it is over empty ground and not over the near edge of the board. */
+@media (orientation: portrait) {
+  #howLine { left: calc(var(--sal) + 10px); right: calc(var(--sar) + 124px * var(--ctl-zoom)); transform: none; width: auto; max-width: none; margin-bottom: var(--sab);
+    font-size: calc(13px * var(--hud)); padding: 6px 10px 6px 8px; }
+  html.lefty #howLine { left: calc(var(--sal) + 124px * var(--ctl-zoom)); right: calc(var(--sar) + 10px); }
+}
+#mute { top: calc(var(--sat) + 28px * var(--hud)); right: calc(var(--sar) + 6px); width: calc(44px * var(--hud)); height: calc(44px * var(--hud)); font-size: calc(18px * var(--hud)); }
+#quit { top: calc(var(--sat) + 28px * var(--hud)); left: calc(var(--sal) + 6px); width: calc(44px * var(--hud)); height: calc(44px * var(--hud)); font-size: calc(18px * var(--hud)); }
+#quit.ask { width: auto; }
+#netChip { top: calc(var(--sat) + 78px * var(--hud)); left: calc(var(--sal) + 6px); }
+#banner { padding: 0 calc(10px + var(--sar)) 0 calc(10px + var(--sal)); }
+#countNum { font-size: min(30vw, calc(var(--vh) * 26), 132px); }
+#countNum.go { font-size: min(24vw, calc(var(--vh) * 24), 112px); }
+#taunt { max-width: min(calc(var(--app-w) * .86 - var(--sal) - var(--sar)), 380px); }
+#climbMap { right: calc(var(--sar) + 12px) !important; height: calc(var(--vh) * 46) !important; }
+#coachBox { max-width: calc(100% - var(--sal) - var(--sar) - 20px); }
+#tuneDrawer { top: calc(var(--sat) + 12px); bottom: calc(var(--sab) + 12px); right: calc(var(--sar) + 12px); touch-action: pan-y; overscroll-behavior: contain; }
+
+/* Every game's own overlay lives INSIDE the safe area: its minimaps, counters
+   and buttons are positioned from this box, not from the glass, so nothing
+   sits under the notch or the home indicator. The identity transform makes the
+   box the containing block of its position:fixed children. On tablets the box
+   starts lower by exactly what the bigger HUD above it grew. */
+body > div[id$="UI"] { top: calc(var(--sat) + 128px * (var(--hud) - 1)) !important; right: var(--sar) !important; bottom: var(--sab) !important; left: var(--sal) !important; transform: translate(0); }
+body > div[id$="UI"] .ctlR { bottom: var(--b, 24px); }
+body > div[id$="UI"] .ctlL { bottom: var(--b, 24px); }
+/* The shared action / jump buttons sit directly on the page: add the safe area here. */
+.ctlR { right: calc(var(--r, 18px) + var(--sar) / var(--ctl-zoom)); bottom: calc(var(--b, 24px) + var(--sab) / var(--ctl-zoom)); }
+.ctlL { left: calc(var(--l, 18px) + var(--sal) / var(--ctl-zoom)); bottom: calc(var(--b, 24px) + var(--sab) / var(--ctl-zoom)); }
+html.lefty .ctlR { right: auto; left: calc(var(--r, 18px) + var(--sal) / var(--ctl-zoom)); }
+html.lefty .ctlL { left: auto; right: calc(var(--l, 18px) + var(--sar) / var(--ctl-zoom)); }
+body > div[id$="UI"] .ctlR { right: var(--r, 18px); }
+body > div[id$="UI"] .ctlL { left: var(--l, 18px); }
+html.lefty body > div[id$="UI"] .ctlR { right: auto; left: var(--r, 18px); }
+html.lefty body > div[id$="UI"] .ctlL { left: auto; right: var(--l, 18px); }
+.ctl, #abilityHint, #jumpBtn, #stickBase, #stickKnob, #mute, #quit { touch-action: none; -webkit-touch-callout: none; }
+
+/* --- 10. Landscape -------------------------------------------------------- */
+/* Two columns: the picture of the screen on the left, everything you tap on
+   the right. Written against the ART of each screen, so whatever buttons a
+   screen has today simply stack in the right column. Rows: a stretchy first
+   and last row centre the right column; the art spans all of them. */
+@media (orientation: landscape) {
+  #scrTitle:not(.hidden), #scrChar:not(.hidden), #scrOver:not(.hidden), #scrOnlineHome:not(.hidden), #scrSeries:not(.hidden), #scrVs:not(.hidden), #scrOnlineOver:not(.hidden) {
+    display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); grid-template-rows: 1fr repeat(22, min-content) 1fr;
+    justify-items: center; align-items: center; column-gap: calc(22px * var(--ui)); row-gap: 0; }
+  #scrTitle::before, #scrChar::before, #scrOver::before, #scrOnlineHome::before, #scrSeries::before, #scrVs::before, #scrOnlineOver::before { grid-column: 2; grid-row: 1; margin: 0; }
+  #scrTitle::after, #scrChar::after, #scrOver::after, #scrOnlineHome::after, #scrSeries::after, #scrVs::after, #scrOnlineOver::after { display: none; }
+  #scrTitle > *, #scrChar > *, #scrOver > *, #scrOnlineHome > *, #scrSeries > *, #scrVs > *, #scrOnlineOver > * { grid-column: 2; margin-top: calc(4px * var(--u)); margin-bottom: calc(4px * var(--u)); }
+  /* left column */
+  #scrTitle > .titleCast, #scrTitle > .logo, #scrChar > .charGrid, #scrOnlineHome > .charGrid, #scrOver > #overPodium, #scrSeries > #serGame, #scrVs > #vsHow, #scrOnlineOver > #onlineResList {
+    grid-column: 1; grid-row: 1 / -1; margin-top: 0; margin-bottom: 0; }
+
+  /* The art has its own column here: it is sized by the screen, not by how many buttons there are. */
+  #scrTitle { --lf: clamp(34px, min(8.4vw, var(--vh) * 16), 84px * var(--ui)); --ch: clamp(70px, var(--vh) * 36, 250px * var(--ui)); }
+  #scrTitle #tvBtn { right: auto; left: max(8px, calc(var(--sal) + 4px)); }
+  #scrTitle > .titleCast { width: 100%; max-width: calc(var(--ch) * 2.1); margin-bottom: calc(var(--lf) * 1.25); }
+  #scrTitle > .logo { font-size: var(--lf); margin-top: calc(var(--ch) * .64); }
+  #scrTitle.tighter > .titleCast { display: block; }
+  .charGrid { grid-template-columns: repeat(4, minmax(0, calc(104px * var(--ui)))); }
+  .cc img { height: clamp(44px, var(--vh) * 21, 110px * var(--ui)); }
+  .famGrid { --rows: 2; grid-template-columns: repeat(4, minmax(0, 1fr)); width: min(100%, calc(820px * var(--ui))); max-height: calc(var(--rows) * 190px * var(--ui) + 10px * var(--u)); }
+  #scrGames .gameRow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: max-content; width: min(100%, calc(760px * var(--ui))); align-content: start; }
+  .screen h2, .screen .scrHead { font-size: calc(clamp(17px, var(--vh) * 6.4, 30px) * var(--ui) * max(.8, var(--fit))); }
+  #overPodium { height: clamp(110px, var(--vh) * 62, 360px * var(--ui)); width: min(100%, calc(400px * var(--ui))); }
+  #scrVs .htCard, #scrSeries .htCard { width: 100%; max-width: calc(430px * var(--ui)); }
+  #scrVs > #vsHow, #scrSeries > #serGame { width: 100%; display: flex; justify-content: center; }
+  .setList { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: max-content; width: min(100%, calc(780px * var(--ui))); align-content: start; }
+  #scrSettings #setDemo { display: none; }
+  /* Party room: what you send to friends on the left, the room on the right. */
+  #scrParty:not(.hidden) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-auto-rows: min-content; grid-auto-flow: row dense; align-content: center;
+    justify-items: center; align-items: center; column-gap: calc(22px * var(--ui)); row-gap: calc(8px * var(--u)); }
+  #scrParty::before, #scrParty::after { display: none; }
+  #scrParty > * { grid-column: 2; }
+  #scrParty > h2, #scrParty > #partyCode, #scrParty > .tag, #scrParty > .tvChip, #scrParty > #partyInvite, #scrParty > #partyLeave { grid-column: 1; }
+}
+/* Phones on their side: the HUD is one row in the top corners (existing rule);
+   here it also clears the notch, and the menus tighten up. */
+@media (orientation: landscape) and (max-height: 480px) {
+  #hudHeads { left: calc(var(--sal) + 62px); right: auto; gap: 6px; }
+  #clock { top: calc(var(--sat) + 8px); right: calc(var(--sar) + 62px); }
+  #objective { top: calc(var(--sat) + 46px); right: calc(var(--sar) + 8px); max-width: 46vw; }
+  #quit { top: calc(var(--sat) + 26px); }
+  #mute { top: calc(var(--sat) + 8px); }
+  #netChip { top: calc(var(--sat) + 74px); }
+  .screen { padding-top: max(8px, calc(var(--sat) + 6px)); padding-bottom: max(8px, calc(var(--sab) + 6px)); }
+  .diff { font-size: 12px; padding: 0 8px; }
+  .diffRow { gap: 6px; }
+  /* Title: the buttons go two by two beside the art, the wide ones take both columns. */
+  #scrTitle:not(.hidden) { grid-template-columns: minmax(0, .92fr) minmax(0, .62fr) minmax(0, .62fr); grid-auto-flow: row dense; column-gap: 10px; }
+  #scrTitle::before { grid-column: 2 / span 2; }
+  #scrTitle > * { grid-column: auto; }
+  #scrTitle > .tag, #scrTitle > button.play, #scrTitle > button.daily, #scrTitle > #titleChips, #scrTitle > #inviteJoin, #scrTitle > button:first-of-type { grid-column: 2 / span 2; }
+  #scrTitle > .titleCast, #scrTitle > .logo { grid-column: 1; }
+  #scrTitle > button { padding-left: 8px; padding-right: 8px; font-size: 14px; }
+  #scrTitle > button.big, #scrTitle > button.daily, #scrTitle > #titleChips { max-width: 100%; }
+  /* Results and series over: the two way-out buttons share a row, the list rows are lower. */
+  #scrOver:not(.hidden), #scrOnlineOver:not(.hidden) { grid-template-columns: minmax(0, 1fr) minmax(0, .55fr) minmax(0, .55fr); grid-auto-flow: row dense; column-gap: 10px; }
+  #scrOver::before, #scrOnlineOver::before { grid-column: 2 / span 2; }
+  #scrOver > *, #scrOnlineOver > * { grid-column: 2 / span 2; margin-top: 3px; margin-bottom: 3px; }
+  #scrOver > #overPodium, #scrOnlineOver > #onlineResList { grid-column: 1; }
+  #scrOver > button, #scrOnlineOver > button.alt { grid-column: auto; max-width: 100%; width: 100%; padding-left: 6px; padding-right: 6px; font-size: 13px; }
+  #scrOver > button:only-of-type { grid-column: 2 / span 2; }
+  .resRow { min-height: calc(38px * max(.82, var(--fit))); }
+  .resRow .face, .resRow > img { width: 28px; height: 28px; }
+  #scrOver .htTip { font-size: 12px; padding: 4px 10px; }
+  #onlineResList { align-self: center; max-height: 100%; }
+}
+
+/* --- 13. "Add to Home Screen" note (iOS Safari, title screen) ------------- */
+#iosTip { display: flex; align-items: center; gap: 8px; width: 100%; max-width: min(100%, calc(320px * var(--ui))); box-sizing: border-box; padding: 0 0 0 12px;
+  border-radius: 14px; background: rgba(13, 16, 38, .78); border: 1.5px solid rgba(46, 230, 255, .55); color: var(--ink); font-size: 12px; font-weight: 800; line-height: 1.25; text-align: start; }
+#iosTip svg { flex: none; color: var(--aqua); }
+#iosTip span { flex: 1 1 auto; min-width: 0; padding: 5px 0; }
+#scrTitle #iosTip button { flex: none; min-width: 44px; min-height: 44px; width: 44px; padding: 0; margin: 0; background: none; box-shadow: none; color: var(--ink); font-size: 15px; opacity: .8; border-radius: 12px; }
+#scrTitle.tighter #iosTip { font-size: 11px; }
+@media (orientation: landscape) and (max-height: 480px) { #scrTitle > #iosTip { grid-column: 2 / span 2; max-width: 100%; } }
+
+/* --- 12. TV lobby opened on a phone or tablet ----------------------------- */
+/* (html in front: these must win over the TV block, which stays last.) */
+html .tvScreen { height: var(--app-h); padding: max(4vh, calc(var(--sat) + 8px)) max(5vw, calc(var(--sar) + 10px)) max(4vh, calc(var(--sab) + 8px)) max(5vw, calc(var(--sal) + 10px)); }
+html .tvTop { top: max(3.5vh, calc(var(--sat) + 6px)); left: max(5vw, calc(var(--sal) + 10px)); right: max(5vw, calc(var(--sar) + 10px)); }
+/* The quiet corner button of the TV screens keeps its own size (not the menu buttons'); a finger still gets 44 px. */
+html .tvScreen .tvExit { left: max(2vw, calc(var(--sal) + 8px)); bottom: max(2vh, calc(var(--sab) + 6px)); min-height: 0; font-size: max(11px, 1.7vh); padding: .8vh 1.2vw; border-radius: 1.2vh; box-shadow: none; }
+@media (pointer: coarse) { html .tvScreen .tvExit { min-height: 44px; padding-left: 12px; padding-right: 12px; } }
+/* Upright: one column sized by --tu, a unit that is 1% of the width or .58% of
+   the height, whichever is smaller - so the code, the QR and the four seats
+   always fit one screen and nothing scrolls. */
+@media (orientation: portrait) {
+  html .tvScreen { --tu: min(1vw, (var(--app-h) - var(--sat) - var(--sab)) * .0058); overflow: hidden; touch-action: none; justify-content: center; gap: calc(var(--tu) * 1.8);
+    padding-top: max(calc(var(--tu) * 2), calc(var(--sat) + 6px)); padding-bottom: max(calc(var(--tu) * 2), calc(var(--sab) + 6px)); }
+  html .tvTop { position: static; width: 100%; flex: none; }
+  html .tvLogo { font-size: calc(var(--tu) * 6); } html .tvBadge { font-size: calc(var(--tu) * 3.2); padding: calc(var(--tu) * .8) calc(var(--tu) * 1.6); }
+  html .tvMain { gap: calc(var(--tu) * 1.8); margin-top: 0; flex: none; }
+  html .tvQrBox canvas { width: calc(var(--tu) * 42); height: calc(var(--tu) * 42); }
+  html .tvJoin { gap: calc(var(--tu) * 1.2); max-width: 100%; }
+  html .tvJoinH { font-size: calc(var(--tu) * 6); } html .tvStep { font-size: calc(var(--tu) * 3.5); gap: calc(var(--tu) * 1.6); }
+  html .tvStep b { width: calc(var(--tu) * 6.2); height: calc(var(--tu) * 6.2); font-size: calc(var(--tu) * 3.6); }
+  html .tvCode { font-size: calc(var(--tu) * 15); }
+  html .tvPlayers, html .tvScoreRow { gap: calc(var(--tu) * 1.6); flex: none; }
+  html .tvCard, html .tvScore { width: calc(var(--tu) * 44); max-width: calc(50% - var(--tu)); min-height: 0; padding: calc(var(--tu) * .8) calc(var(--tu) * 1.6); column-gap: calc(var(--tu) * 1.6); }
+  html .tvCard img, html .tvScore img, html .tvCardPlus { height: calc(var(--tu) * 10.5); width: calc(var(--tu) * 10.5); font-size: calc(var(--tu) * 8); }
+  html .tvCardName, html .tvScoreName { font-size: calc(var(--tu) * 3.8); } html .tvCardHero { font-size: calc(var(--tu) * 3); }
+  html .tvStatus { font-size: calc(var(--tu) * 4.2); } html .tvHint, html .tvNotice { font-size: calc(var(--tu) * 3.1); }
+  html .tvScreen .tvExit { position: static; flex: none; font-size: max(12px, calc(var(--tu) * 3)); padding: 4px calc(var(--tu) * 4); opacity: .8; }
+}
+
+/* --- 11. Tablets ---------------------------------------------------------- */
+/* Same query as TABLET_MQ in viewport.ts. Bigger menus, HUD and buttons; the
+   in-match buttons stay in the corners where the thumbs are. */
+@media (min-width: 700px) and (min-height: 600px) and (pointer: coarse) {
+  :root { --ui: 1.34; --hud: 1.4; --ctl-zoom: 1.25; }
+  html.btn-big { --ctl-zoom: 1.45; }
+  .screen { padding: max(22px, calc(var(--sat) + 14px)) max(28px, calc(var(--sar) + 16px)) max(22px, calc(var(--sab) + 14px)) max(28px, calc(var(--sal) + 16px)); }
+  .famGrid { gap: calc(14px * var(--u)); }
+  #stickBase { width: 150px; height: 150px; } #stickKnob { width: 70px; height: 70px; }
+}
+@media (min-width: 700px) and (min-height: 600px) and (pointer: coarse) and (orientation: portrait) {
+  #scrGames .gameRow { width: min(100%, calc(470px * var(--ui))); }
+  .charGrid { grid-template-columns: repeat(4, minmax(0, calc(112px * var(--ui)))); }
+  .setList { width: min(100%, calc(470px * var(--ui))); }
+}
 
 /* ==========================================================================
    TV MODE (src/ui/tv.ts) — big-screen spectator. Everything here is scoped to
