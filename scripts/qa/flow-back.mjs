@@ -1,5 +1,5 @@
 // Goal: no menu can trap the player. Every screen has a working exit, and BACK
-// from PLAY ONLINE / LEADERBOARD lands on a title screen that can be used.
+// from PLAY WITH FRIENDS / LEADERBOARD lands on a title screen that can be used.
 //   node scripts/qa/flow-back.mjs
 import { launch, newPage, gotoTitle, startGame, turbo, screens, topScreen, tap, checker, OUT, BASE } from './lib.mjs';
 const c = checker('flow-back');
@@ -29,24 +29,34 @@ await page.click('#boardBack'); await page.waitForTimeout(200);
 await only('scrTitle', 'LEADERBOARD ◀ BACK returns to the title');
 await usable('after LEADERBOARD BACK');
 
-// --- play online
+// --- play with friends
 await page.click('#onlineBtn');
-c.ok(await waitScr('scrOnlineHome'), 'PLAY ONLINE reaches the online home');
-await only('scrOnlineHome', 'online home is the only screen');
+c.ok(await waitScr('scrOnlineHome'), 'PLAY WITH FRIENDS reaches the friends screen');
+await only('scrOnlineHome', 'the friends screen is the only screen');
 await page.click('#onlineBack'); await page.waitForTimeout(200);
-await only('scrTitle', 'PLAY ONLINE ◀ BACK returns to the title');
-await usable('after PLAY ONLINE BACK');
+await only('scrTitle', 'PLAY WITH FRIENDS ◀ BACK returns to the title');
+await usable('after PLAY WITH FRIENDS BACK');
 await page.screenshot({ path: `${OUT}/back-online-title.png` });
 
-// --- queue: CANCEL, party: LEAVE
-await page.click('#onlineBtn'); await waitScr('scrOnlineHome');
-await page.click('#btnQuickPlay'); await page.waitForTimeout(300);
-await only('scrQueue', 'QUICK PLAY shows the queue');
+// --- PLAY: finding players has CANCEL, CHANGE HERO does not trap either
+await page.click('#playBtn'); await page.waitForTimeout(300);
+await only('scrQueue', 'PLAY shows "finding players"');
 await page.click('#queueCancel'); await page.waitForTimeout(300);
-await only('scrOnlineHome', 'queue CANCEL returns to the online home');
+await only('scrTitle', 'finding players: CANCEL returns to the title');
+await page.click('#playBtn'); await page.waitForTimeout(200);
+await page.click('#findHero'); await page.waitForTimeout(200);
+c.ok(await page.locator('#queueCancel').isVisible(), 'CHANGE HERO: CANCEL is still there');
+await page.click('#queueCancel'); await page.waitForTimeout(300);
+await only('scrTitle', 'CHANGE HERO then CANCEL returns to the title');
+await page.waitForTimeout(6500); // the server's bot-fill wait: a cancelled search must not start a party behind the title
+await only('scrTitle', 'a cancelled search starts nothing afterwards');
+await usable('after a cancelled PLAY');
+
+// --- party room: LEAVE
+await page.click('#onlineBtn'); await waitScr('scrOnlineHome');
 await page.click('#btnCreateParty'); c.ok(await waitScr('scrParty', 5000), 'CREATE PARTY opens the party room');
 await page.click('#partyLeave'); await page.waitForTimeout(300);
-await only('scrOnlineHome', 'party LEAVE returns to the online home');
+await only('scrOnlineHome', 'party LEAVE returns to the friends screen');
 await page.click('#onlineBack'); await page.waitForTimeout(200);
 await only('scrTitle', 'back on the title after queue + party');
 
@@ -65,7 +75,8 @@ await page.click('#scrChar [data-go="scrTitle"]'); await only('scrTitle', 'hero 
 // --- every screen in the DOM has at least one button (no dead ends by construction)
 const dead = await page.evaluate(() => [...document.querySelectorAll('#screens .screen')].filter((s) => !s.querySelector('button, .gameBtn, .famCard')).map((s) => s.id));
 c.ok(dead.length === 0, 'every screen contains an exit control', dead);
-c.ok(await page.evaluate(() => !!document.querySelector('#scrSeries #serLeave')), 'the series countdown screen has a LEAVE button');
+c.ok(await page.evaluate(() => !!document.querySelector('#scrSeries #serLeave')), 'the party card has a LEAVE button');
+c.ok(await page.evaluate(() => !!document.querySelector('#scrOnlineOver #onlineFindNew') && !!document.querySelector('#scrNoServer #noSrvBack') && !!document.querySelector('#scrAway #awayHome')), 'the podium, the no-server screen and the away screen each have a way out');
 
 // --- in a match: ✕ returns to the title; phone BACK on the results returns to the title
 await ctx.close();

@@ -130,7 +130,8 @@ for (const [tier, wantLight] of [['low', true], ['medium', true], ['high', false
   c.ok(log.bad.length === 0 && log.pageerrors.length === 0, `${tier}: no errors loading heroes`, [...log.bad, ...log.pageerrors].slice(0, 3).join(' | '));
   if (tier === 'high') {
     // Hero select on a High device still shows the light models (eight at once on one small screen).
-    await page.evaluate(() => document.getElementById('quit').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+    // (✕ asks "LEAVE?" first: the second tap leaves)
+    await page.evaluate(() => { for (let i = 0; i < 2; i++) document.getElementById('quit').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); });
     await page.waitForTimeout(200);
     await turbo(page, 300);
     await page.click('#scrTitle button[data-go="scrChar"]');

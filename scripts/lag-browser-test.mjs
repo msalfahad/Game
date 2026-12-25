@@ -65,10 +65,8 @@ try {
   await a.p.goto(proxy.url + '/?debug=1', { waitUntil: 'load' });
   await sleep(600);
   await a.p.evaluate(() => document.getElementById('titleBanner')?.remove());
-  await a.p.click('#onlineBtn');
-  check('phone signs in', await waitVis(a.p, 'scrOnlineHome', 30000));
-  await a.p.click('#btnQuickPlay');
-  check('Quick Play reaches a match', await waitVis(a.p, 'hudHeads', 40000));
+  await a.p.click('#playBtn'); // the one PLAY button: matchmaking for a party, bots fill the seats
+  check('PLAY reaches a match', await waitVis(a.p, 'hudHeads', 40000));
   proxy.lag(LAG);
   await sleep(4000); // let the ping, the tick clock and the input lead settle on the slow link
 

@@ -189,8 +189,10 @@ const SEED_PATCH = (seed) => {
  * never mask the build under test. `log` collects everything that must stay
  * empty: uncaught errors, console errors/warnings, HTTP >= 400, failed requests.
  */
-export async function newPage(browser, { w = 390, h = 780, touch = true, turbo = true, init, serviceWorkers = 'block', userAgent, coach = false, prefs = null, probes = false, dpr = 1, seed, clock = 'playwright' } = {}) {
-  const ctx = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch, deviceScaleFactor: dpr, serviceWorkers, userAgent });
+export async function newPage(browser, { w = 390, h = 780, touch = true, turbo = true, init, serviceWorkers = 'block', userAgent, coach = false, prefs = null, probes = false, dpr = 1, seed, clock = 'playwright', proxy } = {}) {
+  // `proxy` = { server } sends EVERY request of this page (the browser's own favicon / manifest fetches included) to a
+  // local server, so a test can open the build under another host name without anything leaving this machine.
+  const ctx = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch, deviceScaleFactor: dpr, serviceWorkers, userAgent, ...(proxy ? { proxy } : {}) });
   const page = await ctx.newPage();
   const log = { pageerrors: [], console: [], bad: [], failed: [] };
   page.on('pageerror', (e) => log.pageerrors.push(String(e.stack || e).slice(0, 600)));

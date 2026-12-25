@@ -1,7 +1,8 @@
 // Goal: online edge cases — a lost connection stops the match and returns to
 // the title with a clear message, the queue works again afterwards, invite
 // links keep ?server=, the "link copied" notice is visible on the party
-// screen, non-Latin names are accepted, the series countdown has an exit.
+// screen, non-Latin names are accepted, the party card has an exit, PLAY works
+// after a drop and a drop while "finding players" simply starts the party offline.
 // Real time (no virtual clock): needs the game server at QA_BASE.
 //   node scripts/qa/flow-online.mjs
 import { launch, newPage, screens, topScreen, checker, BASE, OUT } from './lib.mjs';
@@ -76,6 +77,8 @@ c.ok(/QA_Alpha/.test(await txt(A, '#partyList') ?? '') && /QA_Beta/.test(await t
 // ---- 3. connection lost in the middle of a match
 await A.page.click('#partyStart');
 c.ok((await waitHud(A)) && (await waitHud(B)), 'the party match starts for both');
+// B is a player at the controls (a seat that gives no input for 20 s goes to a bot: scripts/qa/flow-party.mjs).
+const playB = setInterval(() => { B.page.keyboard.press('ArrowLeft').catch(() => {}); }, 700);
 await A.page.waitForTimeout(2500);
 await A.drop();
 const back = await A.page.waitForFunction(() => document.getElementById('scrTitle')?.classList.contains('hidden') === false, null, { timeout: 60000 }).then(() => true, () => false);
@@ -87,28 +90,32 @@ c.ok(await A.page.evaluate(() => window.__ba.engine.update === null), 'A: the 3D
 const n2 = await noticeState(A);
 c.ok(!!n2 && /connection lost/i.test(n2.text) && n2.onTop && n2.inView, 'A: a clear "connection lost" message is shown', n2);
 await A.page.screenshot({ path: `${OUT}/online-connection-lost.png` });
-c.ok(await hudOn(B), 'B: the other player keeps playing');
+c.ok(await hudOn(B) || (await screens(B.page)).some((x) => x === 'scrResult' || x === 'scrSeries'), 'B: the other player keeps playing', await screens(B.page));
+clearInterval(playB);
 
-// ---- 4. ... and the queue is not dead afterwards
+// ---- 4. ... and nothing is dead afterwards
 A.restore();
-c.ok(await goOnline(A), 'A: PLAY ONLINE reconnects after the network is back');
+c.ok(await goOnline(A), 'A: PLAY WITH FRIENDS reconnects after the network is back');
 c.ok(/QA_Alpha/.test(await txt(A, '#onlineWho') ?? ''), 'A: signed in again as the same player', await txt(A, '#onlineWho'));
-await A.page.click('#btnQuickPlay');
-const q = await A.page.waitForFunction(() => /\d\/\d players in queue/.test(document.getElementById('queueStatus')?.textContent ?? '') || document.getElementById('scrQueue')?.classList.contains('hidden'), null, { timeout: 8000 }).then(() => true, () => false);
-c.ok(q, 'A: QUICK PLAY is acknowledged by the server', await txt(A, '#queueStatus'));
-c.ok(await waitScr(A, 'scrSeries', 15000), 'A: the queue leads to a new series (bots fill)');
+await A.page.click('#onlineBack'); await A.page.waitForTimeout(200);
+await A.page.evaluate(() => document.getElementById('titleBanner')?.remove());
+await A.page.click('#playBtn');
+c.ok(await waitScr(A, 'scrQueue', 3000), 'A: PLAY shows "finding players"');
+c.ok(await waitScr(A, 'scrSeries', 15000) && !(await A.page.evaluate(() => window.__ba.party.debugState().running)), 'A: the server answers with a new party (bots fill the seats)');
 
-// ---- 5. the series countdown has an exit
+// ---- 5. the party card has an exit
 await A.page.click('#serLeave'); await A.page.waitForTimeout(400);
-c.ok((await screens(A.page)).join() === 'scrOnlineHome', 'LEAVE SERIES during the countdown returns to the online home', await screens(A.page));
-await A.page.waitForTimeout(7000);
-c.ok((await screens(A.page)).join() === 'scrOnlineHome' && !(await hudOn(A)), '… and no match starts afterwards');
+c.ok((await screens(A.page)).join() === 'scrTitle', 'LEAVE PARTY during the countdown returns to the title', await screens(A.page));
+await A.page.waitForTimeout(9000);
+c.ok((await screens(A.page)).join() === 'scrTitle' && !(await hudOn(A)), '… and no game starts afterwards');
 
-// ---- 6. a drop while waiting in the queue also returns to the title
-await A.page.click('#btnQuickPlay'); await A.page.waitForTimeout(600);
+// ---- 6. a drop while "finding players": no waiting, no message — the same party against bots
+await A.page.click('#playBtn'); await A.page.waitForTimeout(600);
 await A.drop();
-const back2 = await A.page.waitForFunction(() => document.getElementById('scrTitle')?.classList.contains('hidden') === false, null, { timeout: 60000 }).then(() => true, () => false);
-c.ok(back2 && (await screens(A.page)).join() === 'scrTitle', 'a drop in the queue returns to the title (no endless "Waiting…")', await screens(A.page));
+const off = await waitScr(A, 'scrSeries', 8000);
+c.ok(off && (await A.page.evaluate(() => window.__ba.party.debugState().running)) && (await noticeState(A)) === null, 'a drop while finding players starts the offline party (no endless "Looking…", no error)', await screens(A.page));
+await A.page.click('#serLeave'); await A.page.waitForTimeout(300);
+c.ok((await screens(A.page)).join() === 'scrTitle', 'and it can be left for the title', await screens(A.page));
 A.restore();
 
 // ---- 7. a drop while the player is NOT online (playing offline) must not interrupt
