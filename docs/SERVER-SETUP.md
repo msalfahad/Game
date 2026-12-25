@@ -195,8 +195,8 @@ as each plan. Real hosts differ a little; treat these as a guide.
 
 Memory is never the limit: 200 players used about 110–120 MB of the 512 MB.
 
-- **Mobile data:** a phone in a match receives about **9 kB per second — roughly
-  33 MB per hour of play** — and sends very little.
+- **Mobile data:** a phone in a match receives about **8 to 11 kB per second —
+  roughly 30 to 40 MB per hour of play** — and sends very little.
 - A full report with all numbers is in
   [team/round-3/server.md](team/round-3/server.md).
 
@@ -223,6 +223,7 @@ Checks and tools (all in `scripts/load/`):
 npm ci && npm run build && (cd server && npm ci && npm run build)
 node scripts/load/smoke.mjs                      # 70 s: routes, sign-in, a match, graceful stop, persistence
 node scripts/load/smoke.mjs https://your-server  # check a live server (signs in test players and plays one short match)
+node scripts/load/ops-test.mjs                   # 30 s: full server, silent phone, crash policy
 node scripts/load/backup-test.mjs                # scores survive an empty disk
 node scripts/load/flow-connect.mjs               # browser: asleep / waking / dead / refused server
 node scripts/load/loadtest.mjs --clients 40 --minutes 3            # 10 full rooms

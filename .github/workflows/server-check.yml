@@ -46,6 +46,9 @@ jobs:
         run: npm ci --no-audit --no-fund && npm run build
       - name: Socket smoke test
         run: node scripts/load/smoke.mjs
+      # Full server, silent phone, a bug that throws once, a bug that keeps throwing.
+      - name: Limits and crash policy test
+        run: node scripts/load/ops-test.mjs
       # Scores survive a host without a disk (online backup), tested against a local stand-in store.
       - name: Account backup test
         run: node scripts/load/backup-test.mjs
