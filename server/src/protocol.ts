@@ -63,6 +63,10 @@ export interface MatchPlayerInfo {
   heroKey: string;
   bot: boolean;
   team: number;
+  /** A bot is playing this seat for a human: the name of that player (AFK-removed, or away and held). */
+  forName?: string;
+  /** The seat is held for its owner, who dropped and may come back (a bot plays meanwhile). */
+  away?: boolean;
 }
 export interface MatchStartMsg {
   gameId: string;
@@ -127,20 +131,93 @@ export interface MatchEndMsg {
   ranking: { slot: number; name: string; heroKey: string; lives: number; dead: boolean; team: number }[];
 }
 
-// --- Best-of-5 series ---------------------------------------------------------
-// Online play runs a 5-game series (first to 3 wins). Between games the client
-// shows the next game + a countdown; reactions + a rematch vote happen at the
-// end. `score` is wins per SLOT in FFA (length 4) or per TEAM in 2v2 (length 2).
+// --- The PARTY (round 4; it replaces the best-of-5 series) -----------------------
+// One party = PARTY_GAMES different mini-games for 4 seats. Every game is played
+// (nothing stops early); each game pays points by finishing place and the party
+// is decided on total points. The wire events keep their old names (series:next
+// = the HOW TO PLAY card before a game, series:end = the final podium) so older
+// clients still follow along; `party:result` is the quick result after a game.
+//
+// EVERYTHING below up to "end of party rules" is the single place for the party
+// rules. KEEP IN SYNC between server/src/protocol.ts and src/net/protocol.ts.
 
-export const SERIES_GAMES = 5;
-export const SERIES_WIN = 3;
+/** Mini-games in one party. */
+export const PARTY_GAMES = 5;
+/** Points for finishing a mini-game 1st, 2nd, 3rd, 4th. */
+export const PARTY_POINTS = [10, 6, 3, 1];
+/** At most this many of a party's games come from the same world. */
+export const PARTY_MAX_PER_WORLD = 2;
+/** XP for finishing the whole party 1st, 2nd, 3rd, 4th (on top of 1 XP per point scored). */
+export const PARTY_XP = [60, 40, 25, 15];
+/** Seconds without any input, while the hero is alive and the game is live, before the seat goes to a bot. */
+export const AFK_IDLE_SEC = 20;
+/** Same, for games where standing still for a while is normal play (hiding, waiting for a cue). */
+export const AFK_IDLE_SLOW_SEC = 40;
+/** Mechanics that get the longer limit. */
+export const AFK_SLOW_MECHANICS = ['breaktiles', 'chase', 'maze', 'hotpotato', 'musicalchairs'];
+/** The "are you still there?" prompt appears this many seconds before the limit. */
+export const AFK_WARN_SEC = 8;
+/** A game shorter than this (seconds of live play) is never held against a player as "fully idle". */
+export const AFK_MIN_ACTIVE_SEC = 3;
+
+/** Old names, kept for code that still imports them. */
+export const SERIES_GAMES = PARTY_GAMES;
+
+/** World of a game id: "frost-3" → "frost". */
+export function worldOf(gameId: string): string {
+  const i = gameId.lastIndexOf('-');
+  return i > 0 ? gameId.slice(0, i) : gameId;
+}
+
+/**
+ * Draw the games of one party from `pool` (game ids): no repeats, at most
+ * `maxPerWorld` from one world. If the pool cannot satisfy that (a tiny pool),
+ * the world limit is relaxed first, and only then are games repeated.
+ */
+export function pickPartyGames(pool: string[], n = PARTY_GAMES, maxPerWorld = PARTY_MAX_PER_WORLD, rnd: () => number = Math.random): string[] {
+  const bag = [...new Set(pool)];
+  for (let i = bag.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [bag[i], bag[j]] = [bag[j], bag[i]]; }
+  const picks: string[] = [];
+  const perWorld = new Map<string, number>();
+  const take = (limit: number) => {
+    for (const id of bag) {
+      if (picks.length >= n) return;
+      if (picks.includes(id)) continue;
+      const w = worldOf(id);
+      if ((perWorld.get(w) ?? 0) >= limit) continue;
+      picks.push(id);
+      perWorld.set(w, (perWorld.get(w) ?? 0) + 1);
+    }
+  };
+  take(maxPerWorld);
+  take(Infinity);
+  for (let i = 0; picks.length < n && bag.length > 0; i++) picks.push(bag[i % bag.length]);
+  return picks;
+}
+
+/** Points for a finishing place (0 = first). */
+export function partyPoints(place: number): number {
+  return PARTY_POINTS[place] ?? 0;
+}
+
+/**
+ * Final order of a party: most points, then most 1st places, then the better
+ * finish in the last game. `lastOrder` = ids in the last game's finishing order.
+ * Works on seat numbers (free-for-all) and on team numbers (2 v 2) alike.
+ */
+export function rankParty(points: number[], firsts: number[], lastOrder: number[]): number[] {
+  const last = (i: number) => { const k = lastOrder.indexOf(i); return k < 0 ? 99 : k; };
+  return points.map((_, i) => i).sort((a, b) =>
+    (points[b] ?? 0) - (points[a] ?? 0) || (firsts[b] ?? 0) - (firsts[a] ?? 0) || last(a) - last(b) || a - b);
+}
+// --- end of party rules -----------------------------------------------------------
 
 export interface SeriesNextMsg {
   gameNum: number; // 1-based index of the upcoming game
   ofN: number;
   nextGameId: string;
   mode: MatchMode;
-  score: number[];
+  score: number[]; // games WON (1st places) per slot (free-for-all) or per team (2 v 2)
   players: MatchPlayerInfo[];
   inSec: number; // countdown before the game starts
   lastRanking?: MatchEndMsg['ranking']; // omitted before game 1
@@ -148,17 +225,39 @@ export interface SeriesNextMsg {
   tv?: number; // big screens watching this series
   room?: string; // party-room code this series belongs to (absent in quick play / on old servers)
   youSlot?: number; // only when sent to ONE returning player / screen: their seat (-1 = viewer)
+  // --- party ---
+  points?: number[]; // party points so far, per slot (free-for-all) or per team (2 v 2)
+  afk?: number[]; // slots that were fully idle in the last game: they must confirm "still there" before this countdown ends
+}
+
+/** `party:result` — the quick result after each mini-game: who finished where and the points it paid. */
+export interface PartyResultMsg {
+  gameNum: number;
+  ofN: number;
+  gameId: string;
+  mode: MatchMode;
+  /** Finishing order. `pts` = points this game paid that seat (2 v 2: its team); `label` = the game's own score text. */
+  ranking: { slot: number; name: string; heroKey: string; team: number; pts: number; label: string }[];
+  winnerTeam: number; // -1 in free-for-all
+  points: number[]; // party totals after this game (per slot, or per team in 2 v 2)
+  players: MatchPlayerInfo[];
+  inSec: number; // seconds until the next card (or the podium after the last game)
+  last: boolean; // this was the final game: the podium follows
+  youSlot?: number; // only when sent to ONE returning player / screen
 }
 
 export interface SeriesEndMsg {
   mode: MatchMode;
-  score: number[];
+  score: number[]; // games won, per slot / team
   winnerTeam: number; // FFA: -1, 2v2: 0 | 1
-  standings: { slot: number; name: string; heroKey: string; team: number; wins: number }[];
+  /** Final order (best first). `wins` = games won; `points` = party points; `xp` = XP earned in this party. */
+  standings: { slot: number; name: string; heroKey: string; team: number; wins: number; points?: number; xp?: number }[];
   players: MatchPlayerInfo[];
   room?: string; // party-room code: the room returns to its lobby after the results
   lobbyInSec?: number; // seconds until that happens (unless everyone votes rematch first)
   youSlot?: number; // only when sent to ONE returning player / screen: their seat (-1 = viewer)
+  points?: number[]; // party totals, per slot / team
+  games?: number; // how many games this party had (1 = the host picked a single game)
 }
 
 export interface ReactionShowMsg { slot: number; emoji: string; }
@@ -182,3 +281,20 @@ export interface TvClosedMsg { reason: 'empty'; }
 //  'ping'   — `net:ping` is answered through its acknowledgement (round-trip time).
 // New client → server events: `room:lobby` (results screen → back to the party
 // room for everyone), `net:ping`.
+
+// --- Round 4: the party, AFK seats (KEEP IN SYNC, both protocol files) ------------
+// welcome.features gains 'party'. New server → client events:
+//  `party:result` (PartyResultMsg) after every mini-game;
+//  `seat:update`  (SeatUpdateMsg) when a bot takes a seat over or its owner returns;
+//  `afk:warn`     (AfkWarnMsg) "are you still there?" — any input, or `afk:here`, answers it;
+//  `afk:removed`  (AfkRemovedMsg) this player was idle: a bot has the seat, they are out of the party;
+//  `series:closed` the party this socket sat in went on without it (it did not tap PLAY AGAIN in time).
+// New client → server event: `afk:here` (the player tapped "I am here").
+export interface SeatUpdateMsg {
+  players: MatchPlayerInfo[];
+  slot: number;
+  kind: 'afk' | 'away' | 'back' | 'left';
+  name: string; // the human this is about
+}
+export interface AfkWarnMsg { sec: number; /* seconds left to react */ }
+export interface AfkRemovedMsg { reason: 'idle' | 'noconfirm'; }

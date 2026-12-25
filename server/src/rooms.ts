@@ -3,19 +3,31 @@ import { MatchSim, type GameSim, type MatchSeat } from './sim.js';
 import { HockeySim } from './hockeysim.js';
 import { FreeSim } from './freesim.js';
 import { onlineGame, poolFor } from './catalog.js';
-import { recordResult, type Account } from './accounts.js';
+import { recordGameXp, recordParty, type Account } from './accounts.js';
 import { HEROES } from './heroes.js';
 import { cleanInput, cleanRoomCode, cleanShortText, teamWinner, tieOrder } from './guard.js';
 import {
-  MAX_PLAYERS, SERIES_GAMES, SERIES_WIN,
+  MAX_PLAYERS, PARTY_GAMES, PARTY_MAX_PER_WORLD, AFK_IDLE_SEC, AFK_IDLE_SLOW_SEC, AFK_SLOW_MECHANICS, AFK_WARN_SEC, AFK_MIN_ACTIVE_SEC,
+  partyPoints, pickPartyGames, rankParty,
   type MatchEndMsg, type MatchMode, type MatchPlayerInfo, type MatchStartMsg,
-  type QueueUpdateMsg, type RematchUpdateMsg, type RoomUpdateMsg,
+  type QueueUpdateMsg, type RematchUpdateMsg, type RoomUpdateMsg, type PartyResultMsg, type SeatUpdateMsg,
   type InputMsg, type SeriesEndMsg, type SeriesNextMsg, type StateMsg, type TvJoinAck,
 } from './protocol.js';
 
-// Party rooms (4-letter codes) + the quick-play queue. Both feed a best-of-5
-// SERIES: 5 random games, first to 3 wins, with a countdown intro before each
-// game. Empty seats are bots.
+// Party rooms (4-letter codes) + the PLAY queue. Both feed a PARTY: 5 different
+// random games for 4 seats, ALL of them played, points by finishing place
+// (PARTY_POINTS), a HOW TO PLAY card with a countdown before each game, a quick
+// result after it and a podium at the end. Empty seats are bots. (The state and
+// the wire events are still called "series" — see protocol.ts.)
+//
+// Round 4:
+//  - POINTS, NOT "FIRST TO 3". Every game pays 10 / 6 / 3 / 1; the party never
+//    stops early. Ties: more 1st places, then the last game's result.
+//  - AFK. A connected player who gives no input for AFK_IDLE_SEC of live play
+//    (hero alive, game running) — or who does not answer the "still there?"
+//    prompt on the card after a fully idle game — loses the seat to a bot that
+//    keeps the points; the player is told and is out of the party. A player
+//    whose CONNECTION dropped is not idle: the seat is held as before.
 //
 // Round 2:
 //  - SEAT RECLAIM. A player whose connection drops (phone locked, page reloaded,
@@ -29,7 +41,16 @@ import {
 
 const num = (v: string | undefined, d: number) => (v !== undefined && Number.isFinite(Number(v)) ? Number(v) : d);
 const QUEUE_BOT_FILL_SEC = 5; // a lone player is in a match within seconds — an empty-feeling lobby kills a party game
-const INTRO_SEC = 5; // countdown shown before each game (and result gap between)
+/** HOW TO PLAY card + countdown before each game (reading time for move / goal / win / tip). */
+const CARD_SEC = num(process.env.BA_CARD_SEC, 8);
+/** The quick result after each game (and before the podium). */
+const GAME_RESULT_SEC = num(process.env.BA_GAME_RESULT_SEC, 5);
+/** Idle limit in seconds (0 switches the AFK watch off — used by tests whose fake players never send input). */
+const AFK_SEC = num(process.env.BA_AFK_SEC, AFK_IDLE_SEC);
+/** The idle clock starts this long after a game began (the phones are still building the scene). */
+const AFK_GRACE_MS = 3000;
+/** PLAY AGAIN outside a room: once somebody voted, the others get this long; then the voters go on without them. */
+const REMATCH_WAIT_SEC = num(process.env.BA_REMATCH_WAIT_SEC, 15);
 // A player whose client goes silent (phone call, app switch, dead link) must
 // not keep running on their last stick position: after this long without an
 // input packet the held direction is released. Clients send at 30 Hz.
@@ -55,9 +76,15 @@ interface SeriesState {
   mode: MatchMode;
   gameIds: string[];
   index: number;                // which game (0-based)
-  score: number[];             // wins per slot (FFA) or per team (2v2)
+  score: number[];             // games won (1st places) per slot (FFA) or per team (2v2)
+  points: number[];            // party points per slot (FFA) or per team (2v2)
+  lastOrder: number[];         // slots (FFA) / teams (2v2) in the last game's finishing order: the final tie-break
+  xp: number[];                // XP earned in this party, per slot
+  /** The host of a room picked one specific game: a 1-game party that does not count for the leaderboard. */
+  single: boolean;
   sim: GameSim | null;
-  phase: 'countdown' | 'playing' | 'ended';
+  // countdown = the HOW TO PLAY card before a game; result = the quick result after one.
+  phase: 'countdown' | 'playing' | 'result' | 'ended';
   timer: ReturnType<typeof setTimeout> | null;
   rematch: Set<number>;        // slots that voted to rematch
   watchdog?: ReturnType<typeof setInterval> | null; // ends a game whose sim stalled or overran
@@ -68,6 +95,16 @@ interface SeriesState {
   next: SeriesNextMsg | null;                         // the countdown on screen (null in the gap before the results)
   game: { gameId: string; duration: number } | null;  // the game being played
   lastEnd: SeriesEndMsg | null;                       // the results on screen
+  result: PartyResultMsg | null;                      // the per-game result on screen
+  // --- AFK watch (per slot) ---
+  startedAt: number;            // when the running game started (ms)
+  idleMs: number[];             // live play since the last input
+  gaveInput: boolean[];         // any input at all in this game
+  warned: boolean[];            // the "still there?" warning is showing
+  lastPos: number[];            // hockey: last paddle target, to tell a moved paddle from a resting one
+  afkAsk: Set<number>;          // slots that must confirm on the current card
+  afkName: (string | null)[];   // seat taken from an idle player: their name ("playing for …")
+  rematchTimer: ReturnType<typeof setTimeout> | null; // PLAY AGAIN: go on without the players who did not answer
   emptyTimer: ReturnType<typeof setTimeout> | null;   // nobody connected: closes the series after HOLD_EMPTY_SEC
   lobbyTimer: ReturnType<typeof setTimeout> | null;   // room series: back to the lobby RESULTS_SEC after the results
 }
@@ -110,6 +147,7 @@ export class Lobby {
   constructor() {
     setInterval(() => {
       try { this.releaseStaleInputs(); } catch (e) { console.error('[lobby] stale-input sweep failed', e); }
+      try { this.afkSweep(); } catch (e) { console.error('[lobby] afk sweep failed', e); }
     }, 100).unref();
   }
 
@@ -195,6 +233,11 @@ export class Lobby {
       if (state.phase === 'playing' && state.sim) {
         try { state.sim.takeSeat(slot, socketId); s.match = state.sim; } catch (e) { console.error('[lobby] takeSeat failed', e); }
       }
+      // Back from a drop: a fresh idle clock, and no "still there?" question left over.
+      this.resetIdle(state, slot);
+      state.gaveInput[slot] = true; // coming back IS a sign of life: no question after this game
+      state.afkAsk.delete(slot);
+      this.seatChanged(state, slot, 'back', seat.name);
       return true;
     }
     return false;
@@ -218,17 +261,19 @@ export class Lobby {
       sess.socket.emit('match:start', msg);
     } else if (state.phase === 'countdown' && state.next) {
       sess.socket.emit('series:next', { ...this.nextNow(state), youSlot: slot });
+    } else if (state.phase === 'result' && state.result) {
+      sess.socket.emit('party:result', { ...state.result, players: this.playersInfo(state), youSlot: slot, inSec: Math.max(1, Math.round((state.deadline - Date.now()) / 1000)) });
     } else if (state.phase === 'ended' && state.lastEnd) {
       sess.socket.emit('series:end', { ...state.lastEnd, players: this.playersInfo(state), youSlot: slot });
       sess.socket.emit('rematch:update', { votedSlots: [...state.rematch], humanSlots: this.humanSlots(state) } as RematchUpdateMsg);
     }
-    // Otherwise: the short gap between the last game and the results — series:end follows by itself.
+    // Otherwise: a gap between two screens — the next message follows by itself.
   }
 
   /** The countdown message as it stands now (current seats, time left). */
   private nextNow(state: SeriesState): SeriesNextMsg {
     return {
-      ...state.next!, players: this.playersInfo(state), tv: this.screens(state).length,
+      ...state.next!, players: this.playersInfo(state), tv: this.screens(state).length, afk: [...state.afkAsk],
       inSec: Math.max(1, Math.round((state.deadline - Date.now()) / 1000)),
     };
   }
@@ -521,12 +566,19 @@ export class Lobby {
     for (const s of humans) { s.inQueue = false; if (!room) s.roomCode = null; }
 
     const seats = this.buildSeats(humans, mode);
+    const gameIds = this.pickSeriesGames(mode, gameChoice);
+    const zeros = () => seats.map(() => 0);
     const state: SeriesState = {
-      seats, mode, gameIds: this.pickSeriesGames(mode, gameChoice), index: 0,
+      seats, mode, gameIds, index: 0,
       owners: seats.map((seat) => (seat.socketId ? this.sessions.get(seat.socketId)?.account.token ?? null : null)),
       score: mode === '2v2' ? [0, 0] : [0, 0, 0, 0],
+      points: mode === '2v2' ? [0, 0] : [0, 0, 0, 0],
+      lastOrder: [], xp: zeros(), single: gameIds.length === 1,
       sim: null, phase: 'countdown', timer: null, rematch: new Set(),
       room, deadline: 0, next: null, game: null, lastEnd: null, emptyTimer: null, lobbyTimer: null,
+      result: null, startedAt: 0, idleMs: zeros(), gaveInput: seats.map(() => false),
+      warned: seats.map(() => false), lastPos: seats.map(() => -1), afkAsk: new Set(), afkName: seats.map(() => null),
+      rematchTimer: null,
     };
     for (const s of humans) this.releaseHolds(s.account.token, null);
     this.live.add(state);
@@ -537,7 +589,7 @@ export class Lobby {
       if (sess) { sess.series = state; sess.match = null; }
     }
     if (room) this.broadcastRoom(room.code); // phase is now 'series'
-    this.beginIntermission(state, INTRO_SEC, null);
+    this.beginIntermission(state, CARD_SEC, null);
   }
 
   /** Humans first (keeping teams), bots fill the rest; 2v2 balanced to 2 each. */
@@ -591,6 +643,8 @@ export class Lobby {
       } else sess.heroKey = seat.heroKey; // a player already wears it: play the seat's hero
       seat.socketId = id;
       seat.name = sess.account.name;
+      state.afkName[slot] = null;
+      this.resetIdle(state, slot);
       this.releaseHolds(sess.account.token, state);
       state.owners[slot] = sess.account.token;
       sess.series = state;
@@ -609,19 +663,32 @@ export class Lobby {
     }
   }
 
-  /** 5 games for the series — random from the mode pool (host's pick leads). */
-  private pickSeriesGames(mode: MatchMode, first = 'random'): string[] {
+  /**
+   * The games of one party: PARTY_GAMES different ones from the mode's pool, at
+   * most PARTY_MAX_PER_WORLD from the same world. A room's host may instead pick
+   * ONE specific game: that is then the whole (1-game) party.
+   */
+  private pickSeriesGames(mode: MatchMode, pick = 'random'): string[] {
     const poolIds = poolFor(mode).map((g) => g.id);
-    const bag: string[] = [];
-    const draw = () => { if (bag.length === 0) bag.push(...poolIds); const j = Math.floor(Math.random() * bag.length); return bag.splice(j, 1)[0]; };
-    const picks: string[] = [];
-    if (first !== 'random' && poolIds.includes(first)) picks.push(first);
-    while (picks.length < SERIES_GAMES) picks.push(draw());
-    return picks.slice(0, SERIES_GAMES);
+    if (pick !== 'random' && poolIds.includes(pick)) return [pick];
+    return pickPartyGames(poolIds, PARTY_GAMES, PARTY_MAX_PER_WORLD);
   }
 
   private playersInfo(state: SeriesState): MatchPlayerInfo[] {
-    return state.seats.map((s, i) => ({ slot: i, name: s.name, heroKey: s.heroKey, bot: s.socketId === null, team: state.mode === '2v2' ? s.team : i }));
+    return state.seats.map((s, i) => {
+      const info: MatchPlayerInfo = { slot: i, name: s.name, heroKey: s.heroKey, bot: s.socketId === null, team: state.mode === '2v2' ? s.team : i };
+      // A bot that plays for a human: an idle player's seat ("playing for Sara"),
+      // or the held seat of someone who dropped and may come back.
+      if (s.socketId === null && state.afkName[i]) info.forName = state.afkName[i]!;
+      else if (s.socketId === null && state.owners[i]) { info.forName = s.name; info.away = true; }
+      return info;
+    });
+  }
+  /** Tell everyone in the party that a seat changed hands (bot took over / owner is back). */
+  private seatChanged(state: SeriesState, slot: number, kind: SeatUpdateMsg['kind'], name: string) {
+    if (!this.live.has(state)) return;
+    const msg: SeatUpdateMsg = { players: this.playersInfo(state), slot, kind, name };
+    this.seriesEmit(state, 'seat:update', msg);
   }
   /** TV screens watching this series: the screens of its room. */
   private screens(state: SeriesState): string[] {
@@ -638,19 +705,22 @@ export class Lobby {
     return state.seats.findIndex((s) => s.socketId === socketId);
   }
 
-  /** Show the next game + a countdown; kick it off when the timer fires. */
+  /** Show the HOW TO PLAY card of the next game with the standings + a countdown; kick the game off when the timer fires. */
   private beginIntermission(state: SeriesState, inSec: number, last: MatchEndMsg | null) {
     state.phase = 'countdown';
     state.sim = null;
     state.game = null;
+    state.result = null;
     for (const seat of state.seats) if (seat.socketId) { const sess = this.sessions.get(seat.socketId); if (sess) sess.match = null; }
     if (this.seatWaiting(state) && state.room) this.broadcastRoom(state.room.code);
+    // Only connected players can be asked whether they are still there.
+    for (const slot of [...state.afkAsk]) if (!state.seats[slot]?.socketId) state.afkAsk.delete(slot);
     state.deadline = Date.now() + inSec * 1000;
     state.next = {
-      gameNum: state.index + 1, ofN: SERIES_GAMES, nextGameId: state.gameIds[state.index],
-      mode: state.mode, score: [...state.score], players: this.playersInfo(state), inSec,
+      gameNum: state.index + 1, ofN: state.gameIds.length, nextGameId: state.gameIds[state.index],
+      mode: state.mode, score: [...state.score], points: [...state.points], players: this.playersInfo(state), inSec,
       lastRanking: last?.ranking, lastWinnerTeam: last?.winnerTeam,
-      tv: this.screens(state).length, room: state.room?.code,
+      tv: this.screens(state).length, room: state.room?.code, afk: [...state.afkAsk],
     };
     this.seriesEmit(state, 'series:next', state.next);
     if (state.timer) clearTimeout(state.timer);
@@ -659,6 +729,10 @@ export class Lobby {
 
   private runGame(state: SeriesState) {
     if (state.phase === 'ended') return;
+    // The card's countdown is over: whoever was asked "still there?" and did not answer is out.
+    for (const slot of [...state.afkAsk]) this.removeAfk(state, slot, 'noconfirm');
+    state.afkAsk.clear();
+    if (!this.live.has(state)) return; // the last player was removed: the party is closed
     const pool = poolFor(state.mode);
     const gameId = process.env.FORCE_GAME ?? state.gameIds[state.index];
     const def = onlineGame(gameId) ?? pool[0];
@@ -688,6 +762,8 @@ export class Lobby {
     }
     state.sim = sim; state.phase = 'playing';
     state.game = { gameId, duration: def.duration };
+    state.startedAt = Date.now();
+    state.seats.forEach((_, slot) => { this.resetIdle(state, slot); state.gaveInput[slot] = false; });
     // Safety net: a sim that crashed or got stuck must not hang the series.
     if (state.watchdog) clearInterval(state.watchdog);
     const startedAt = Date.now();
@@ -743,66 +819,215 @@ export class Lobby {
       sess.socket.emit('match:end', endMsg);
     }
     for (const id of this.screens(state)) this.sessions.get(id)?.socket.emit('match:end', endMsg);
+    // No winner, no points: straight to the next card (or to the podium).
     state.phase = 'countdown';
-    if (state.index + 1 >= SERIES_GAMES) {
+    state.afkAsk.clear();
+    if (state.index + 1 >= state.gameIds.length) {
       if (state.timer) clearTimeout(state.timer);
-      state.timer = setTimeout(() => { state.timer = null; this.endSeries(state); }, INTRO_SEC * 1000);
+      state.timer = setTimeout(() => { state.timer = null; this.endSeries(state); }, GAME_RESULT_SEC * 1000);
     } else {
       state.index++;
-      this.beginIntermission(state, INTRO_SEC, null);
+      this.beginIntermission(state, CARD_SEC, null);
     }
   }
 
   private onGameEnd(state: SeriesState, endMsg: MatchEndMsg) {
     if (state.phase !== 'playing') return;
-    state.phase = 'countdown';
     state.game = null;
     if (state.watchdog) { clearInterval(state.watchdog); state.watchdog = null; }
-    const winnerSlot = endMsg.ranking[0]?.slot ?? 0;
-    if (state.mode === '2v2') { if (endMsg.winnerTeam === 0 || endMsg.winnerTeam === 1) state.score[endMsg.winnerTeam]++; }
-    else state.score[winnerSlot] = (state.score[winnerSlot] ?? 0) + 1;
+    const gameId = process.env.FORCE_GAME ?? state.gameIds[state.index];
+    // Names as they are NOW (a seat may have gone to a bot during the game).
+    for (const r of endMsg.ranking) { const seat = state.seats[r.slot]; if (seat) r.name = seat.name; }
+
+    // --- points by finishing place ---
+    const paid = state.seats.map(() => 0); // per slot, what this game paid
+    if (state.mode === '2v2') {
+      const w = endMsg.winnerTeam;
+      if (w === 0 || w === 1) {
+        state.score[w]++;
+        state.points[w] += partyPoints(0);
+        state.points[1 - w] += partyPoints(1);
+        state.lastOrder = [w, 1 - w];
+        state.seats.forEach((seat, slot) => { paid[slot] = partyPoints(seat.team === w ? 0 : 1); });
+      }
+    } else {
+      endMsg.ranking.forEach((r, place) => {
+        paid[r.slot] = partyPoints(place);
+        state.points[r.slot] = (state.points[r.slot] ?? 0) + paid[r.slot];
+        if (place === 0) state.score[r.slot] = (state.score[r.slot] ?? 0) + 1;
+      });
+      state.lastOrder = endMsg.ranking.map((r) => r.slot);
+    }
+    // 1 XP per point, to whoever owns the seat (also while they are away and it is held).
+    state.seats.forEach((_, slot) => {
+      const token = state.owners[slot];
+      if (!token || paid[slot] <= 0) return;
+      state.xp[slot] += paid[slot];
+      recordGameXp(token, paid[slot]);
+    });
+
+    // --- AFK: a connected player who gave no input in a whole game is asked on the next card ---
+    // (Being knocked out early does not excuse it: someone at the controls touches them in the first seconds.)
+    state.afkAsk.clear();
+    if (AFK_SEC > 0 && Date.now() - state.startedAt >= AFK_MIN_ACTIVE_SEC * 1000) {
+      state.seats.forEach((seat, slot) => { if (seat.socketId && !state.gaveInput[slot]) state.afkAsk.add(slot); });
+    }
+
     for (const seat of state.seats) {
       if (!seat.socketId) continue;
       const sess = this.sessions.get(seat.socketId);
       if (!sess) continue;
       sess.match = null;
       sess.socket.emit('match:end', endMsg);
-      const won = state.mode === '2v2' ? seat.team === endMsg.winnerTeam : state.seats.indexOf(seat) === winnerSlot;
-      recordResult(sess.account.token, won);
     }
     for (const id of this.screens(state)) this.sessions.get(id)?.socket.emit('match:end', endMsg);
     state.sim = null;
-    const over = Math.max(...state.score) >= SERIES_WIN || state.index + 1 >= SERIES_GAMES;
-    if (over) {
-      if (state.timer) clearTimeout(state.timer);
-      state.timer = setTimeout(() => { state.timer = null; this.endSeries(state); }, INTRO_SEC * 1000);
-    } else {
+
+    // --- the quick result, then the next card or the podium ---
+    const last = state.index + 1 >= state.gameIds.length;
+    state.phase = 'result';
+    state.deadline = Date.now() + GAME_RESULT_SEC * 1000;
+    state.result = {
+      gameNum: state.index + 1, ofN: state.gameIds.length, gameId, mode: state.mode,
+      ranking: endMsg.ranking.map((r) => ({
+        slot: r.slot, name: r.name, heroKey: r.heroKey, team: r.team, pts: paid[r.slot] ?? 0,
+        label: endMsg.scoreLabel ? `${r.lives} ${endMsg.scoreLabel}` : '',
+      })),
+      winnerTeam: endMsg.winnerTeam, points: [...state.points], players: this.playersInfo(state),
+      inSec: GAME_RESULT_SEC, last,
+    };
+    this.seriesEmit(state, 'party:result', state.result);
+    if (state.timer) clearTimeout(state.timer);
+    state.timer = setTimeout(() => {
+      state.timer = null;
+      if (last) { this.endSeries(state); return; }
       state.index++;
-      this.beginIntermission(state, INTRO_SEC, endMsg);
-    }
+      this.beginIntermission(state, CARD_SEC, endMsg);
+    }, GAME_RESULT_SEC * 1000);
   }
 
+  /** The podium: final order by points (ties: more 1st places, then the last game), XP by place. */
   private endSeries(state: SeriesState) {
     state.phase = 'ended';
+    state.result = null;
+    state.next = null;
+    state.afkAsk.clear();
     state.rematch.clear();
-    const winnerTeam = state.mode === '2v2' ? teamWinner(state.score[0], state.score[1]) : -1;
-    // Sorted by wins; players level on wins are ordered at random rather than
-    // by seat, so the host / first-in-queue is not always listed as the winner.
-    const tie = tieOrder(state.seats.length);
+    const teams = state.mode === '2v2';
+    const order = rankParty(state.points, state.score, state.lastOrder); // slots (FFA) or teams (2v2), best first
+    // 2v2: the better team wins; a dead-level party (no game had a winner) is a coin flip, not "blue".
+    const level = teams && state.points[0] === state.points[1] && state.score[0] === state.score[1] && state.lastOrder.length === 0;
+    const winnerTeam = teams ? (level ? teamWinner(0, 0) : order[0]) : -1;
+    const placeOf = (slot: number) => (teams ? (state.seats[slot].team === winnerTeam ? 0 : 1) : order.indexOf(slot));
+    // XP by place for everyone who owns a seat; the leaderboard win is 1st place only.
+    state.seats.forEach((_, slot) => {
+      const token = state.owners[slot];
+      if (token) state.xp[slot] += recordParty(token, placeOf(slot), !state.single);
+    });
     const standings = state.seats.map((s, i) => ({
-      slot: i, name: s.name, heroKey: s.heroKey, team: state.mode === '2v2' ? s.team : i,
-      wins: state.mode === '2v2' ? state.score[s.team] : (state.score[i] ?? 0),
-    })).sort((a, b) => b.wins - a.wins || (state.mode === '2v2' ? a.slot - b.slot : tie[a.slot] - tie[b.slot]));
-    const msg: SeriesEndMsg = { mode: state.mode, score: [...state.score], winnerTeam, standings, players: this.playersInfo(state) };
+      slot: i, name: s.name, heroKey: s.heroKey, team: teams ? s.team : i,
+      wins: teams ? state.score[s.team] : (state.score[i] ?? 0),
+      points: teams ? state.points[s.team] : (state.points[i] ?? 0),
+      xp: state.owners[i] ? state.xp[i] : undefined,
+    })).sort((a, b) => placeOf(a.slot) - placeOf(b.slot) || a.slot - b.slot);
+    const msg: SeriesEndMsg = {
+      mode: state.mode, score: [...state.score], points: [...state.points], winnerTeam, standings,
+      players: this.playersInfo(state), games: state.gameIds.length,
+    };
     if (state.room) {
-      // A party room does not die with its series: after the results it is a
-      // lobby again, same code, same players (unless everyone votes rematch first).
+      // A party room does not die with its party: after the podium it is a
+      // lobby again, same code, same players (unless everyone votes PLAY AGAIN first).
       msg.room = state.room.code;
       msg.lobbyInSec = RESULTS_SEC;
       state.lobbyTimer = setTimeout(() => { state.lobbyTimer = null; this.closeSeries(state); }, RESULTS_SEC * 1000);
     }
     state.lastEnd = msg;
     this.seriesEmit(state, 'series:end', msg);
+  }
+
+  // --- AFK: an idle player's seat goes to a bot --------------------------------
+  private resetIdle(state: SeriesState, slot: number) {
+    state.idleMs[slot] = 0;
+    state.warned[slot] = false;
+    state.lastPos[slot] = -1;
+  }
+
+  /** The idle limit of the game being played (longer where standing still is normal play). */
+  private afkLimitMs(state: SeriesState): number {
+    const def = state.game ? onlineGame(state.game.gameId) : undefined;
+    const slow = !!def && AFK_SLOW_MECHANICS.includes(def.mechanic);
+    return (slow ? Math.max(AFK_SEC, AFK_SEC * (AFK_IDLE_SLOW_SEC / AFK_IDLE_SEC)) : AFK_SEC) * 1000;
+  }
+
+  private quietDetach = false;
+  private lastAfkSweep = Date.now();
+  /**
+   * Runs every 100 ms. The idle clock of a seat advances only while its player
+   * is connected, the game is running (not a card, a result or the first
+   * seconds of scene loading) and the hero is still in the game. Any real input
+   * resets it (see handleInput).
+   */
+  private afkSweep() {
+    const now = Date.now();
+    const dt = Math.min(now - this.lastAfkSweep, 250); // a stalled process must not count as idle time
+    this.lastAfkSweep = now;
+    if (AFK_SEC <= 0) return;
+    for (const state of this.live) {
+      const sim = state.sim;
+      if (state.phase !== 'playing' || !sim || now - state.startedAt < AFK_GRACE_MS) continue;
+      const limit = this.afkLimitMs(state);
+      for (let slot = 0; slot < state.seats.length; slot++) {
+        const id = state.seats[slot].socketId;
+        if (!id) continue; // a bot, or a dropped player whose seat is held
+        let out = false;
+        try { out = sim.isOut(slot); } catch { out = true; }
+        if (out) { if (state.warned[slot]) { state.warned[slot] = false; this.sessions.get(id)?.socket.emit('afk:warn', { sec: 0 }); } continue; } // knocked out: watching is not idling
+        state.idleMs[slot] += dt;
+        // The warning comes AFK_WARN_SEC before the limit (a little later when the limit itself is short).
+        if (!state.warned[slot] && state.idleMs[slot] >= limit - Math.min(AFK_WARN_SEC * 1000, limit * 0.5)) {
+          state.warned[slot] = true;
+          this.sessions.get(id)?.socket.emit('afk:warn', { sec: Math.max(1, Math.round((limit - state.idleMs[slot]) / 1000)) });
+        }
+        if (state.idleMs[slot] >= limit) this.removeAfk(state, slot, 'idle');
+        if (!this.live.has(state)) break; // that was the last player: the party closed
+      }
+    }
+  }
+
+  /** "I am here" — the answer to the warning in a game and to the question on a card. */
+  confirmHere(socketId: string) {
+    const s = this.sessions.get(socketId);
+    const state = s?.series;
+    if (!state) return;
+    const slot = this.slotOf(state, socketId);
+    if (slot < 0) return;
+    this.resetIdle(state, slot);
+    state.gaveInput[slot] = true;
+    state.afkAsk.delete(slot);
+  }
+
+  /**
+   * Take an idle player out of the party. A bot keeps the seat and its points
+   * ("playing for <name>"); the seat is NOT held — the player lands on the title
+   * and can simply start a new party.
+   */
+  private removeAfk(state: SeriesState, slot: number, reason: 'idle' | 'noconfirm') {
+    const seat = state.seats[slot];
+    const id = seat?.socketId;
+    if (!id) return;
+    const sess = this.sessions.get(id);
+    const name = seat.name;
+    state.afkAsk.delete(slot);
+    sess?.socket.emit('afk:removed', { reason });
+    // The bot's own name on the cards; who it plays for travels as forName.
+    state.afkName[slot] = name;
+    seat.name = (HEROES.find((h) => h.key === seat.heroKey)?.name ?? 'Bot') + ' (bot)';
+    this.quietDetach = true; // one 'afk' seat update below, not a 'left' one as well
+    try {
+      if (sess?.roomCode && state.room?.code === sess.roomCode) this.leaveRoom(id); // out of the party room as well
+      else this.detachFromSeries(id, state, false);
+    } finally { this.quietDetach = false; }
+    this.seatChanged(state, slot, 'afk', name);
   }
 
   // --- reactions + rematch ----------------------------------------------------
@@ -825,18 +1050,38 @@ export class Lobby {
     this.checkRematch(state);
   }
 
-  /** Tell everyone the vote count; everyone still here voted → a fresh 5-game series with the same crew. */
+  /**
+   * Tell everyone the vote count. Everyone still here voted → a fresh party with
+   * the same crew. Outside a room, once somebody voted the others get
+   * REMATCH_WAIT_SEC: then the voters start without them (bots fill the seats),
+   * so one player who walked away cannot hold the rest on the podium.
+   */
   private checkRematch(state: SeriesState) {
     if (state.phase !== 'ended') return;
     const humans = this.humanSlots(state);
     this.seriesEmit(state, 'rematch:update', { votedSlots: [...state.rematch], humanSlots: humans } as RematchUpdateMsg);
-    if (humans.length === 0 || !humans.every((sl) => state.rematch.has(sl))) return;
+    if (humans.length === 0) return;
+    if (!humans.every((sl) => state.rematch.has(sl))) {
+      if (!state.room && state.rematch.size > 0 && !state.rematchTimer) {
+        state.rematchTimer = setTimeout(() => { state.rematchTimer = null; this.startRematch(state, true); }, REMATCH_WAIT_SEC * 1000);
+      }
+      return;
+    }
+    this.startRematch(state, false);
+  }
+
+  private startRematch(state: SeriesState, votersOnly: boolean) {
+    if (state.phase !== 'ended' || !this.live.has(state)) return;
     const room = state.room;
+    const voters = state.seats.filter((seat, slot) => seat.socketId && state.rematch.has(slot)).map((seat) => seat.socketId!);
+    if (votersOnly && voters.length === 0) return;
+    const left = votersOnly ? state.seats.filter((seat, slot) => seat.socketId && !state.rematch.has(slot)).map((seat) => seat.socketId!) : [];
     // In a party room everyone in the room plays, including someone who joined during the last game.
-    const ids = room ? [...room.members] : state.seats.filter((seat) => seat.socketId).map((seat) => seat.socketId!);
+    const ids = room ? [...room.members] : voters;
     const mode = state.mode;
     this.disposeSeries(state);
-    this.startSeries(ids, mode, 'random', room);
+    for (const id of left) this.sessions.get(id)?.socket.emit('series:closed', { reason: 'moved_on' });
+    this.startSeries(ids, mode, room ? room.gameId : 'random', room);
   }
 
   /** "Find New Game" / LEAVE: give up the seat for good (a bot plays on) and leave the series' room. */
@@ -862,6 +1107,13 @@ export class Lobby {
     // Mid-game: hand the hero to the bot AI and stop sending this socket state.
     try { state.sim?.dropPlayer(socketId); } catch (e) { console.error('[lobby] dropPlayer failed', e); }
     state.rematch.delete(slot);
+    state.afkAsk.delete(slot);
+    const leftName = state.seats[slot].name;
+    if (!hold && !state.afkName[slot]) {
+      // Left on purpose: an ordinary bot plays on under the hero's name.
+      state.afkName[slot] = leftName;
+      state.seats[slot].name = (HEROES.find((h) => h.key === state.seats[slot].heroKey)?.name ?? 'Bot') + ' (bot)';
+    }
     if (!state.seats.some((x) => x.socketId)) {
       // Nobody is connected. While a seat is held the series plays on for a
       // while so its owner can come back; otherwise it is over.
@@ -870,16 +1122,18 @@ export class Lobby {
       } else this.closeSeries(state);
       return;
     }
+    if (state.phase !== 'ended' && !this.quietDetach) this.seatChanged(state, slot, hold ? 'away' : 'left', leftName);
     this.checkRematch(state);
   }
 
   /** Stop a series and forget it. Its room (if any) is left alone — see closeSeries(). */
   private disposeSeries(state: SeriesState) {
-    for (const k of ['timer', 'emptyTimer', 'lobbyTimer'] as const) { if (state[k]) { clearTimeout(state[k]!); state[k] = null; } }
+    for (const k of ['timer', 'emptyTimer', 'lobbyTimer', 'rematchTimer'] as const) { if (state[k]) { clearTimeout(state[k]!); state[k] = null; } }
     if (state.watchdog) { clearInterval(state.watchdog); state.watchdog = null; }
     if (state.sim) { try { state.sim.stop(); } catch { /* already broken */ } state.sim = null; }
     state.phase = 'ended';
-    state.next = null; state.game = null; state.lastEnd = null;
+    state.next = null; state.game = null; state.lastEnd = null; state.result = null;
+    state.afkAsk.clear();
     for (const seat of state.seats) if (seat.socketId) { const sess = this.sessions.get(seat.socketId); if (sess && sess.series === state) { sess.series = null; sess.match = null; } }
     state.owners.fill(null);
     this.live.delete(state);
@@ -904,7 +1158,30 @@ export class Lobby {
     const msg = cleanInput(raw);
     if (!msg) return;
     this.lastInputs.set(socketId, { msg, at: Date.now(), stale: false });
+    this.noteActivity(s, msg);
     s.match.applyInput(socketId, msg);
+  }
+
+  /**
+   * AFK watch: does this packet show a player at the controls? A pushed stick, a
+   * button, or (hockey) a paddle target that moved. Clients send 30 packets a
+   * second with a centred stick too — those are not activity.
+   */
+  private noteActivity(s: Session, msg: InputMsg) {
+    const state = s.series;
+    if (!state || state.phase !== 'playing') return;
+    const slot = this.slotOf(state, s.socket.id);
+    if (slot < 0) return;
+    let active = msg.ax !== 0 || msg.ay !== 0 || !!msg.jump || !!msg.ult;
+    if (typeof msg.pos === 'number') {
+      const before = state.lastPos[slot];
+      if (before >= 0 && Math.abs(msg.pos - before) > 0.004) active = true;
+      state.lastPos[slot] = msg.pos;
+    }
+    if (!active) return;
+    state.idleMs[slot] = 0;
+    state.gaveInput[slot] = true;
+    state.warned[slot] = false;
   }
 
   /** Release the held direction of every player whose client has gone silent. */

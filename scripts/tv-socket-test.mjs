@@ -69,7 +69,7 @@ if (!URL_) {
   const port = await freePort();
   child = spawn(process.execPath, [entry], {
     cwd: ROOT,
-    env: { ...process.env, PORT: String(port), DATA_DIR: mkdtempSync(join(tmpdir(), 'tvtest-')), FORCE_GAME: process.env.TV_TEST_GAME ?? 'pirate-2', BA_RESULTS_SEC: '8' },
+    env: { ...process.env, PORT: String(port), DATA_DIR: mkdtempSync(join(tmpdir(), 'tvtest-')), FORCE_GAME: process.env.TV_TEST_GAME ?? 'pirate-2', BA_RESULTS_SEC: '8', BA_AFK_SEC: '0', BA_CARD_SEC: '2', BA_GAME_RESULT_SEC: '1' },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   URL_ = `http://localhost:${port}`;
@@ -363,7 +363,7 @@ try {
 
   // ============================ ROUND 2 ============================================
   // A long game (Ring Rumble, 90 s) and short hold timers for the drop / late-join checks.
-  const SLOW = EXTERNAL ? URL_ : await spawnServer({ FORCE_GAME: 'classic-1', BA_HOLD_SEC: '5', BA_RESULTS_SEC: '5', BA_ROOM_GRACE_SEC: '4' });
+  const SLOW = EXTERNAL ? URL_ : await spawnServer({ FORCE_GAME: 'classic-1', BA_HOLD_SEC: '5', BA_RESULTS_SEC: '5', BA_ROOM_GRACE_SEC: '4', BA_AFK_SEC: '0' });
   const drive = (c, ms = 600) => (async () => { const n = Math.round(ms / 33); for (let i = 1; i <= n; i++) { c.s.emit('input', { seq: 1000 + i, ax: 0.2, ay: 0 }); await sleep(33); } })();
 
   // ===== I. seat reclaim: quick play, one player ================================
@@ -429,7 +429,7 @@ try {
     const g2n = g2.waitFor('series:next', 3000);
     const wg2 = await g2.ready;
     const n2 = await g2n;
-    check('J2 resume during the countdown: series:next again with the time left', wg2.resumed === true && !!n2 && n2.gameNum === 1 && n2.inSec >= 1 && n2.inSec <= 5, JSON.stringify(n2 && { inSec: n2.inSec }));
+    check('J2 resume during the countdown: series:next again with the time left', wg2.resumed === true && !!n2 && n2.gameNum === 1 && n2.inSec >= 1 && n2.inSec <= 7, JSON.stringify(n2 && { inSec: n2.inSec }));
     const g2s = await g2.waitFor('match:start', 9000);
     await hs;
     check('J3 and then the game starts for the returned player in their old seat', !!g2s && g2s.youSlot === 1 && !g2s.resume);

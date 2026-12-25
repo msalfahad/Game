@@ -109,6 +109,10 @@ export class HockeySim {
   get humanCount(): number {
     return this.players.filter((p) => p.socketId !== null).length;
   }
+  /** Lobby AFK watch: this seat's hero is out of the game (knocked out / eliminated), so no input is expected. */
+  isOut(slot: number): boolean {
+    return !!this.players[slot]?.dead;
+  }
 
   private edgePos(p: HPlayer): [number, number] {
     const P = (p.pos - 0.5) * 2 * HALF;
