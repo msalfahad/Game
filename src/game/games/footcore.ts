@@ -36,7 +36,7 @@ export const T = {
   smashCd: 3,
   smashReach: PAD + 4.3, // how near the ball must be for SMASH
   smashBuffer: 0.4,     // a tap this early still fires when the ball arrives
-  stun: 0.6,
+  stun: 0.5,
   immune: 7,            // no second DIZZY for this long after one ends
   widenCd: 6,
   widenTime: 3.5,
@@ -56,6 +56,7 @@ export const T = {
   botSpreadErr: 6.5,
   youSpread: 1.4,       // the player's aim scatter at the goal line
   rubber: 0.45,          // the rivals react this much later / aim this much worse per goal they lead by (and the reverse), 2 goals at most
+  edge: 0.2,               // the rivals are this much sharper than their difficulty says while the score is level
 };
 
 export interface FootDiff { cap: number; err: number; lapse: number }
@@ -99,7 +100,7 @@ export class FootCore {
   private hist: Seen[] = [];
   private botOff = [0, 0, 0, 0];
   private botOffT = [0, 0, 0, 0];
-  private kickTo = 0;            // side the next kick-off rolls to (0 = random)
+  private kickTo = -1;           // side the next kick-off rolls to (0 = random); the opening one rolls to the player's team
 
   constructor(halfSize: number, private diff: FootDiff, private rand: () => number = Math.random) {
     this.X = halfSize * 0.52; this.Z = halfSize * 0.42; this.goalHalf = this.Z * 0.44;
@@ -232,7 +233,7 @@ export class FootCore {
    *  close instead of running away 3-0 (the player's team-mate never changes). */
   private form(team: number): number {
     if (team === 0) return 1;
-    return Math.max(0.5, 1 + T.rubber * Math.max(-2, Math.min(2, this.score[1] - this.score[0])));
+    return Math.max(0.5, 1 - T.edge + T.rubber * Math.max(-2, Math.min(2, this.score[1] - this.score[0])));
   }
 
   /** The ball as a bot saw it `delay` seconds ago. */
