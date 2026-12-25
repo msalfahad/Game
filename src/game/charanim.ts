@@ -4,7 +4,8 @@ import * as THREE from 'three';
 // characters rigged (standard humanoid skeleton) but with only a static rest
 // pose — no walk/run/etc. clips. Rather than ship baked clips (which we can't
 // generate here), we drive the bones directly: leg + arm swings for locomotion,
-// a hip bounce, spine lean, a jump tuck, a celebration dance and a wave.
+// a hip bounce, spine lean, a jump tuck and a wave. (The winner dances are a
+// separate, data-driven engine on the same bones: dance.ts.)
 //
 // The rig uses Mixamo-style names: Hips, {Left,Right}{UpLeg,Leg,Foot},
 // Spine/Spine01/Spine02, {Left,Right}{Shoulder,Arm,ForeArm,Hand}, neck, Head.
@@ -38,7 +39,7 @@ export interface Rig {
 }
 
 export type AnimState =
-  | 'idle' | 'walk' | 'run' | 'sidewalk' | 'jump' | 'dance' | 'wave' | 'sit' | 'sitcheer' | 'fall'
+  | 'idle' | 'walk' | 'run' | 'sidewalk' | 'jump' | 'wave' | 'sit' | 'sitcheer' | 'fall'
   // Reactions and podium poses (round 2).
   | 'hit' | 'dizzy' | 'frozen' | 'cast' | 'cheer' | 'clap' | 'defeat';
 
@@ -188,32 +189,6 @@ export function poseRig(rig: Rig, state: AnimState, phase: number, t: number, am
       rot(rig, 'LeftForeArm', -0.4, 0, 0);
       rot(rig, 'RightForeArm', -0.4, 0, 0);
       rot(rig, 'Spine02', -0.12 * amt, 0, 0);
-      break;
-    }
-    case 'dance': {
-      // Celebration groove: bounce on the beat, hips circle, arms pump
-      // overhead out of phase, knees lift alternately, head bobs.
-      const beat = t * 6;
-      const b = Math.sin(beat);
-      const b2 = Math.sin(beat + Math.PI / 2);
-      const bounce = Math.abs(Math.sin(beat)); // two dips per beat
-      rot(rig, 'Hips', 0, b * 0.15, b * 0.14);
-      rot(rig, 'Spine02', 0.06 + bounce * 0.05, -b * 0.18, -b * 0.1);
-      rot(rig, 'Spine', 0, -b * 0.1, b * 0.05);
-      // Arms punch up and alternate — right up while left dips and back.
-      rot(rig, 'LeftArm', -2.35 + b2 * 0.6, 0, 0.35);
-      rot(rig, 'RightArm', -2.35 - b2 * 0.6, 0, -0.35);
-      rot(rig, 'LeftForeArm', -0.45 + b * 0.5, 0, 0);
-      rot(rig, 'RightForeArm', -0.45 - b * 0.5, 0, 0);
-      rot(rig, 'LeftHand', 0, 0, b * 0.5);
-      rot(rig, 'RightHand', 0, 0, -b * 0.5);
-      // Alternating knee lift with the beat.
-      rot(rig, 'LeftUpLeg', Math.max(0, b) * 0.5, 0, 0.15);
-      rot(rig, 'LeftLeg', Math.max(0, b) * 0.6, 0, 0);
-      rot(rig, 'RightUpLeg', Math.max(0, -b) * 0.5, 0, -0.15);
-      rot(rig, 'RightLeg', Math.max(0, -b) * 0.6, 0, 0);
-      rot(rig, 'Head', bounce * 0.12, b * 0.22, 0);
-      if (hips) hips.position.y = rig.hipsRestY + bounce * 0.16;
       break;
     }
     case 'wave': {

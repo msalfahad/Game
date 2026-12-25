@@ -3,6 +3,7 @@ import type { Hero } from '../data/characters';
 import { heroImg } from '../data/characters';
 import { applyHeroLook, hasCharModel, heroLook, makeCharInstance, type HeroFx } from './char3d';
 import { poseRigBlended, type Rig, type AnimState } from './charanim';
+import { poseDanceBlended } from './dance';
 import { keepAlive } from '../core/gpu';
 import {
   fxAttach, fxRegister, fxActors, fxImpact, fxDust, fxLand, fxStreaks, fxTrail, fxKO, fxSparkle, fxPower, fxBeam,
@@ -300,6 +301,9 @@ export class Player implements FxActor {
   private animAmt = 0; // eased 0..1 blend so motion starts/stops smoothly
   /** Force a one-shot animation (celebration dance / wave) regardless of movement. */
   celebrate = false;
+  /** The winner dance to perform while `celebrate` is on (an id from src/data/dances.ts); '' = the plain cheer pose. */
+  dance = '';
+  private danceT = 0;
   /** Parade pose for everyone who did not win: polite clap, or the last-place slump. */
   podium: '' | 'clap' | 'lose' = '';
 
@@ -577,6 +581,16 @@ export class Player implements FxActor {
         this.model3d.rotation.z += (0 - this.model3d.rotation.z) * 0.2;
         return;
       }
+      // Winner dance: the dance poses the whole skeleton and moves the hero (hops, spins, side-steps).
+      const dance = rig && this.celebrate && !this.sitting && this.dance;
+      if (!dance && this.danceT > 0) { this.danceT = 0; this.charGroup.position.x = this.charGroup.position.z = 0; }
+      const root = dance ? poseDanceBlended(rig, dance, this.danceT, bdt) : null;
+      if (root) {
+        this.danceT += bdt || 1e-4;
+        this.charGroup.position.set(root.x, root.y, root.z);
+        this.model3d.rotation.set(0, this.faceAngle + root.yaw, 0);
+        return;
+      }
       if (rig && this.sitting) {
         // Seated: hold the sit pose (or a hands-only cheer when celebrating in a
         // kart), no bounce/lean.
@@ -604,7 +618,7 @@ export class Player implements FxActor {
           tt = this.hitClock;
         }
         else if (stunned) state = 'dizzy';
-        else if (this.celebrate) state = 'dance';
+        else if (this.celebrate) state = 'cheer';
         else if (this.podium === 'lose') state = 'defeat';
         else if (this.podium === 'clap') state = 'clap';
         else if (this.castT >= 0) { state = 'cast'; amt = Math.min(1, this.castT / CAST_LEN); }

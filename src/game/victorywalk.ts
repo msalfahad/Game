@@ -1,21 +1,32 @@
 import type { Engine } from '../core/engine';
 import type { Player } from './player';
+import { equippedDance } from '../data/cosmetics';
+import { reducedMotion } from './dance';
 
 // End-of-match ceremony: everyone RUNS to a line-up in finishing order
 // (best on the left), the camera zooms in, medals + scores float above
-// heads, and the WINNER dances — jumping and spinning — before the results
-// screen appears.
+// heads, and the WINNER dances (src/game/dance.ts) before the results
+// screen appears. In a team game both winners dance.
 
 const MEDALS = ['🥇', '🥈', '🥉', '4.'];
+
+/** The 2 v 2 games: `ranked` starts with the two winners. */
+/** Online 2 v 2: the players of the winning team (undefined in a free-for-all: the first of the ranking dances). */
+export function teamWinners(m: { mode: string; winnerTeam: number; ranking: { slot: number; team: number }[] }, players: Player[]): Player[] | undefined {
+  return m.mode === '2v2' ? m.ranking.filter((r) => r.team === m.winnerTeam).map((r) => players[r.slot]).filter(Boolean) : undefined;
+}
+export const isTeamGame = (mechanic?: string) => mechanic === 'dodgeball' || mechanic === 'coaster' || mechanic === 'foosball';
 
 export function victoryWalk(
   engine: Engine,
   ranked: Player[],
   labels: string[],
-  _opts: { z?: number; follow?: boolean; kart?: boolean; laneZ?: number },
+  _opts: { z?: number; follow?: boolean; kart?: boolean; laneZ?: number; /** Who dances (a team game: both winners). Default: the first of `ranked`. */ dancers?: Player[] },
   done: () => void,
 ) {
   const kart = !!_opts.kart;
+  const dancers = _opts.dancers?.length ? _opts.dancers : ranked.slice(0, 1);
+  const still = reducedMotion();
   if (kart) return kartVictory(engine, ranked, labels, _opts.laneZ ?? 19, done);
   const spots = ranked.map((_, i) => ({ x: (i - (ranked.length - 1) / 2) * 7.5, z: 5 }));
   ranked.forEach((p, i) => {
@@ -31,6 +42,10 @@ export function victoryWalk(
     p.fallen = false;
     p.standFacing = null;
     p.group.scale.setScalar(1);
+    // Online the seat's dance came with the match (the same on every phone and the TV);
+    // offline the player wears the dance chosen in the locker and a bot its hero's own.
+    if (still) p.dance = '';
+    else p.dance ||= p.you ? equippedDance(p.hero.key) : p.hero.key;
     p.setStatusIcon(`${MEDALS[i] ?? i + 1 + '.'} ${labels[i] ?? ''}`.trim(), 6);
   });
   // Camera: frame the WHOLE line-up (4 heroes span ~22 units) with headroom
@@ -58,17 +73,10 @@ export function victoryWalk(
         p.z += (s.z - p.z) * 0.2;
         p.vx = 0;
         p.vz = 0;
-        // Everyone else reacts too: a polite clap, and the last-place slump.
-        if (i > 0) p.podium = i === ranked.length - 1 ? 'lose' : 'clap';
-        if (i === 0) {
-          // WINNER DANCE: the 3D hero does a full skeletal celebration dance
-          // (arms overhead, hips sway) on top of a bouncy hop + shimmy.
-          p.celebrate = true;
-          const dtT = t - 1.15;
-          p.y = Math.abs(Math.sin(dtT * 5)) * 2.0;
-          p.group.rotation.y = Math.sin(dtT * 2.5) * 0.5;
-          p.x = s.x + Math.sin(dtT * 5) * 0.7;
-        }
+        p.standFacing = 0; // everyone turns to the camera
+        // The winner dances; everyone else reacts too: a polite clap, and the last-place slump.
+        if (dancers.includes(p)) p.celebrate = true;
+        else p.podium = i === ranked.length - 1 ? 'lose' : 'clap';
       }
       p.group.position.set(p.x, p.y, p.z);
       p.bob(elapsed, p.index);
@@ -76,8 +84,7 @@ export function victoryWalk(
     });
     // Run to the line (~1.15s) then celebrate for a full 5s before results.
     if (t > 6.2) {
-      ranked[0].group.rotation.y = 0;
-      ranked[0].celebrate = false;
+      for (const p of ranked) { p.celebrate = false; p.standFacing = null; }
       engine.stop();
       done();
     }

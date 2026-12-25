@@ -14,7 +14,7 @@ import { HEROES, type Hero } from '../data/characters';
 import { gameById, familyById } from '../data/maps';
 import { makeGame } from './games/index';
 import { CLIMB_W, CLIMB_L } from './games/climb';
-import { victoryWalk } from './victorywalk';
+import { victoryWalk, isTeamGame } from './victorywalk';
 import { DIFFICULTY, type Fx, type GameModule, type MatchContext } from './context';
 import * as HUD from '../ui/hud';
 import { FAMILY_GRADE } from '../core/postfx';
@@ -524,7 +524,10 @@ export class Match {
     this.onRanked?.(ranked);
     victoryWalk(
       this.engine, ranked, labels,
-      { z: Math.min(this.ctx?.halfSize ?? 30, 30) * 0.24, follow: isClimb, kart: isKart, laneZ: (this.ctx?.halfSize ?? 30) * 0.62 },
+      {
+        z: Math.min(this.ctx?.halfSize ?? 30, 30) * 0.24, follow: isClimb, kart: isKart, laneZ: (this.ctx?.halfSize ?? 30) * 0.62,
+        dancers: isTeamGame(this.ctx?.game.mechanic) ? ranked.slice(0, 2) : undefined, // 2 v 2: both winners dance
+      },
       () => this.onFinish?.(ranked, subtitle, youWon),
     );
   }

@@ -5,6 +5,7 @@ import { SFX } from '../core/audio';
 import { Player, HITBOX_RADIUS } from '../game/player';
 import { buildWorld, type World } from '../game/world';
 import { victoryWalk } from '../game/victorywalk';
+import { danceOf } from '../data/cosmetics';
 import { FAMILY_GRADE } from '../core/postfx';
 import { decorateRink, sealStrip, type RinkDeco } from '../game/rinkdeco';
 import { gameById, familyById } from '../data/maps';
@@ -84,6 +85,7 @@ export class OnlineHockey {
     const sides = ['bottom', 'top', 'left', 'right'] as const;
     this.players = msg.players.map((pi) => {
       const p = new Player(heroByKey(pi.heroKey), pi.slot === msg.youSlot, pi.slot, 0);
+      p.dance = danceOf(pi.heroKey, pi.dance);
       p.side = sides[pi.slot];
       p.pos = 0.5;
       p.pts = 10;

@@ -17,7 +17,8 @@ import { Predictor, RealClock, type Body } from './predict';
 import { bannerNames, tvTaunt } from './names';
 import { ET, type MatchEndMsg, type MatchStartMsg, type StateMsg } from './protocol';
 import { spawnBolt, tickBolts, type Bolt } from '../game/boltfx';
-import { victoryWalk } from '../game/victorywalk';
+import { victoryWalk, teamWinners } from '../game/victorywalk';
+import { danceOf } from '../data/cosmetics';
 import { FAMILY_GRADE } from '../core/postfx';
 import { tvZoom } from '../ui/tv';
 import { fxBurst, fxTick } from '../game/burstfx';
@@ -119,6 +120,7 @@ export class OnlineFreeRoam {
     const is2v2 = msg.mode === '2v2';
     this.players = msg.players.map((pi) => {
       const p = new Player(heroByKey(pi.heroKey), pi.slot === msg.youSlot, pi.slot, (pi.team % 2) as 0 | 1);
+      p.dance = danceOf(pi.heroKey, pi.dance);
       if (this.game.mechanic === 'climb') {
         p.x = (pi.slot - 1.5) * 5.5;
         p.z = CLIMB_L - 4;
@@ -849,7 +851,7 @@ export class OnlineFreeRoam {
     const labels = m.ranking.map((r) => `${r.lives} ${m.scoreLabel}`);
     victoryWalk(
       this.engine, ranked, labels,
-      { z: this.half * 0.24, follow: this.game.mechanic === 'climb' },
+      { z: this.half * 0.24, follow: this.game.mechanic === 'climb', dancers: teamWinners(m, this.players) },
       () => this.onFinish(m, this.youSlot),
     );
   }

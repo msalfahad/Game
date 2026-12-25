@@ -5,7 +5,8 @@ import type { Input } from '../core/input';
 import { SFX } from '../core/audio';
 import { Player } from '../game/player';
 import { buildWorld, type World } from '../game/world';
-import { victoryWalk } from '../game/victorywalk';
+import { victoryWalk, teamWinners } from '../game/victorywalk';
+import { danceOf } from '../data/cosmetics';
 import { FAMILY_GRADE } from '../core/postfx';
 import { gameById, familyById } from '../data/maps';
 import { heroByKey, speedMult } from '../data/characters';
@@ -107,6 +108,7 @@ export class OnlineMatch {
     const TEAM_COLS = [0x4dc3ff, 0xff4d4d];
     this.players = msg.players.map((pi) => {
       const p = new Player(heroByKey(pi.heroKey), pi.slot === msg.youSlot, pi.slot, (pi.team % 2) as 0 | 1);
+      p.dance = danceOf(pi.heroKey, pi.dance);
       const a = is2v2
         ? (pi.team === 0 ? Math.PI * 0.75 : -Math.PI * 0.25) + (pi.slot % 2) * (Math.PI / 5)
         : (pi.slot * Math.PI) / 2 + Math.PI / 4;
@@ -332,7 +334,7 @@ export class OnlineMatch {
     // Finishing-order parade before the results screen.
     const ranked = m.ranking.map((r) => this.players[r.slot]).filter(Boolean);
     const labels = m.ranking.map((r) => `${r.lives} ${m.scoreLabel}`);
-    victoryWalk(this.engine, ranked, labels, { z: 8 }, () => this.onFinish(m, this.youSlot));
+    victoryWalk(this.engine, ranked, labels, { z: 8, dancers: teamWinners(m, this.players) }, () => this.onFinish(m, this.youSlot));
   }
 
   stop() {
