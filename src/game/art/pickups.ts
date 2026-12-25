@@ -217,11 +217,17 @@ export function pickupGeo(kind: PickupKind, size: number): Geo {
   const parts: Geo[] = [];
   for (const part of outlineOf(kind)) {
     const d = part.tone === 'main' ? depth * 0.5 : depth * 0.65;
-    parts.push(part.tone !== 'main' ? paint(slab(part.pts, -d, d), 0xffffff, { glow: 0.3 }) : paint(slab(part.pts, -d, d), tone(col, 0.12), { glow: 0.4, bottom: tone(col, -0.22) }));
+    parts.push(part.tone !== 'main' ? paint(slab(part.pts, -d, d), 0xffffff, { glow: 0.3 }) : paint(slab(part.pts, -d, d), tone(col, 0.14), { glow: 0.4 }));
     // A dark plate through the middle, a little larger: the outline that keeps a green shoe readable on grass.
     parts.push(paint(slab(grow(part.pts, 0.12), -depth * 0.16, depth * 0.16), DARK));
   }
   g = merge(parts);
+  // Shade top to bottom over the WHOLE model (per part, overlapping parts would flicker where they meet).
+  const pos = g.attributes.position, colA = g.attributes.color;
+  for (let i = 0; i < pos.count; i++) {
+    const k = 0.8 + 0.2 * Math.min(1, Math.max(0, pos.getY(i) / size + 0.5));
+    colA.setXYZ(i, colA.getX(i) * k, colA.getY(i) * k, colA.getZ(i) * k);
+  }
   geos.set(key, g);
   return g;
 }
