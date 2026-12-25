@@ -140,25 +140,20 @@ if (on('online')) {
     await P.page.waitForFunction(() => !document.getElementById('scrParty').classList.contains('hidden'), null, { timeout: 8000 });
     await P.page.selectOption('#partyGameSel', id); await P.page.waitForTimeout(400);
     await P.page.click('#partyStart');
-    const started = await P.page.waitForFunction(() => !document.getElementById('clock').classList.contains('hidden'), null, { timeout: 30000 }).then(() => true, () => false);
-    // Wait for the server to drop one, then let it finish popping in.
-    const seen = started && await P.page.waitForFunction(() => {
-      const found = [];
-      window.__ba.engine.scene.traverse((o) => { if (o.isSprite && o.material.map?.image?.width === 128 && o.parent?.parent === window.__ba.engine.scene) found.push(o); });
-      return found.length > 0;
-    }, null, { timeout: 60000, polling: 250 }).then(() => true, () => false);
-    await P.page.waitForTimeout(900);
-    const info = started ? await P.page.evaluate(() => {
+    const started = await P.page.waitForFunction(() => !document.getElementById('clock').classList.contains('hidden'), null, { timeout: 45000 }).then(() => true, () => false);
+    // Wait for the server to drop one (a bot may take it within the second: read it in the same call that sees it).
+    const info = !started ? [] : await P.page.waitForFunction(() => {
       const out = [];
       for (const o of window.__ba.engine.scene.children) {
         if (o.userData.pickup) out.push({ pickup: true, parts: o.children.length });
         else if (o.children.some((k) => k.isSprite && k.material.map?.image?.width === 128)) out.push({ box: true, parts: o.children.length });
       }
-      return out;
-    }) : [];
+      return out.length ? out : null;
+    }, null, { timeout: 90000, polling: 100 }).then((h) => h.jsonValue(), () => []);
+    await P.page.waitForTimeout(250);
     const file = path.join(dir, `online-${id}.png`);
     await P.page.screenshot({ path: file });
-    c.ok(started && seen && info.length > 0, `online ${id}: ${what} is drawn with the shared pick-up art (${kinds.join(' / ')})`, JSON.stringify(info));
+    c.ok(started && info.length > 0, `online ${id}: ${what} is drawn with the shared pick-up art (${kinds.join(' / ')})`, started ? JSON.stringify(info) : 'the match did not start');
     c.ok(clean(P.log), `online ${id}: no errors`, clean(P.log) ? '' : JSON.stringify(P.log).slice(0, 400));
     await P.ctx.close();
   }
