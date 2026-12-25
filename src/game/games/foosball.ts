@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import { setText, setHTML, setCss } from '../../ui/domcache';
 import type { Player } from '../player';
-import { HITBOX_RADIUS } from '../player';
 import type { GameModule, MatchContext } from '../context';
 import { setupRoster, tickRoster, rankBy } from '../freeroam';
 import { matchTime } from '../../core/tuning';
 import { SFX } from '../../core/audio';
 import { setScore, setObjective } from '../../ui/hud';
 import { tr } from '../../data/i18n';
+import { FootCore, T, BALL_R, WIN_GOALS, MATCH_SECS } from './footcore';
 
 // FOOT BRAWL (Wildwood tier 4). A simple, chunky, zoomed-in 2v2 table-football
 // (arcade ice-hockey feel). BLUE (left) vs RED (right); an ATTACKER + a
@@ -17,24 +17,8 @@ import { tr } from '../../data/i18n';
 //   • WIDEN — opens the ENEMY goal wide for a few seconds (no ball, 6s) so a
 //     team-mate can slam one in. First team to 3 goals in a 1-minute match.
 
-const BALL_R = 1.1;
-const BALL_SPEED = 20;        // calmer, controllable ball
-const BALL_MAX = 34;
-const SMASH_V = 42;
-const MOVE_SPEED = 22;        // steady side-to-side
-const WIN_GOALS = 3;
-const SMASH_CD = 3;           // reliable — one smash every 3s
-const STUN_TIME = 1.2;
-const WIDEN_CD = 6;           // open the enemy goal every 6s
-const WIDEN_TIME = 3.5;       // how long it stays open
-const WIDEN_MUL = 1.8;        // how much wider
-const MATCH_SECS = 60;        // 1-minute match
-
-// Bot footspeed against a player's: BOT_SPEED + cap x BOT_SPEED_CAP (80 / 87 /
-// 94 / 100 %; it was 73 / 78 / 84 / 88 %, and a player who simply chased the
-// ball won every match).
-const BOT_SPEED = 0.58;
-const BOT_SPEED_CAP = 0.44;
+/** The heroes are drawn at this fraction of their usual size so the ball and the lanes stay visible. */
+const HERO_SCALE = 0.6;
 
 export class FoosballGame implements GameModule {
   readonly stickMode = 'float' as const;
@@ -46,15 +30,11 @@ export class FoosballGame implements GameModule {
   private timeLeft = MATCH_SECS;
   private X = 20; private Z = 12; private goalHalf = 5;
 
+  /** The rules (ball, rails, bots, SMASH / WIDEN): see footcore.ts. */
+  private core!: FootCore;
+  private coin = 0;                  // who takes a level match (tossed at the start)
   private railX: number[] = [];
   private ball!: THREE.Mesh;
-  private bx = 0; private bz = 0; private bvx = 0; private bvz = 0;
-  private score = [0, 0];            // [blue, red]
-  private resetT = 1.4;
-  private smashCd = [0, 0, 0, 0];    // per-player smash cooldown
-  private widenCd = [0, 0, 0, 0];    // per-player widen cooldown
-  private stunT = [0, 0, 0, 0];      // per-player dizzy timer
-  private widenT = [0, 0];           // per-goal "wide open" timer (0=left, 1=right)
   private goalGroups: THREE.Group[] = [];
   private dots: THREE.Mesh[] = [];   // tiny team marker under each hero
   private hitFx = 0;
@@ -75,12 +55,10 @@ export class FoosballGame implements GameModule {
     ctx.scene.background = this.skyTexture();
     // A small pitch (in world units) with BIG goals — the heroes look chunky
     // and scoring is easy. Goals sit on the left/right ends.
-    this.X = ctx.halfSize * 0.52; this.Z = ctx.halfSize * 0.42; this.goalHalf = this.Z * 0.44;
-    this.score = [0, 0]; this.resetT = 1.6;
-    this.smashCd = [0, 0, 0, 0]; this.widenCd = [0, 0, 0, 0]; this.stunT = [0, 0, 0, 0]; this.widenT = [0, 0];
-
-    // Rails: attacker mid-field, defender back near their own goal.
-    this.railX = [-this.X * 0.34, -this.X * 0.80, this.X * 0.34, this.X * 0.80];
+    this.core = new FootCore(ctx.halfSize, ctx.diff);
+    this.coin = Math.random() < 0.5 ? 0 : 1;
+    this.X = this.core.X; this.Z = this.core.Z; this.goalHalf = this.core.goalHalf;
+    this.railX = this.core.railX;
 
     this.buildPitch();
     this.buildStadiumFrame();
@@ -89,8 +67,9 @@ export class FoosballGame implements GameModule {
 
     ctx.players.forEach((p) => {
       const blue = p.index < 2;
-      p.x = this.railX[p.index]; p.z = (p.index % 2 === 0 ? -1 : 1) * this.Z * 0.28;
+      p.x = this.railX[p.index]; p.z = this.core.pz[p.index];
       p.vx = 0; p.vz = 0; p.dead = false;
+      p.group.scale.setScalar(HERO_SCALE);
       // Angle toward the camera so we see the heroes' fronts (turned a touch
       // toward the goal they attack).
       p.standFacing = blue ? 0.5 : -0.5;
@@ -105,7 +84,6 @@ export class FoosballGame implements GameModule {
     const spot = new THREE.Mesh(new THREE.SphereGeometry(BALL_R * 0.42, 8, 8), new THREE.MeshStandardMaterial({ color: 0x111111 }));
     spot.position.set(0.4, 0.4, 0.3); this.ball.add(spot);
     this.ball.castShadow = true; ctx.scene.add(this.ball);
-    this.bx = 0; this.bz = 0; this.bvx = 0; this.bvz = 0;
 
     // Angled 3/4 "stadium" view so the heroes read as standing figures.
     ctx.camera.frameAngled(this.X + 4, this.Z + 5);
@@ -116,8 +94,6 @@ export class FoosballGame implements GameModule {
   }
 
   private teamOf(p: Player): number { return p.index < 2 ? 0 : 1; }
-  private enemyGoalSide(team: number): number { return team === 0 ? 1 : 0; }
-  private effGoalHalf(side: number): number { return this.goalHalf * (this.widenT[side] > 0 ? WIDEN_MUL : 1); }
 
   // --- pitch ------------------------------------------------------------------
   private buildPitch() {
@@ -298,7 +274,7 @@ export class FoosballGame implements GameModule {
   private buildDots() {
     this.dots = this.ctx.players.map((p) => {
       const col = this.teamOf(p) === 0 ? 0x2f6bd8 : 0xd8452f;
-      const dot = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.0, 0.3, 16),
+      const dot = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, 0.3, 20),
         new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.7, roughness: 0.5 }));
       dot.position.set(this.railX[p.index], 0.14, p.z);
       this.ctx.scene.add(dot);
@@ -307,185 +283,80 @@ export class FoosballGame implements GameModule {
   }
 
   // --- input ------------------------------------------------------------------
-  ability() { this.doSmash(0); }
-  jump() { this.doSmash(0); }
-
-  private doSmash(i: number) {
-    if (this.finished || this.resetT > 0 || this.stunT[i] > 0 || this.smashCd[i] > 0) return;
-    const p = this.ctx.players[i];
-    const d = Math.hypot(this.bx - p.x, this.bz - p.z);
-    if (d >= HITBOX_RADIUS + BALL_R + 4) { if (i === 0) SFX.tick(); return; } // not on the ball → no cd spent
-    this.smashCd[i] = SMASH_CD;
-    const dir = this.teamOf(p) === 0 ? 1 : -1;
-    const dz = this.bz - p.z, L = Math.hypot(dir * 7, dz) || 1;
-    this.bx = p.x + dir * (HITBOX_RADIUS + BALL_R + 0.6);
-    this.bvx = (dir * 7 / L) * SMASH_V; this.bvz = (dz / L) * SMASH_V;
-    this.hitFx = 0.3;
-    SFX.hit(); this.ctx.fx.burst(this.bx, this.bz, '#FFD23F', 18); this.ctx.fx.shake(1.6);
-    if (i === 0) this.ctx.fx.banner('⚡ SMASH!', '#FFD23F');
-    this.stunFirstInPath(i, dir);
-  }
-
-  private stunFirstInPath(shooter: number, dir: number) {
-    let victim = -1, bestT = Infinity;
-    for (const o of this.ctx.players) {
-      if (o.index === shooter) continue;
-      const ahead = (o.x - this.bx) * dir;
-      if (ahead <= 0) continue;
-      const t = (o.x - this.bx) / this.bvx;
-      if (t <= 0) continue;
-      const predZ = this.bz + this.bvz * t;
-      if (Math.abs(o.z - predZ) > HITBOX_RADIUS + BALL_R + 1.5) continue;
-      if (t < bestT) { bestT = t; victim = o.index; }
-    }
-    if (victim >= 0) this.applyStun(victim);
-  }
-
-  private applyStun(i: number) {
-    const o = this.ctx.players[i];
-    this.stunT[i] = STUN_TIME;
-    o.setStatusIcon('🐦💫🐦', STUN_TIME);
-    this.ctx.fx.burst(o.x, o.z, '#FFE23A', 12);
-    if (i === 0) this.ctx.fx.banner('😵 DIZZY!', '#FFD23F');
-  }
-
-  // WIDEN — throw the ENEMY goal wide open for a few seconds so a team-mate can
-  // score. No ball needed; 6s cooldown.
-  private doWiden(i: number) {
-    if (this.finished || this.resetT > 0 || this.stunT[i] > 0 || this.widenCd[i] > 0) return;
-    this.widenCd[i] = WIDEN_CD;
-    const side = this.enemyGoalSide(this.teamOf(this.ctx.players[i]));
-    this.widenT[side] = WIDEN_TIME;
-    const col = side === 1 ? '#ff4da6' : '#4DC3FF';
-    this.ctx.fx.burst(side === 0 ? -this.X : this.X, 0, col, 18);
-    SFX.power();
-    if (i === 0) this.ctx.fx.banner('🥅 GOAL WIDE OPEN — shoot!', '#7CF07C');
-  }
+  ability() { this.core.doSmash(0); }
+  jump() { this.core.doSmash(0); }
 
   // --- tick -------------------------------------------------------------------
   tick(dt: number, elapsed: number) {
     if (this.finished) return;
-    const ctx = this.ctx;
+    const ctx = this.ctx, core = this.core;
     this.timeLeft -= dt; ctx.setClock(this.timeLeft);
     this.hitFx = Math.max(0, this.hitFx - dt);
-    for (let i = 0; i < 4; i++) {
-      this.smashCd[i] = Math.max(0, this.smashCd[i] - dt);
-      this.widenCd[i] = Math.max(0, this.widenCd[i] - dt);
-      if (this.stunT[i] > 0) {
-        this.stunT[i] -= dt;
-        ctx.players[i].group.rotation.y = (1 - Math.max(0, this.stunT[i]) / STUN_TIME) * Math.PI * 4;
-        if (this.stunT[i] <= 0) ctx.players[i].group.rotation.y = 0;
-      }
-    }
-    // Widen timers + goal scale animation.
+    core.step(dt, ctx.input.ay);
+    this.playEvents();
+
     for (const side of [0, 1]) {
-      this.widenT[side] = Math.max(0, this.widenT[side] - dt);
       const g = this.goalGroups[side];
-      if (g) { const target = this.widenT[side] > 0 ? WIDEN_MUL : 1; g.scale.z += (target - g.scale.z) * Math.min(1, 8 * dt); }
+      if (g) { const target = core.widenT[side] > 0 ? T.widenMul : 1; g.scale.z += (target - g.scale.z) * Math.min(1, 8 * dt); }
     }
-
-    if (this.resetT > 0) {
-      this.resetT -= dt;
-      if (this.resetT <= 0) this.kickoff();
-    } else {
-      this.moveLocal(dt);
-      for (const p of ctx.players.slice(1)) this.moveBot(p, dt);
-      this.tickBall(dt);
-    }
-
     for (const p of ctx.players) {
-      p.x = this.railX[p.index]; if (this.stunT[p.index] <= 0) p.standFacing = this.teamOf(p) === 0 ? 0.5 : -0.5;
-      const dot = this.dots[p.index]; if (dot) dot.position.set(this.railX[p.index], 0.14, p.z);
+      const i = p.index;
+      p.x = this.railX[i]; p.z = core.pz[i]; p.vz = core.pvz[i]; p.vx = 0;
+      if (core.stunT[i] > 0) p.group.rotation.y = (1 - core.stunT[i] / T.stun) * Math.PI * 4;
+      else { p.group.rotation.y = 0; p.standFacing = this.teamOf(p) === 0 ? 0.5 : -0.5; }
+      const dot = this.dots[i]; if (dot) dot.position.set(p.x, 0.14, p.z);
     }
-    this.ball.position.set(this.bx, BALL_R + 0.1, this.bz);
-    this.ball.rotation.z -= this.bvx * dt * 0.4; this.ball.rotation.x += this.bvz * dt * 0.4;
+    this.ball.position.set(core.bx, BALL_R + 0.1, core.bz);
+    this.ball.rotation.z -= core.bvx * dt * 0.4; this.ball.rotation.x += core.bvz * dt * 0.4;
     this.ball.scale.setScalar(1 + this.hitFx * 0.6);
 
     this.updateUI();
     tickRoster(ctx, dt, elapsed);
 
-    if (this.score[0] >= WIN_GOALS) return this.doFinish(0, 'BLUE team wins the brawl!');
-    if (this.score[1] >= WIN_GOALS) return this.doFinish(1, 'RED team wins the brawl!');
-    if (this.timeLeft <= 0) return this.doFinish(this.score[0] >= this.score[1] ? 0 : 1, `Time! ${this.score[0] >= this.score[1] ? 'BLUE' : 'RED'} wins.`);
-  }
-
-  private moveLocal(dt: number) {
-    const p = this.ctx.players[0];
-    if (this.stunT[0] > 0) { p.vz = 0; return; }
-    const ay = this.ctx.input.ay; // stick up → slide up (−z)
-    p.z += ay * MOVE_SPEED * dt;
-    p.vz = ay * MOVE_SPEED; p.vx = 0;
-    p.z = Math.max(-this.Z + HITBOX_RADIUS, Math.min(this.Z - HITBOX_RADIUS, p.z));
-  }
-
-  private moveBot(p: Player, dt: number) {
-    if (this.stunT[p.index] > 0) { p.vz = 0; return; }
-    const lead = this.bz + this.bvz * 0.18;
-    const err = (1 - this.ctx.diff.cap) * this.Z * 0.5 * (Math.random() - 0.5);
-    const target = lead + err;
-    const onMySide = this.teamOf(p) === 0 ? this.bx < 4 : this.bx > -4;
-    // Bots move a bit slower than you, so you can out-slide them and score.
-    const spd = MOVE_SPEED * (onMySide ? 0.95 : 0.7) * (BOT_SPEED + this.ctx.diff.cap * BOT_SPEED_CAP);
-    const dz = target - p.z;
-    p.z += Math.max(-spd * dt, Math.min(spd * dt, dz));
-    p.vz = Math.sign(dz) * Math.min(Math.abs(dz) / dt, spd); p.vx = 0;
-    p.z = Math.max(-this.Z + HITBOX_RADIUS, Math.min(this.Z - HITBOX_RADIUS, p.z));
-    // Bot SMASH when it's on the ball.
-    if (this.smashCd[p.index] <= 0 && Math.hypot(this.bx - p.x, this.bz - p.z) < HITBOX_RADIUS + BALL_R + 3 && Math.random() < (0.6 + this.ctx.diff.cap) * dt) {
-      this.doSmash(p.index);
+    const s = core.score;
+    if (s[0] >= WIN_GOALS) return this.doFinish(0, 'BLUE team wins the brawl!');
+    if (s[1] >= WIN_GOALS) return this.doFinish(1, 'RED team wins the brawl!');
+    if (this.timeLeft <= 0) {
+      // Level at the whistle: a coin tossed at kick-off decides (it used to be BLUE, the player's team, every time).
+      const w = s[0] !== s[1] ? (s[0] > s[1] ? 0 : 1) : this.coin;
+      return this.doFinish(w, `Time! ${w === 0 ? 'BLUE' : 'RED'} wins.`);
     }
-    // Bot WIDEN when the ball is in the team's attacking half (help a team-mate).
-    const attacking = this.teamOf(p) === 0 ? this.bx > 2 : this.bx < -2;
-    if (this.widenCd[p.index] <= 0 && attacking && Math.random() < 0.5 * dt) this.doWiden(p.index);
   }
 
-  private tickBall(dt: number) {
-    this.bx += this.bvx * dt; this.bz += this.bvz * dt;
-    if (this.bz > this.Z - BALL_R) { this.bz = this.Z - BALL_R; this.bvz = -Math.abs(this.bvz); SFX.tick(); }
-    if (this.bz < -this.Z + BALL_R) { this.bz = -this.Z + BALL_R; this.bvz = Math.abs(this.bvz); SFX.tick(); }
-    for (const sx of [-1, 1]) {
-      if (sx < 0 ? this.bx < -this.X + BALL_R : this.bx > this.X - BALL_R) {
-        const side = sx < 0 ? 0 : 1;
-        if (Math.abs(this.bz) < this.effGoalHalf(side)) { this.onGoal(sx < 0 ? 1 : 0); return; }
-        this.bx = sx < 0 ? -this.X + BALL_R : this.X - BALL_R; this.bvx = -this.bvx; SFX.bump();
+  /** Sound, bursts and banners for what the rules just did. */
+  private playEvents() {
+    const ctx = this.ctx, core = this.core;
+    for (const e of core.events) {
+      switch (e.k) {
+        case 'smash':
+          this.hitFx = 0.3; SFX.hit(); ctx.fx.burst(e.x, e.z, '#FFD23F', 18); ctx.fx.shake(1.6);
+          if (e.i === 0) ctx.fx.banner('⚡ SMASH!', '#FFD23F');
+          break;
+        case 'miss': if (e.i === 0) SFX.tick(); break;
+        case 'stun': {
+          const o = ctx.players[e.i];
+          o.setStatusIcon('🐦💫🐦', T.stun);
+          ctx.fx.burst(o.x, o.z, '#FFE23A', 12);
+          if (e.i === 0) ctx.fx.banner('😵 DIZZY!', '#FFD23F');
+          break;
+        }
+        case 'touch': this.hitFx = 0.16; SFX.bump(); ctx.fx.burst(e.x, e.z, ctx.players[e.i].hero.col, 6); break;
+        case 'wall': if (e.end) SFX.bump(); else SFX.tick(); break;
+        case 'widen': {
+          ctx.fx.burst(e.side === 0 ? -this.X : this.X, 0, e.side === 1 ? '#ff4da6' : '#4DC3FF', 18);
+          SFX.power();
+          if (e.i === 0) ctx.fx.banner('🥅 GOAL WIDE OPEN — shoot!', '#7CF07C');
+          break;
+        }
+        case 'goal':
+          SFX.win(); ctx.fx.shake(2.4); ctx.fx.burst(e.x, e.z, e.team === 0 ? '#4DC3FF' : '#ff4da6', 26);
+          ctx.fx.banner(e.team === 0 ? '🔵 BLUE GOAL!' : '🔴 RED GOAL!', e.team === 0 ? '#4DC3FF' : '#ff4da6');
+          ctx.players.forEach((p) => { p.group.rotation.y = 0; p.setStatusIcon(null); });
+          break;
+        case 'kickoff': ctx.fx.banner('GO! ⚽', '#FFD23F'); SFX.gem(); break;
       }
     }
-    for (const p of this.ctx.players) {
-      if (this.stunT[p.index] > 0) continue;                 // dizzy — can't block
-      const dx = this.bx - p.x, dz = this.bz - p.z, d = Math.hypot(dx, dz), min = HITBOX_RADIUS + BALL_R;
-      if (d < min && d > 0.001) {
-        const nz = dz / d;
-        const sp = Math.hypot(this.bvx, this.bvz);
-        const dir = this.teamOf(p) === 0 ? 1 : -1;
-        this.bx = p.x + dir * (min + 0.4);
-        this.bz = p.z + nz * min;
-        this.bvx = dir * Math.max(sp * 0.72, BALL_SPEED * 0.85);
-        this.bvz = nz * sp * 0.6 + p.vz * 0.5;
-        this.hitFx = 0.16; SFX.bump(); this.ctx.fx.burst(this.bx, this.bz, p.hero.col, 6);
-      }
-    }
-    let sp = Math.hypot(this.bvx, this.bvz);
-    if (sp < BALL_SPEED) { const k = BALL_SPEED / (sp || 1); this.bvx *= k; this.bvz *= k; }
-    else if (sp > BALL_MAX) { const k = BALL_MAX / sp; this.bvx *= k; this.bvz *= k; }
-  }
-
-  private onGoal(scorer: number) {
-    this.score[scorer]++;
-    SFX.win(); this.ctx.fx.shake(2.4); this.ctx.fx.burst(this.bx, this.bz, scorer === 0 ? '#4DC3FF' : '#ff4da6', 26);
-    this.ctx.fx.banner(scorer === 0 ? '🔵 BLUE GOAL!' : '🔴 RED GOAL!', scorer === 0 ? '#4DC3FF' : '#ff4da6');
-    this.bx = 0; this.bz = 0; this.bvx = 0; this.bvz = 0;
-    this.resetT = 1.4;
-    this.widenT = [0, 0];
-    this.ctx.players.forEach((p) => {
-      p.z = (p.index % 2 === 0 ? -1 : 1) * this.Z * 0.28; p.vz = 0;
-      this.stunT[p.index] = 0; p.group.rotation.y = 0; p.setStatusIcon(null);
-    });
-  }
-
-  private kickoff() {
-    const dir = Math.random() < 0.5 ? 1 : -1;
-    this.bvx = dir * BALL_SPEED * 0.8; this.bvz = (Math.random() - 0.5) * BALL_SPEED * 0.6;
-    this.ctx.fx.banner('GO! ⚽', '#FFD23F'); SFX.gem();
+    core.events.length = 0;
   }
 
   // --- HUD --------------------------------------------------------------------
@@ -509,23 +380,24 @@ export class FoosballGame implements GameModule {
     this.widenBtn = ui.querySelector('#fbWiden')!;
     this.smashBtn.style.cssText += round + 'width:118px;height:118px;font-size:19px;color:#12142e;background:#FFD23F;';
     this.widenBtn.style.cssText += round + 'width:100px;height:100px;font-size:15px;color:#08320f;background:#3bd45a;';
-    this.smashBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); this.doSmash(0); });
-    this.widenBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); this.doWiden(0); });
+    this.smashBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); this.core.doSmash(0); });
+    this.widenBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); this.core.doWiden(0); });
     this.blueEl = ui.querySelector('#fbBlue .balls')!; this.redEl = ui.querySelector('#fbRed .balls')!;
   }
 
   private updateUI() {
     const balls = (n: number) => '⚽'.repeat(n) + '·'.repeat(Math.max(0, WIN_GOALS - n));
     // Runs every frame: the setters only touch the DOM when the value changes.
-    setText(this.blueEl, balls(this.score[0]));
-    setText(this.redEl, balls(this.score[1]));
+    setText(this.blueEl, balls(this.core.score[0]));
+    setText(this.redEl, balls(this.core.score[1]));
     if (this.smashBtn) {
-      const cd = this.smashCd[0];
+      const cd = this.core.smashCd[0];
+      this.smashBtn.classList.toggle('go', this.core.canSmash(0));
       setCss(this.smashBtn, 'opacity', cd > 0 ? '0.5' : '1');
       setHTML(this.smashBtn, cd > 0 ? `⚡<br>${Math.ceil(cd)}s` : `⚡<br>${tr('SMASH')}`);
     }
     if (this.widenBtn) {
-      const cd = this.widenCd[0];
+      const cd = this.core.widenCd[0];
       setCss(this.widenBtn, 'opacity', cd > 0 ? '0.5' : '1');
       setHTML(this.widenBtn, cd > 0 ? `🥅<br>${Math.ceil(cd)}s` : `🥅<br>${tr('WIDEN')}`);
     }
@@ -533,11 +405,11 @@ export class FoosballGame implements GameModule {
 
   private doFinish(winTeam: number, sub: string) {
     if (this.finished) return;
-    this.finished = true;
+    this.finished = true; this.core.finished = true;
     document.getElementById('fbUI')?.remove();
     this.ctx.scene.remove(this.ball);
     const ctx = this.ctx;
-    ctx.players.forEach((p) => { (p as any)._res = this.teamOf(p) === winTeam ? `🏆 ${this.score[winTeam]}–${this.score[1 - winTeam]}` : `${this.score[this.teamOf(p)]} goals`; });
+    ctx.players.forEach((p) => { (p as any)._res = this.teamOf(p) === winTeam ? `🏆 ${this.core.score[winTeam]}–${this.core.score[1 - winTeam]}` : `${this.core.score[this.teamOf(p)]} goals`; });
     if (winTeam === 0) { this.ctx.fx.banner('🔵 BLUE WINS!', '#4DC3FF'); } else { this.ctx.fx.banner('🔴 RED WINS!', '#ff4da6'); }
     ctx.finish(rankBy(ctx, (p) => this.teamOf(p) === winTeam ? 1e6 : 0), sub);
   }
