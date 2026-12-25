@@ -193,10 +193,10 @@ export const HOWTO: Record<string, HowTo> = {
   },
   'wild-4': {
     type: '2 v 2',
-    move: 'Drag up and down to slide. Tap SMASH when the ball is near you.',
+    move: 'Drag up and down to slide. Tap SMASH when the ball is inside your yellow ring.',
     keys: '↑ ↓ or W S = slide · Space = SMASH · E = WIDEN',
     goal: 'You are BLUE, on the left. Shoot the ball into the RED goal on the right.',
-    win: 'First team to 3 goals wins. If time runs out, the team with more goals wins.',
+    win: 'First team to 3 goals wins. If time runs out, more goals wins. A draw is a coin toss.',
     tip: 'Tap WIDEN to make the red goal bigger for a moment. Then SMASH!',
     rule: 'BLUE team · first to 3 goals',
   },
