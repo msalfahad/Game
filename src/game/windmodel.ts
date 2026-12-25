@@ -144,18 +144,6 @@ export function windAt(gusts: readonly Gust[], t: number, out: WindState): WindS
   return out;
 }
 
-/**
- * How far a hero standing at (x, z) can be carried along `angle` before it
- * leaves a square island of half-size `half` (the fall line is one unit past
- * the edge). Bots use it to judge whether a spot is safe for the next gust.
- */
-export function windRunway(x: number, z: number, angle: number, half: number): number {
-  const dx = Math.cos(angle), dz = Math.sin(angle), lim = half + 1;
-  const tx = Math.abs(dx) < 1e-6 ? Infinity : ((dx > 0 ? lim : -lim) - x) / dx;
-  const tz = Math.abs(dz) < 1e-6 ? Infinity : ((dz > 0 ? lim : -lim) - z) / dz;
-  return Math.max(0, Math.min(tx, tz));
-}
-
 // --- bots ---------------------------------------------------------------------
 // A bot plays the gauntlet the way a person does: when the arrow swings to the
 // next gust it takes a moment to notice, picks a spot on the side the wind
