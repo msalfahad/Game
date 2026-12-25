@@ -137,7 +137,7 @@ try {
       page.on('dialog', (d) => { dialogs++; d.dismiss(); });
       await page.goto(`${stat.base}?debug=1&server=${encodeURIComponent(silent.url)}`, { waitUntil: 'load' });
       await page.waitForTimeout(800);
-      const title = await page.evaluate(() => [...document.querySelectorAll('#scrTitle > button, #scrTitle #titleChips button')].filter((b) => b.getClientRects().length).map((b) => b.id || b.dataset.go));
+      const title = await page.evaluate(() => [...document.querySelectorAll('#scrTitle > button, #scrTitle #titleChips button')].filter((b) => b.getClientRects().length && b.id !== 'serverWarn').map((b) => b.id || b.dataset.go)); // (this page was opened with ?server=, so the "another game server" warning is up)
       c.ok(title.join() === 'playBtn,scrChar,onlineBtn,dailyBtn,boardBtn,tuneBtn,settingsBtn,langBtn', 'title: PLAY, PICK A GAME, PLAY WITH FRIENDS, daily, leaderboard, (debug: tuning,) settings, language — in that order', title.join());
       c.ok(await page.evaluate(() => !document.getElementById('quickBtn') && !document.querySelector('#scrTitle #tvBtn') && !document.getElementById('btnQuickPlay')), 'the separate QUICK PLAY / PLAY ONLINE / TV buttons are gone from the title');
       c.ok(/PLAY$/.test(await txt(page, '#playBtn')) && /PLAY WITH FRIENDS/.test(await txt(page, '#onlineBtn')), 'the two play buttons say PLAY and PLAY WITH FRIENDS', `${await txt(page, '#playBtn')} | ${await txt(page, '#onlineBtn')}`);
