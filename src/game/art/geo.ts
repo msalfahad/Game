@@ -133,8 +133,8 @@ export function bakeStatic(parent: THREE.Object3D, props: THREE.Object3D[]): THR
 }
 
 /**
- * Recompute smooth vertex normals of an indexed mesh in place, allocating
- * nothing. Same result as `geometry.computeVertexNormals()` (area-weighted face
+ * Recompute smooth vertex normals of an indexed mesh in place, on the raw
+ * arrays. Same result as `geometry.computeVertexNormals()` (area-weighted face
  * normals), but that one boxes every component it reads: on the animated river
  * it produced about 200 KB of garbage per call.
  */
@@ -153,8 +153,9 @@ export function refreshNormals(geo: Geo) {
     n[c] += nx; n[c + 1] += ny; n[c + 2] += nz;
   }
   for (let i = 0; i < n.length; i += 3) {
-    const l = Math.hypot(n[i], n[i + 1], n[i + 2]) || 1;
-    n[i] /= l; n[i + 1] /= l; n[i + 2] /= l;
+    const x = n[i], y = n[i + 1], z = n[i + 2];
+    const l = Math.sqrt(x * x + y * y + z * z) || 1; // (Math.hypot with 3 arguments allocates)
+    n[i] = x / l; n[i + 1] = y / l; n[i + 2] = z / l;
   }
   norA.needsUpdate = true;
 }
