@@ -190,16 +190,7 @@ export function gemGeo(r: number, hex: number): Geo {
   ], 7));
 }
 
-/** Power-up core: a faceted star-burst the colour of its effect. */
-export function powerupGeo(r: number, hex: number): Geo {
-  return cached(`pwr-${r}-${hex}`, () => {
-    const parts: Geo[] = [paint(new THREE.OctahedronGeometry(r * 0.78, 0), tone(hex, 0.25), { glow: 0.6 })];
-    // Six short spikes: reads as a spark / star from any angle.
-    const dirs: [number, number, number][] = [[0, 0, 0], [Math.PI, 0, 0], [Math.PI / 2, 0, 0], [-Math.PI / 2, 0, 0], [0, 0, Math.PI / 2], [0, 0, -Math.PI / 2]];
-    for (const [rx, ry, rz] of dirs) parts.push(place(place(cone(r * 0.34, r * 0.7, 4, hex, { glow: 0.5 }), 0, r * 0.45, 0), 0, 0, 0, rx, ry, rz));
-    return merge(parts);
-  });
-}
+// Power-ups (speed, shield, giant, magnet, heal …) are in pickups.ts: one shape and icon per kind.
 
 // --- projectiles ---------------------------------------------------------------
 /** Cartoon bomb: black shell with a highlight, collar, fuse and a lit spark. */
