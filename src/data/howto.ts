@@ -226,7 +226,7 @@ export const HOWTO: Record<string, HowTo> = {
     keys: K_RUN,
     goal: 'A strong wind pushes everyone. Do not get blown off the island.',
     win: W_LIVES,
-    tip: 'Push against the wind and stay near the middle. The wind slowly turns.',
+    tip: 'The arrow on the floor shows where the wind blows. Before a gust, run to the side the wind comes FROM, then push against it.',
     rule: 'Fight the wind · don\'t fall off',
   },
   'sky-4': {
