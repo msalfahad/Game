@@ -87,3 +87,20 @@ leader session; the shared rules are in `WORKER-RULES.md` beside this file.
   Still needs a decision: reduce the art or accept and re-baseline.
 - Not run: `scripts/tv-browser-test.mjs`, `scripts/reconnect-browser-test.mjs`,
   load tests.
+
+## Added after the pause: The Great Escape (`dune-3`)
+
+Owner on the live build: "all players are too slow, slow motion" and "flooring
+are so not clear". On the leader branch (not live):
+
+- Everyone runs 30 % faster (`PACE` in `src/game/games/chase.ts`), on paved
+  stone instead of loose sand (full grip, no sand wobble). A bot guard runs at
+  93 % of guard speed so matches do not get shorter.
+- Pale stone floor with a tinted middle room, teal walls, dark rocks: the
+  walls, floor, rocks and desert were all the same orange.
+- `scripts/qa/chase-balance.mjs`, 12 matches each. Before: player guard caught
+  all three in 3 of 4 (32 s); with a bot guard, all caught in 7 of 8 (30 s).
+  After: player guard 2 of 2 (27 s); bot guard 9 of 10 (31 s).
+- Open: the script's runner (runs straight away from the guard) never escapes,
+  before or after. A bot guard may be too strong against a human runner; needs
+  a smarter runner script, or the owner's own impression, to judge.

@@ -4,6 +4,7 @@ import type { Player } from '../player';
 import { HITBOX_RADIUS } from '../player';
 import { setupRoster, localMove, botMove, tickRoster, rankBy, botStick } from '../freeroam';
 import { matchTime } from '../../core/tuning';
+import type { SurfaceKind } from '../../data/surfaces';
 import { SFX } from '../../core/audio';
 import { markDead, setScore, setObjective } from '../../ui/hud';
 
@@ -23,6 +24,11 @@ interface Box { x: number; z: number; kind: 'shoes' | 'freeze' | 'sling'; group:
 interface Bolt { x: number; z: number; vx: number; vz: number; group: THREE.Group; life: number; target: Player; }
 interface NavNode { x: number; z: number; }
 
+// Everybody's pace, guard and runners alike (their ratios are unchanged). At
+// 1.0 the yard took four seconds to cross and the chase read as slow motion.
+// The yard is paved stone, not loose sand: full grip and no sand wobble.
+const PACE = 1.3;
+const YARD: SurfaceKind = 'metal';
 const GUARD_SPEED = 1.3; // guard's flat speed advantage — reels runners in
 // The guard sprints to close a big gap (more than 20 / 12 units to the nearest
 // runner), then eases off for the tag.
@@ -33,6 +39,10 @@ const GUARD_SPRINT_MID = 1.15;
 // runner's pace — and tagged all three bots in 6-9 s. A player guard also gets
 // no automatic sprint: closing the gap is the player's job.
 const GUARD_YOU = 0.67;
+// A bot guard's share of guard speed. At the faster PACE its lead over the
+// runners (in units per second) grew with everything else while the head
+// starts stayed the same length, and it caught all three 5 s sooner.
+const GUARD_BOT = 0.93;
 // Head start after GO, and the pause after each tag, before the guard can tag (s).
 const START_GRACE = 3.5;
 const TAG_GRACE = 2.5;
@@ -160,8 +170,11 @@ export class ChaseGame implements GameModule {
     const gap = 5.5; // half-width of each entrance
     const thick = 1.5; // wall half-thickness
     const height = 4.4;
-    const wallMat = new THREE.MeshStandardMaterial({ color: 0xcaa25c, roughness: 1, flatShading: true, emissive: 0x2a1c0a });
-    const capMat = new THREE.MeshStandardMaterial({ color: 0xab8148, roughness: 1, flatShading: true });
+    // Walls in glazed teal, top included (the camera looks straight down on them): they used to be the same sandstone
+    // orange as the floor, the rocks and the desert, and nobody could tell a
+    // wall from the ground.
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0x14656b, roughness: 0.85, flatShading: true, emissive: 0x041c1e });
+    const capMat = new THREE.MeshStandardMaterial({ color: 0x23a3a6, roughness: 0.8, flatShading: true, emissive: 0x06292b });
     const wall = (cx: number, cz: number, hw: number, hd: number) => {
       const m = new THREE.Mesh(new THREE.BoxGeometry(hw * 2, height, hd * 2), wallMat);
       m.position.set(cx, height / 2, cz); m.castShadow = true; m.receiveShadow = true;
@@ -186,14 +199,50 @@ export class ChaseGame implements GameModule {
       [8, 8, 1.9], [-8, -8, 1.9], [9, -7, 1.8], [-7, 9, 1.8],
     ];
     for (const [x, z, s] of rocks) { this.ctx.scene.add(this.makeRock(x, z, s)); this.crates.push({ x, z, hw: s, hd: s }); }
+    this.buildYardFloor();
     this.buildDesert();
+  }
+
+  /** The yard's own floor: calm pale paving with a tinted middle room and a
+   *  dark edge line, in place of the busy orange brick that hid the walls. */
+  private buildYardFloor() {
+    const H = this.ctx.halfSize, S = 1024, N = 12, px = S / N;
+    const c = document.createElement('canvas');
+    c.width = c.height = S;
+    const g = c.getContext('2d')!;
+    for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+      g.fillStyle = (i + j) % 2 ? '#E4DDCE' : '#D8D0BE';
+      g.fillRect(i * px, j * px, px + 1, px + 1);
+    }
+    // The middle room (inside the four walls) is tinted, so the layout reads at a glance.
+    const a = ((1 - this.inner / H) / 2) * S;
+    g.fillStyle = 'rgba(70, 120, 190, .2)';
+    g.fillRect(a, a, S - 2 * a, S - 2 * a);
+    g.strokeStyle = 'rgba(90, 80, 70, .28)';
+    g.lineWidth = 3;
+    for (let i = 1; i < N; i++) {
+      g.beginPath(); g.moveTo(i * px, 0); g.lineTo(i * px, S); g.stroke();
+      g.beginPath(); g.moveTo(0, i * px); g.lineTo(S, i * px); g.stroke();
+    }
+    g.strokeStyle = '#17696D';
+    g.lineWidth = 18;
+    g.strokeRect(9, 9, S - 18, S - 18);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(H * 2, H * 2), new THREE.MeshStandardMaterial({ map: tex, roughness: 1 }));
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = 0.03;
+    floor.receiveShadow = true;
+    this.ctx.scene.add(floor);
+    this.ctx.world.floorMesh.visible = false;
   }
 
   private makeRock(x: number, z: number, s: number): THREE.Group {
     const g = new THREE.Group();
     const rock = new THREE.Mesh(
       new THREE.DodecahedronGeometry(s * 1.15, 0),
-      new THREE.MeshStandardMaterial({ color: 0xb08050, roughness: 1, flatShading: true, emissive: 0x241206 }),
+      new THREE.MeshStandardMaterial({ color: 0x6d4a3a, roughness: 1, flatShading: true, emissive: 0x160c08 }),
     );
     rock.position.y = s * 0.7;
     rock.scale.y = 0.9;
@@ -354,14 +403,14 @@ export class ChaseGame implements GameModule {
         for (const q of prey) d = Math.min(d, Math.hypot(q.x - p.x, q.z - p.z));
         if (!p.you) boost = d > 20 ? GUARD_SPRINT_FAR : d > 12 ? GUARD_SPRINT_MID : 1;
       }
-      return GUARD_SPEED * (p.you ? GUARD_YOU : 1) * boost * (this.guardSlowT > 0 ? 0.5 : 1);
+      return PACE * GUARD_SPEED * (p.you ? GUARD_YOU : GUARD_BOT) * boost * (this.guardSlowT > 0 ? 0.5 : 1);
     }
-    return p.shoesT > 0 ? SHOES_SPEED : 1;
+    return PACE * (p.shoesT > 0 ? SHOES_SPEED : 1);
   }
 
   private moveLocal(p: Player, dt: number) {
     if (p.freezeT > 0) return;
-    localMove(this.ctx, dt, { noClamp: true, speedMul: this.speedMul(p) });
+    localMove(this.ctx, dt, { noClamp: true, speedMul: this.speedMul(p), surfaceOverride: YARD });
   }
 
   // --- guard bot: hunts the nearest escaper through the maze ------------------
@@ -398,7 +447,7 @@ export class ChaseGame implements GameModule {
     // Bots walk faster since round 1 (botStick); the guard keeps its old pace
     // so the escape is not harder than before — only the bot runners sped up.
     const pace = Math.min(1, this.ctx.diff.cap / botStick(this.ctx));
-    botMove(this.ctx, p, p.tx, p.tz, dt, { noClamp: true, speedMul: this.speedMul(p) * pace });
+    botMove(this.ctx, p, p.tx, p.tz, dt, { noClamp: true, speedMul: this.speedMul(p) * pace, surfaceOverride: YARD });
   }
 
   private moveBotEscaper(p: Player, dt: number) {
@@ -448,7 +497,7 @@ export class ChaseGame implements GameModule {
     // 65-82 %, slower than even a bot guard, so each was run down in seconds.
     const stick = botStick(this.ctx);
     const pace = Math.min(1, RUNNER_PACE + this.ctx.diff.cap * RUNNER_PACE_CAP) * (stick > 0.9 ? 1 : 1.15) / stick;
-    botMove(this.ctx, p, p.tx, p.tz, dt, { noClamp: true, speedMul: this.speedMul(p) * pace });
+    botMove(this.ctx, p, p.tx, p.tz, dt, { noClamp: true, speedMul: this.speedMul(p) * pace, surfaceOverride: YARD });
   }
 
   /** Choose an outer-corridor hideout (nav nodes 5–12) for an escaper to run
