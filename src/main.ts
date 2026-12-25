@@ -4,6 +4,7 @@ import { SFX } from './core/audio';
 import { loadTuning } from './core/tuning';
 import { Match } from './game/match';
 import { buildScreens, show, hideScreens, showResults } from './ui/screens';
+import { retryBrokenImages } from './ui/imgretry';
 import { buildOnlineScreens, enterOnline, leaveOnline, offerInviteJoin, showLeaderboard, startPlay, quitOnline } from './ui/online';
 import { OfflineParty } from './game/party';
 import { setupInstall } from './ui/install';
@@ -77,6 +78,7 @@ const connectTv = (explain: boolean) => {
   else startTv(onlineHooks, true);
 };
 
+retryBrokenImages(); // before any picture is put on the page
 buildScreens({
   onPlay: () => startPlay(),
   onTv: connectTv,

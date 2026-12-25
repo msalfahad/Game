@@ -37,13 +37,13 @@ const browser = await launch();
 }
 
 // ---- no 404 for per-game backgrounds; the family background still loads
-for (const id of ['frost-1', 'frost-4', 'mech-2', 'dune-4']) {
+for (const id of ['frost-1', 'frost-2', 'frost-4', 'mech-2', 'dune-4']) {
   const { ctx, page, log } = await newPage(browser, {});
   await gotoTitle(page, '?debug=1'); await startGame(page, id);
   await page.waitForFunction(() => window.__ba.engine.scene.background?.isTexture, null, { timeout: 8000 }).catch(() => {});
   await turbo(page, 2000);
   const bg = await page.evaluate(() => { const b = window.__ba.engine.scene.background; return b?.isTexture ? String(b.image?.currentSrc || b.image?.src || '').split('/').pop() : 'flat colour'; });
-  const expected = { 'frost-1': 'frost-bg.webp', 'frost-4': 'frost-4-bg.webp', 'mech-2': 'mech-bg.webp', 'dune-4': 'dune-4-bg.webp' }[id];
+  const expected = { 'frost-1': 'frost-1-bg.webp', 'frost-2': 'frost-bg.webp', 'frost-4': 'frost-4-bg.webp', 'mech-2': 'mech-bg.webp', 'dune-4': 'dune-4-bg.webp' }[id];
   c.ok(bg === expected, `${id}: background picture = ${expected}`, bg);
   c.ok(log.bad.length === 0 && log.failed.length === 0 && log.console.length === 0, `${id}: no 404 / console errors`, [...log.bad, ...log.failed, ...log.console]);
   await ctx.close();

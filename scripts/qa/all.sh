@@ -9,7 +9,7 @@
 cd "$(dirname "$0")/../.." || exit 2
 export QA_OUT="${QA_OUT:-${TMPDIR:-/tmp}/bash-arena-qa}"
 mkdir -p "$QA_OUT"
-flows=(unused flow-back flow-storage flow-input flow-online flow-party flow-misc flow-sw flow-phone layout fit sideways)
+flows=(unused flow-back flow-storage flow-input flow-online flow-party flow-misc flow-sw flow-phone flow-img layout fit sideways)
 case "${1:-full}" in
   quick)  steps=("${flows[@]}") ;;
   perf)   steps=(games) ;;
