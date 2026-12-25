@@ -187,8 +187,8 @@ function problems(opts) {
         const wf = (b.x1 - b.x0) / (f.x1 - f.x0), hf = (b.y1 - b.y0) / (f.y1 - f.y0);
         if (b.x0 < f.x0 - 2 || b.x1 > f.x1 + 2) out.push(`BOARD WIDER THAN THE FREE AREA ${r(b.x0)}..${r(b.x1)} in ${r(f.x0)}..${r(f.x1)}`);
         if (b.y0 < f.y0 - 2) out.push(`BOARD UNDER THE HUD top ${r(b.y0)} < ${r(f.y0)}`);
-        // (a board that backs off for the buttons keeps at least 1 / 1.14 of its size)
-        if (wf < 0.82 && hf < 0.82) out.push(`BOARD SMALL: ${Math.round(wf * 100)}% of the free width, ${Math.round(hf * 100)}% of the free height`);
+        // (backing off 12 % for the buttons costs the near edge up to a fifth of its size)
+        if (wf < 0.7 && hf < 0.7) out.push(`BOARD SMALL: ${Math.round(wf * 100)}% of the free width, ${Math.round(hf * 100)}% of the free height`);
       }
     }
     return [...new Set(out)];
