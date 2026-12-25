@@ -1,4 +1,5 @@
 import type { InputMsg } from './protocol.js';
+import { recordTick } from './metrics.js';
 
 // Server hardening helpers. Nothing a client sends may crash the process or
 // corrupt a match, so every payload is checked here before it reaches a sim:
@@ -70,7 +71,9 @@ export function guardedInterval(step: () => void, onCrash: () => void, ms: numbe
   return setInterval(() => {
     if (crashed) return;
     try {
+      const t0 = performance.now();
       step();
+      recordTick(performance.now() - t0); // tick time for /health and the load tests
     } catch (e) {
       crashed = true;
       console.error('[sim] tick threw — ending this match only:', e);

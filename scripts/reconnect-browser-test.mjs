@@ -101,7 +101,11 @@ try {
   await shot(a.p, 'after-refresh');
 
   // --- 1d. leaving on purpose gives the seat up: a refresh then stays on the title --
-  await a.p.click('#quit');
+  await a.p.click('#quit'); // asks "LEAVE?" first…
+  await a.p.waitForTimeout(300);
+  // …the second tap quits. force: the LEAVE? button pulses, and a plain click would wait
+  // for it to hold still, which is when its 3 s window has already closed.
+  await a.p.click('#quit', { force: true });
   check('quit: back on the online home', await waitVis(a.p, 'scrOnlineHome', 10000));
   await a.p.reload({ waitUntil: 'load' });
   await sleep(2500);

@@ -1,5 +1,6 @@
-node_modules
-server/node_modules
+# Everything the image build does not need. Keeps `docker build` fast and
+# guarantees that nothing built on the developer's machine leaks into the image.
+**/node_modules
 dist
 server/dist
 server-data
@@ -7,4 +8,10 @@ server/server-data
 assets-staging
 models-src
 .git
+.github
+.claude
+docs
+scripts/qa
+scripts/load
 *.log
+*.md

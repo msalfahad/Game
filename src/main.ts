@@ -109,16 +109,19 @@ document.getElementById('boardBtn')!.addEventListener('click', () => showLeaderb
 // so it asks first: one tap turns it into "LEAVE?" for 3 s, a second tap leaves.
 const quitBtn = document.getElementById('quit')!;
 let quitAsk = 0;
+let quitAsking = false; // its own flag: a timer id is not guaranteed to be truthy
 const quitReset = () => {
   clearTimeout(quitAsk);
   quitAsk = 0;
+  quitAsking = false;
   quitBtn.classList.remove('ask');
   quitBtn.textContent = '✕';
 };
 quitBtn.addEventListener('pointerdown', (e) => {
   e.stopPropagation();
   if (!inMatch) return;
-  if (!quitAsk) {
+  if (!quitAsking) {
+    quitAsking = true;
     quitBtn.classList.add('ask');
     quitBtn.textContent = t('LEAVE?') + ' ✕';
     quitAsk = window.setTimeout(quitReset, 3000);

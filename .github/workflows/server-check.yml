@@ -1,0 +1,83 @@
+# Builds the game server and runs a real socket smoke test on every push:
+# routes, the allowed-sites check, sign-in over WebSocket and polling, a
+# quick-play match with ~30 snapshots a second, a graceful stop, and scores
+# surviving a restart. A red cross on this workflow means "do not deploy this
+# server".
+#
+# This is its own workflow on purpose: it never delays or blocks the GitHub
+# Pages deploy (deploy.yml), which keeps publishing the website on its own.
+#
+# To make Render wait for this check before it deploys the server:
+# Render dashboard -> the service -> Settings -> Build & Deploy -> Auto-Deploy
+# -> "After CI Checks Pass".
+
+name: Server check
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            server/package-lock.json
+      # The test clients use socket.io-client from the root package.
+      - name: Install test client dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Install and build the server
+        working-directory: server
+        run: npm ci --no-audit --no-fund && npm run build
+      - name: Socket smoke test
+        run: node scripts/load/smoke.mjs
+      # Full server, silent phone, a bug that throws once, a bug that keeps throwing.
+      - name: Limits and crash policy test
+        run: node scripts/load/ops-test.mjs
+      # Scores survive a host without a disk (online backup), tested against a local stand-in store.
+      - name: Account backup test
+        run: node scripts/load/backup-test.mjs
+
+  # The same image a Gulf VM runs (docs/GULF-SERVER.md): build it, start it,
+  # and run the read-only half of the smoke test against the container.
+  docker-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Build the image
+        run: docker build --build-arg GIT_SHA=${GITHUB_SHA::7} -t bash-arena .
+      - name: Start it
+        run: |
+          docker run -d --name game -p 3001:3001 bash-arena
+          for i in $(seq 1 30); do curl -fsS http://localhost:3001/healthz && break; sleep 1; done
+      - name: Smoke test against the container
+        run: |
+          npm ci --no-audit --no-fund
+          node scripts/load/smoke.mjs http://localhost:3001
+      - name: It stops cleanly
+        run: |
+          docker stop -t 10 game
+          test "$(docker inspect -f '{{.State.ExitCode}}' game)" = "0"
+      - name: Container log
+        if: always()
+        run: docker logs game || true

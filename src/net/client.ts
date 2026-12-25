@@ -5,6 +5,10 @@ import type {
   RoomUpdateMsg, SeriesEndMsg, SeriesNextMsg, StateMsg, TvClosedMsg, TvJoinAck, WelcomeMsg,
 } from './protocol';
 import { store } from '../core/storage';
+import {
+  BLOCKED_AFTER_MS, CONNECT_DEADLINE_MS, ConnectError, blockedError, connectStatus, noAnswerError,
+  probeUntilAwake, refusalError, type ConnectStatus,
+} from './wake';
 
 // Connection manager: resolves the server URL, signs in with the stored
 // device token (creating the account on first run), and exposes the lobby +
@@ -145,6 +149,9 @@ export class Net {
   me: WelcomeMsg | null = null;
   /** Set while a connect attempt is pending; call to abandon it. */
   cancelConnect: (() => void) | null = null;
+  /** When the server last announced a restart (0 = never): a drop right after it is an update, not a bad link. */
+  serverRestartAt = 0;
+  private keepAwake: ReturnType<typeof setInterval> | null = null;
   cb: NetCallbacks = {};
   /** False between a drop and the next completed sign-in. */
   private signedIn = false;
@@ -216,36 +223,87 @@ export class Net {
 
   /**
    * Connect + sign in. Resolves once the account handshake completes.
-   * Free-tier hosts (Render) sleep when idle and take up to ~1 min to wake,
-   * so we retry connect errors until an overall 75s deadline.
+   *
+   * Free-tier hosts (Render) sleep when idle and take up to ~1 min to wake, so
+   * this keeps trying until CONNECT_DEADLINE_MS and reports what is going on
+   * through `onStatus` twice a second ("connecting" → "waking the server, 23 s
+   * so far" → "signing in"). It never hangs silently: it ends with the welcome
+   * message or with a ConnectError that says why (see wake.ts).
    */
-  connect(serverUrl: string, name: string, opts: { tv?: boolean } = {}): Promise<WelcomeMsg> {
+  connect(serverUrl: string, name: string, opts: { tv?: boolean; onStatus?: (s: ConnectStatus) => void } = {}): Promise<WelcomeMsg> {
     return new Promise((resolve, reject) => {
       const tv = !!opts.tv;
       if (this.socket) this.close(); // never leave an older connection half-alive behind this one
       const socket = io(serverUrl, {
         transports: ['websocket', 'polling'],
+        // A network that blocks WebSockets falls back to plain HTTP polling.
+        tryAllTransports: true,
         timeout: 10000,
-        // Keep re-connecting, quickly at first: a phone that was locked for a few
-        // seconds should be back in its seat within a second or two. The online
-        // UI decides when to give up; a TV never does.
+        // While the first connection is being made socket.io must not give up
+        // by itself (8 quick failures used to end the retries after ~35 s while
+        // the screen kept counting to 75): the deadline below decides.
         reconnectionAttempts: Infinity,
-        reconnectionDelay: 400,
-        reconnectionDelayMax: 1500,
-        randomizationFactor: 0.3,
+        reconnectionDelay: 1000,
+        reconnectionDelayMax: 5000,
       });
       this.socket = socket;
       let first = true;
-      const fail = (why: string) => {
-        if (this.socket === socket) this.close();
-        else socket.close();
-        reject(new Error(why));
+      if (this.keepAwake) clearInterval(this.keepAwake);
+      // A free host puts the server to sleep after 15 minutes without a web
+      // request, and messages on an open socket may not count as one. While
+      // this phone is signed in, ask /healthz every 4 minutes so a party is
+      // never switched off in the middle of a series.
+      const stayAwake = setInterval(() => {
+        if (this.socket !== socket) { clearInterval(stayAwake); return; } // this connection was dropped
+        if (socket.connected) fetch(`${serverUrl.replace(/\/$/, '')}/healthz`, { cache: 'no-store' }).catch(() => { /* next time */ });
+      }, 4 * 60 * 1000);
+      this.keepAwake = stayAwake;
+      const t0 = Date.now();
+      const probe = new AbortController();
+      let settled = false; // the first attempt has ended (signed in or failed)
+      let awake = false, awakeAt = 0, signingIn = false;
+      const settle = () => {
+        settled = true;
+        clearInterval(ticker);
+        probe.abort();
+        this.cancelConnect = null;
+      };
+      const fail = (err: ConnectError) => {
+        if (settled) return;
+        settle();
+        clearInterval(stayAwake);
+        socket.close();
+        if (this.socket === socket) this.socket = null;
+        reject(err);
       };
       // Lets the UI abandon a connect attempt (dead/sleeping server) without
       // waiting out the full deadline.
-      this.cancelConnect = () => fail('cancelled');
-      const timer = setTimeout(() => fail('Could not reach the server.'), 75000);
+      this.cancelConnect = () => fail(new ConnectError('cancelled', 'cancelled'));
+      const ticker = setInterval(() => {
+        const elapsed = Date.now() - t0;
+        if (elapsed > CONNECT_DEADLINE_MS) { fail(awake ? blockedError() : noAnswerError()); return; }
+        if (awake && !signingIn && Date.now() - awakeAt > BLOCKED_AFTER_MS) { fail(blockedError()); return; }
+        opts.onStatus?.(connectStatus(elapsed, awake, signingIn));
+      }, 500);
+      opts.onStatus?.(connectStatus(0, false, false));
+      // Ask "are you up?" alongside the socket: it tells waking from connecting,
+      // and the moment it answers the socket retries at once instead of
+      // sitting out its back-off delay.
+      void probeUntilAwake(serverUrl, probe.signal).then((up) => {
+        if (!up || settled) return;
+        awake = true;
+        awakeAt = Date.now();
+        if (!socket.connected) { socket.disconnect(); socket.connect(); }
+      });
+      socket.on('connect_error', (e: Error) => {
+        // `active` = socket.io is retrying by itself (the server was not reached).
+        if (settled || socket.active) return;
+        // Otherwise the server answered and said no (server/src/lifecycle.ts).
+        if (e.message === 'server_restarting') { setTimeout(() => { if (!settled) socket.connect(); }, 2000); return; }
+        fail(refusalError(e.message));
+      });
       socket.on('connect', () => {
+        signingIn = true;
         // A TV signs in as a viewer: no stored token is sent and nothing is saved,
         // so a laptop used both to play and as the TV keeps its player account.
         // A player who was in a series asks for the same seat back (see markLive).
@@ -255,8 +313,15 @@ export class Net {
           : { token: store.get(key) ?? undefined, name, sid: tabSid(), resume: isMarkedLive() || undefined };
         socket.emit('hello', hello, (w: WelcomeMsg) => {
           if (socket !== this.socket) return;
-          clearTimeout(timer);
-          this.cancelConnect = null;
+          if (!settled) {
+            settle();
+            // From here on a lost connection is retried quickly and for as long
+            // as it takes: a phone that was locked for a few seconds should be
+            // back in its seat within a second or two. The online UI decides
+            // when to give up; a TV never does.
+            socket.io.reconnectionDelay(400);
+            socket.io.reconnectionDelayMax(1500);
+          }
           this.me = w;
           this.signedIn = true;
           if (!tv) {
@@ -270,6 +335,8 @@ export class Net {
           this.cb.onReady?.(w, again);
         });
       });
+      // The server is about to restart (an update): the drop that follows is not a bad link.
+      socket.on('server:shutdown', () => { this.serverRestartAt = Date.now(); });
       socket.on('queue:update', (m: QueueUpdateMsg) => this.cb.onQueue?.(m));
       socket.on('room:update', (m: RoomUpdateMsg) => this.cb.onRoom?.(m));
       socket.on('match:start', (m: MatchStartMsg) => this.cb.onMatchStart?.(m));

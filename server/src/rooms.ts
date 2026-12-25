@@ -952,4 +952,17 @@ export class Lobby {
       }
     }
   }
+
+  /** Head-counts for /health and the periodic log line (server/src/health.ts). */
+  stats() {
+    let players = 0, screens = 0;
+    const series = new Set<SeriesState>();
+    for (const s of this.sessions.values()) {
+      if (s.spectator) screens++; else players++;
+      if (s.series && s.series.phase !== 'ended') series.add(s.series);
+    }
+    let games = 0;
+    for (const st of series) if (st.sim) games++;
+    return { players, screens, rooms: this.rooms.size, queue: this.queue.length, series: series.size, games };
+  }
 }
