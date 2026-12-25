@@ -22,6 +22,12 @@ export interface FrameOpts {
   halfW?: number;
   /** Where the middle of the board sits in the free band: 0.5 = centre, more = lower. */
   anchor?: number;
+  /**
+   * A course the camera travels along (the climb): its width is fitted where
+   * the camera looks, not at the near end of the box, and the view stays
+   * flatter so the way ahead is visible and the climber is not seen from above.
+   */
+  track?: boolean;
 }
 
 /**
@@ -73,6 +79,8 @@ const PITCH_TALL = 58 * DEG;
  *  edge to edge of the screen and the far players are not tiny. */
 const FOV_WIDE = 56;
 const FOV_TALL = 34;
+/** Steepest view of a course the camera follows (the climb). */
+const PITCH_TRACK = 46 * DEG;
 /** The near-overhead view of the hide-and-seek games. */
 const PITCH_TOP = Math.atan2(3, 1.02);
 /** Free space kept at each side of the board, as a fraction of the free width / height. */
@@ -81,7 +89,7 @@ const MARGIN_Y = 0.02;
 /** Height of a hero with its name tag: the far players must fit under the HUD. */
 const HERO_TALL = 9.5;
 /** How much further away the camera may go to keep the board out from under the buttons. */
-const MAX_BACK_OFF = 1.14;
+const MAX_BACK_OFF = 1.12;
 
 interface Fit {
   halfW: number;
@@ -96,6 +104,8 @@ interface Fit {
   /** Centre of the box on the ground (z). */
   z: number;
   anchor: number;
+  /** Fit the width on the line across the middle of the box only. */
+  midWidth?: boolean;
 }
 
 export class IsoCamera {
@@ -211,13 +221,14 @@ export class IsoCamera {
         const depth = d - py * sp - pz * cp;
         if (depth < 1) { ok = false; return; }
         const X = (p[0] / depth) * k, Y = (-(py * cp - pz * sp) / depth) * k;
-        if (Math.abs(X) > x) x = Math.abs(X);
+        if (!o.midWidth && Math.abs(X) > x) x = Math.abs(X);
         if (Y < y0) y0 = Y;
         if (Y > y1) y1 = Y;
         if (outline) poly.push([X, Y]);
       };
       for (const p of floor) add(p, true);
       for (const p of heads) add(p, false);
+      if (o.midWidth) x = (o.halfW / (d + o.lookY * sp + lz * cp)) * k; // the point (halfW, 0, 0)
       return { x, y0, y1, ok, poly };
     };
     // Where things are on the glass, relative to the optical centre.
@@ -243,12 +254,12 @@ export class IsoCamera {
       return hi;
     };
     // Back off for the buttons, but only so far: a board that shrinks a lot
-    // to get out from under a wide button row is worse than a covered corner.
+    // to get out from under a wide button row is worse than a covered corner
+    // (it then also moves up as far as it can, see below).
     const distance = () => {
       const open = nearest(false);
       if (!blocks.length) return open;
-      const clr = nearest(true);
-      return clr <= open * MAX_BACK_OFF ? clr : open;
+      return Math.min(nearest(true), open * MAX_BACK_OFF);
     };
     let d = reach, b = shape(d);
     for (let pass = 0; pass < 3; pass++) {
@@ -270,9 +281,10 @@ export class IsoCamera {
     // or as near to it as the buttons allow, moving up.
     let sy = i.top + f.h * o.anchor - vh / 2 - (b.y0 + b.y1) / 2;
     const up = top - b.y0;
-    if (up < sy && !clear(b, sy) && clear(b, up)) {
+    if (up < sy && !clear(b, sy)) {
       let free = up, hit = sy;
-      for (let n = 0; n < 16; n++) { const m = (free + hit) / 2; if (clear(b, m)) free = m; else hit = m; }
+      // (if even the top position is not clear, that is where the buttons cover least)
+      if (clear(b, up)) for (let n = 0; n < 16; n++) { const m = (free + hit) / 2; if (clear(b, m)) free = m; else hit = m; }
       sy = free;
     }
     this.project(o.fov, cx, sy);
@@ -304,11 +316,11 @@ export class IsoCamera {
       const aspect = this.readViewport();
       const pad = typeof zoomSpec === 'function' ? zoomSpec(aspect < 1) : zoomSpec;
       const halfL = halfSize * pad, halfW = (opts.halfW ?? halfSize) * pad;
-      const pitch = this.pitchFor(halfW, halfL, PITCH_WIDE, PITCH_TALL);
+      const pitch = this.pitchFor(halfW, halfL, PITCH_WIDE, opts.track ? PITCH_TRACK : PITCH_TALL);
       const tall = this.tallness(halfW, halfL);
       this.fit({
         halfW, halfL, round: opts.shape === 'circle', tall: HERO_TALL, pitch,
-        fov: FOV_WIDE + (FOV_TALL - FOV_WIDE) * tall, lookY: -2, z: 0, anchor: opts.anchor ?? 0.5,
+        fov: FOV_WIDE + (FOV_TALL - FOV_WIDE) * tall, lookY: -2, z: 0, anchor: opts.anchor ?? 0.5, midWidth: opts.track,
       });
     };
     this.reframe();
@@ -395,7 +407,8 @@ export class IsoCamera {
     this.reframe = () => {
       this.readViewport();
       const pitch = this.pitchFor(halfW, halfL, 46 * DEG, PITCH_TALL);
-      this.fit({ halfW, halfL, round: false, tall: HERO_TALL, pitch, fov: 40, lookY: 2.2, z: 0, anchor: 0.5 });
+      // (the far edge of this box is the crowd behind the pitch, not players: little headroom needed)
+      this.fit({ halfW, halfL, round: false, tall: 3, pitch, fov: 40, lookY: 2.2, z: 0, anchor: 0.5 });
     };
     this.reframe();
   }

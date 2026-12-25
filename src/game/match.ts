@@ -185,7 +185,7 @@ export class Match {
     // steep near-overhead view so the whole yard reads at a glance.
     // The zoom is a function of orientation so rotating the phone mid-match re-frames correctly.
     if (game.mechanic === 'chase' || game.mechanic === 'maze' || game.mechanic === 'dodgeball') this.engine.camera.frameTopDown(halfSize);
-    else if (isClimb) this.engine.camera.frame(17, 1, { halfW: CLIMB_W * 1.12, anchor: 0.6 });
+    else if (isClimb) this.engine.camera.frame(17, 1, { halfW: CLIMB_W * 1.06, anchor: 0.6, track: true });
     else this.engine.camera.frame(halfSize, isGoal ? 1.2 : isIce ? 1.12 : game.mechanic === 'hotpotato' ? 1.05 : game.mechanic === 'kart' ? 1.05 : 1.0, { shape: game.shape });
 
     // Floor Is Lava is wall-to-wall glowing lava: tame the family bloom/exposure.
