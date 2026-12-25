@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import { makeCharInstance } from '../game/char3d';
 import { poseRig, type Rig, type AnimState } from '../game/charanim';
+import { poseDance, reducedMotion } from '../game/dance';
+import { DANCES } from '../data/dances';
 import { disposeTree } from '../core/gpu';
+import { DEBUG } from '../core/storage';
 
 // Live animated 3D heroes on the "Choose your hero" screen. One shared WebGL
 // renderer draws every hero into its own tile rectangle (scissor viewports),
@@ -18,6 +21,8 @@ interface Tile {
   rig: Rig | null;
   center: THREE.Vector3;
   size: THREE.Vector3;
+  /** Where the model stands when it is not dancing. */
+  home: THREE.Vector3;
   seed: number;
   ready: boolean;
   requested: boolean; // model download started
@@ -42,7 +47,11 @@ let holdsGpu = false;
 // The results podium borrows the same renderer and the same hero instances:
 // each podium "view" draws one hero tile into another element's rectangle
 // with its own pose. While a podium is up the hero-select tiles are not drawn.
-interface View { tile: Tile; el: HTMLElement; pose: AnimState; pad: number; shown: boolean }
+// A view with a `dance` plays that dance (from its first beat when the view is
+// mounted) instead of the pose; a dancer is drawn past the edges of its element
+// so a hop or a wide step is not cut off.
+export interface HeroView { key: string; el: HTMLElement; pose: AnimState; pad?: number; dance?: string; /** Test strips: freeze the dance at this second, seen from this angle. */ at?: number; turn?: number }
+interface View { tile: Tile; el: HTMLElement; pose: AnimState; pad: number; shown: boolean; dance: string; t0: number; at?: number; turn: number }
 let podium: View[] | null = null;
 
 function loadNextModel() {
@@ -63,6 +72,7 @@ function loadNextModel() {
       const bb = new THREE.Box3().setFromObject(inst.model);
       bb.getCenter(tile.center);
       bb.getSize(tile.size);
+      tile.home.copy(inst.model.position);
       tile.cam.position.set(tile.center.x, tile.center.y, tile.center.z + 10);
       tile.cam.lookAt(tile.center.x, tile.center.y, tile.center.z);
       tile.ready = true;
@@ -100,6 +110,7 @@ function buildCharSelect3d(entries: { key: string; imgEl: HTMLElement }[]) {
   renderer.setSize(innerWidth, innerHeight, false);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.setScissorTest(true);
+  renderer.autoClear = false; // the frame loop clears the canvas once, then every hero is drawn into its rectangle
   const canvas = renderer.domElement;
   // Above the menu screen (z-index 20) so the 3D shows on the tiles, but the
   // canvas is transparent + click-through + scissored to the tile rects, so the
@@ -127,18 +138,28 @@ function buildCharSelect3d(entries: { key: string; imgEl: HTMLElement }[]) {
     const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 100);
     const tile: Tile = {
       key: e.key, imgEl: e.imgEl, scene, cam, model: null, rig: null,
-      center: new THREE.Vector3(), size: new THREE.Vector3(1, 2, 1), seed: e.key.charCodeAt(0) * 0.7, ready: false, requested: false,
+      center: new THREE.Vector3(), size: new THREE.Vector3(1, 2, 1), home: new THREE.Vector3(), seed: e.key.charCodeAt(0) * 0.7, ready: false, requested: false,
     };
     return tile;
   });
 }
 
-/** Pose one hero and draw it into `el`'s on-screen rectangle. `pad` > 1 leaves headroom (raised arms). */
-function drawTile(tile: Tile, el: HTMLElement, pose: AnimState, t: number, pad: number) {
+// How far a dancer is drawn outside its element: sideways (each side) and upward, as a share of the element.
+const SPILL_X = 0.45, SPILL_UP = 0.4;
+
+/**
+ * Pose one hero and draw it into `el`'s on-screen rectangle. `pad` > 1 leaves
+ * headroom (raised arms). With `dance`, second `dt` of that dance is shown.
+ */
+function drawTile(tile: Tile, el: HTMLElement, pose: AnimState, t: number, pad: number, dance = '', dt = 0, turn = 0) {
   if (!renderer || !tile.model) return;
   const r = el.getBoundingClientRect();
   if (r.width < 2 || r.bottom < 0 || r.top > innerHeight) return;
-  if (tile.rig) poseRig(tile.rig, pose, 0, t + tile.seed);
+  const root = tile.rig && dance ? poseDance(tile.rig, dance, dt) : null;
+  if (tile.rig && !root) poseRig(tile.rig, pose, 0, t + tile.seed);
+  tile.model.position.copy(tile.home);
+  tile.model.rotation.y = (root ? root.yaw : 0) + turn;
+  if (root) { tile.model.position.x += root.x; tile.model.position.y += root.y; tile.model.position.z += root.z; }
   // Frame the model to the rectangle's current aspect (handles show/resize).
   const aspect = r.width / r.height;
   let hh = (tile.size.y / 2) * pad;
@@ -148,11 +169,14 @@ function drawTile(tile: Tile, el: HTMLElement, pose: AnimState, t: number, pad: 
   const cam = tile.cam;
   // Feet stay on the bottom edge when there is headroom above.
   const lift = (hh - (tile.size.y / 2) * 1.08);
-  cam.left = -hw; cam.right = hw; cam.top = hh + Math.max(0, lift); cam.bottom = -hh + Math.max(0, lift);
+  const sx = root ? SPILL_X : 0, sy = root ? SPILL_UP : 0;
+  cam.left = -hw * (1 + 2 * sx); cam.right = hw * (1 + 2 * sx);
+  cam.top = hh * (1 + 2 * sy) + Math.max(0, lift); cam.bottom = -hh + Math.max(0, lift);
   cam.updateProjectionMatrix();
-  const x = r.left, y = innerHeight - r.bottom, w = r.width, h = r.height;
+  const x = r.left - r.width * sx, y = innerHeight - r.bottom, w = r.width * (1 + 2 * sx), h = r.height * (1 + sy);
   renderer.setViewport(x, y, w, h);
   renderer.setScissor(x, y, w, h);
+  renderer.clearDepth();
   renderer.render(tile.scene, tile.cam);
 }
 
@@ -161,7 +185,7 @@ function drawTile(tile: Tile, el: HTMLElement, pose: AnimState, t: number, pad: 
  * podium's still portraits, which are hidden once their model is ready).
  * Call AFTER the results screen is shown; stopCharSelect3d() ends it.
  */
-export function startPodium3d(views: { key: string; el: HTMLElement; pose: AnimState; pad?: number }[]) {
+export function startPodium3d(views: HeroView[]) {
   if (!renderer && pendingEntries) {
     const entries = pendingEntries;
     pendingEntries = null;
@@ -172,11 +196,12 @@ export function startPodium3d(views: { key: string; el: HTMLElement; pose: AnimS
   const list: View[] = [];
   for (const v of views) {
     const tile = tiles.find((t) => t.key === v.key);
-    if (tile) list.push({ tile, el: v.el, pose: v.pose, pad: v.pad ?? 1.14, shown: false });
+    if (tile) list.push({ tile, el: v.el, pose: v.pose, pad: v.pad ?? 1.14, shown: false, dance: (!reducedMotion() && v.dance) || '', t0: -1, at: v.at, turn: v.turn ?? 0 });
   }
   podium = list;
   startCharSelect3d();
 }
+if (DEBUG) Object.assign(globalThis, { __podium3d: startPodium3d, __dances: DANCES });
 
 export function startCharSelect3d() {
   if (!renderer && pendingEntries) {
@@ -197,11 +222,17 @@ export function startCharSelect3d() {
     if (now - lastFrame < 32) return;
     lastFrame = now;
     const t = now / 1000;
+    // One clear for the whole canvas: a dancer is drawn past its own rectangle,
+    // over its neighbours' — a clear per rectangle would cut pieces out of them.
+    renderer.setScissorTest(false);
+    renderer.clear();
+    renderer.setScissorTest(true);
     if (podium) {
       for (const v of podium) {
         if (!v.tile.ready) continue;
         if (!v.shown) { v.shown = true; v.el.style.visibility = 'hidden'; } // live 3D replaces the still portrait
-        drawTile(v.tile, v.el, v.pose, t, v.pad);
+        if (v.t0 < 0) v.t0 = t; // the dance starts on its first beat
+        drawTile(v.tile, v.el, v.pose, t, v.pad, v.dance, v.at ?? t - v.t0, v.turn);
       }
     } else {
       for (const tile of tiles) {

@@ -20,16 +20,20 @@ const WANT = [
 ];
 
 export interface Rig {
+  /** The model the bones belong to (the dances pose in its space). */
+  root: THREE.Object3D;
   bones: Record<string, THREE.Bone>;
   rest: Record<string, THREE.Quaternion>;
   hipsRestY: number;
+  /** Rest position of the hips (a dance also moves them sideways; every pose starts from here). */
+  hipsRest: THREE.Vector3;
   /** Same bones as flat lists (no per-frame object iteration). */
   list: THREE.Bone[];
   restList: THREE.Quaternion[];
   // Cross-fade between states (poseRigBlended): the pose the fade started from.
   from: THREE.Quaternion[];
   fromHipsY: number;
-  state: AnimState | '';
+  state: AnimState | '' | 'dance2';
   blend: number;
 }
 
@@ -52,7 +56,7 @@ export function buildRig(model: THREE.Object3D): Rig | null {
   if (!bones['Hips'] || !bones['LeftUpLeg'] || !bones['RightUpLeg']) return null;
   const list = Object.keys(bones).map((k) => bones[k]);
   return {
-    bones, rest, hipsRestY: bones['Hips'].position.y,
+    root: model, bones, rest, hipsRestY: bones['Hips'].position.y, hipsRest: bones['Hips'].position.clone(),
     list, restList: list.map((b) => rest[b.name]), from: list.map((b) => b.quaternion.clone()),
     fromHipsY: bones['Hips'].position.y, state: '', blend: 1,
   };
@@ -70,6 +74,13 @@ const _q2 = new THREE.Quaternion();
  * @param fade fade length in seconds
  */
 export function poseRigBlended(rig: Rig, state: AnimState, phase: number, t: number, amt: number, dt: number, fade = 0.14) {
+  fadeFrom(rig, state);
+  poseRig(rig, state, phase, t, amt);
+  fadeApply(rig, dt, fade);
+}
+
+/** Cross-fade, step 1 (before posing): remember the pose on screen when the state changes. */
+export function fadeFrom(rig: Rig, state: Rig['state']) {
   const hips = rig.bones['Hips'];
   if (state !== rig.state) {
     if (rig.state !== '') {
@@ -79,7 +90,11 @@ export function poseRigBlended(rig: Rig, state: AnimState, phase: number, t: num
     }
     rig.state = state;
   }
-  poseRig(rig, state, phase, t, amt);
+}
+
+/** Cross-fade, step 2 (after posing): ease from the remembered pose into the new one. */
+export function fadeApply(rig: Rig, dt: number, fade: number) {
+  const hips = rig.bones['Hips'];
   if (rig.blend < 1) {
     rig.blend = Math.min(1, rig.blend + dt / fade);
     const w = rig.blend * rig.blend * (3 - 2 * rig.blend);
@@ -113,7 +128,7 @@ export function poseRig(rig: Rig, state: AnimState, phase: number, t: number, am
   // animates, so without this a bone kept whatever the previous state left on
   // it (knees stayed bent after a jump that landed into idle).
   for (let i = 0; i < rig.list.length; i++) rig.list[i].quaternion.copy(rig.restList[i]);
-  if (hips) hips.position.y = rig.hipsRestY;
+  if (hips) hips.position.copy(rig.hipsRest);
 
   switch (state) {
     case 'walk':
