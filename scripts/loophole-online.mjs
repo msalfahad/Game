@@ -2,7 +2,7 @@
 // Plays the cheater with plain sockets: no browser needed.
 //
 //   npm run build && (cd server && npm run build)
-//   FORCE_GAME=pirate-2 PORT=3031 DATA_DIR=/tmp/ba-loophole node server/dist/index.js &
+//   FORCE_GAME=pirate-2 BA_HOLD_SEC=5 PORT=3031 DATA_DIR=/tmp/ba-loophole node server/dist/index.js &
 //   node scripts/loophole-online.mjs http://localhost:3031            # all checks, ~2 min
 //   node scripts/loophole-online.mjs http://localhost:3031 quit,dupe  # only some
 //
@@ -83,8 +83,10 @@ if (want('quit')) {
   await b.once('match:start', 15000);
   await sleep(1200);
   b.s.close();
-  await sleep(600);
-  const afterB = await stats(b.w.token);
+  // A dropped connection keeps its seat for a while (it may be a Wi-Fi blip): the
+  // loss is recorded when the game ends without them, or when the empty series closes.
+  let afterB = await stats(b.w.token);
+  for (let i = 0; i < 70 && afterB.games < 1; i++) { await sleep(1000); afterB = await stats(b.w.token); }
   check('closing the tab in a running game is recorded as a loss too', afterB.games >= 1 && afterB.wins === 0, `games=${afterB.games}`);
 
   // Leaving in the countdown BEFORE a game costs nothing (nothing was played).
@@ -122,7 +124,8 @@ if (want('dupe')) {
     await sleep(200);
     const fin = [...main1.ev].reverse().find((e) => e[0] === 'room:update')?.[1];
     teamOk = !!fin && fin.players.filter((p) => p.team === 0).length === 2;
-    main1.s.emit('room:start');
+    // Since rooms can be re-joined, the newest connection of the host's account is the host.
+    main1.s.emit('room:start'); main2.s.emit('room:start');
     await main1.once('match:start', 15000);
     const stop = walker(main1);
     const end = await main1.once('match:end', 60000);

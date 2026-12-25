@@ -916,6 +916,11 @@ export class Lobby {
   /** The series is over for good: its party room becomes a lobby again (same code). */
   private closeSeries(state: SeriesState) {
     const room = state.room;
+    // Closed in the middle of a game (everyone gone, the held seats timed out):
+    // whoever still owned a seat walked out on that game.
+    if (state.phase === 'playing') {
+      for (const owner of new Set(state.owners)) if (owner) recordResult(owner, false);
+    }
     this.disposeSeries(state);
     if (!room || this.rooms.get(room.code) !== room) return;
     // Every player has left. Older TV pages wait for this to open a new lobby;
