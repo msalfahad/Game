@@ -11,6 +11,8 @@ import { Powerups } from '../powerups';
 import { matchTime } from '../../core/tuning';
 import { SFX } from '../../core/audio';
 import { setScore, markDead } from '../../ui/hud';
+import { newWindBot, newWindState, windAt, windBotThink, windSchedule, type Gust, type WindBot } from '../windmodel';
+import { WindFx } from '../fx/windfx';
 
 // DODGE — survive the arena itself (Rolling Logs, Laser Dodge, Wind Gauntlet,
 // Conveyor Chaos). Four flavors of core threat; 3 lives; survive the clock or
@@ -18,14 +20,20 @@ import { setScore, markDead } from '../../ui/hud';
 
 type Hz = 'logs' | 'lasers' | 'wind' | 'conveyor';
 
-// Wind Gauntlet: push of the gale in units/s² at the start, and how much it
-// gains by the end. A hero accelerates at about 36, so the opening wind is a
-// nuisance and the closing gusts (x1.0 at their peak, x0.4 in a lull) are
-// stronger than anyone can walk against: you have to be upwind when they hit.
-// The old 10 -> 24 never beat a walking player, so every match ended with four
-// players on 3 lives. KEEP IN SYNC with server freesim.ts.
-const WIND_START = 20;
-const WIND_RAMP = 55;
+// Wind Gauntlet: the wind is a calm breeze broken by announced GUSTS that carry
+// every hero downwind faster than anyone can walk — see ../windmodel.ts for the
+// numbers and the reason (shared with the server: server/src/wind.ts). The old
+// wind was a steady push that a held stick always cancelled: every match with
+// a human ended with nobody having fallen, and nothing on screen showed which
+// way it blew.
+// A hero blown over the edge loses the life at once, then is SEEN dropping for
+// WIND_FALL seconds before it is put back in the middle (or is out).
+const WIND_FALL = 0.6;
+// In the gale nobody out-sprints the wind: a full stick is the plain run of the
+// online game (the server has no sprint), so a gust carries a player exactly as
+// far here as it does online and as far as it carries a bot. (physics.ts gives
+// a full stick 15 % extra; this takes it back out.)
+const WIND_NO_SPRINT = 1 / 1.15;
 // Rolling Logs: a log that catches you rolls you along with it for LOG_CARRY
 // seconds at LOG_DRAG of its own speed, then passes over; you stay winded for
 // LOG_STUN after each frame of contact. KEEP IN SYNC with server freesim.ts.
@@ -54,7 +62,13 @@ export class DodgeGame implements GameModule {
   private beams: THREE.Mesh[] = [];
   private beamPivots: THREE.Group[] = [];
   private beamAngles = [0, Math.PI];
-  private windAngle = 0;
+  private gusts: Gust[] = [];
+  private wind = newWindState();
+  private windPhase = 0;
+  private windBots: WindBot[] = [];
+  private windFx: WindFx | null = null;
+  /** Wind Gauntlet: seconds each hero still has to fall (0 = standing on the island). */
+  private fallT: number[] = [];
   private beltDir = 1;
   private beltT = 8;
   private timeLeft = 75;
@@ -103,6 +117,16 @@ export class DodgeGame implements GameModule {
     }
 
     if (this.hz === 'logs') this.buildGroveFloor();
+    this.windFx = null;
+    if (this.hz === 'wind') {
+      this.gusts = windSchedule(1 + Math.floor(Math.random() * 9998), this.duration);
+      windAt(this.gusts, 0, this.wind);
+      this.windPhase = 0;
+      this.windBots = ctx.players.map(() => newWindBot());
+      this.fallT = ctx.players.map(() => 0);
+      this.windFx = new WindFx(ctx.scene, ctx.halfSize);
+      this.windFx.update(0, this.wind);
+    }
 
     this.powerups = new Powerups(ctx, ['speed', 'shield'], () => this.leader());
 
@@ -119,10 +143,29 @@ export class DodgeGame implements GameModule {
   }
 
   ability() {
+    if (this.isFalling(this.ctx.players[0])) return;
     fireUltimate(this.ctx, this.ctx.players[0]);
   }
   jump() {
+    if (this.isFalling(this.ctx.players[0])) return;
     localJump(this.ctx);
+  }
+
+  /** Wind Gauntlet: this hero is on its way down past the edge (no control until it is back). */
+  private isFalling(p: Player): boolean {
+    return this.hz === 'wind' && (this.fallT[p.index] ?? 0) > 0;
+  }
+
+  /** Test / debug read-out of the wind (scripts/qa/wind-balance.mjs steers by it). */
+  windInfo() {
+    if (this.hz !== 'wind') return null;
+    const w = this.wind;
+    return { angle: w.angle, next: w.next, carry: w.carry, phase: w.phase, k: w.k, toGust: w.toGust, idx: w.idx, tilt: this.windFx?.tiltDeg ?? 0, t: this.duration - this.timeLeft };
+  }
+
+  dispose() {
+    // The lean is a rotation of the shared scene: never leave it behind.
+    this.windFx?.rest();
   }
 
   tick(dt: number, elapsed: number) {
@@ -138,11 +181,24 @@ export class DodgeGame implements GameModule {
     tickDecoys(ctx, dt);
 
     const open = this.openEdges();
-    localMove(ctx, dt, { noClamp: open });
+    const windy = this.hz === 'wind';
+    if (!this.isFalling(ctx.players[0])) {
+      localMove(ctx, dt, { noClamp: open, speedMul: windy && Math.hypot(ctx.input.ax, ctx.input.ay) > 0.9 ? WIND_NO_SPRINT : undefined });
+    }
     for (const p of ctx.players.slice(1)) {
-      if (p.dead) continue;
+      if (p.dead || this.isFalling(p)) continue;
+      if (windy) {
+        // Read the arrow, walk to the side the gust will come from, lean into
+        // it — and now and then misjudge one (more often on easier settings).
+        const b = this.windBots[p.index];
+        windBotThink(b, p.x, p.z, this.wind, ctx.halfSize, ctx.diff.cap, ctx.diff.lapse, dt, Math.random);
+        p.tx = b.tx;
+        p.tz = b.tz;
+        // On its spot: stand still instead of jittering across it.
+        if (Math.hypot(p.tx - p.x, p.tz - p.z) < 0.9) { p.tx = p.x; p.tz = p.z; }
+      }
       p.retarget -= dt;
-      if (p.retarget <= 0) {
+      if (!windy && p.retarget <= 0) {
         p.retarget = ctx.diff.lapse * 1.5 + Math.random() * ctx.diff.lapse;
         if (this.hz === 'lasers') {
           // A beam crawls near the hub (a hop cannot outlast it there) and
@@ -158,19 +214,14 @@ export class DodgeGame implements GameModule {
           const spread = (1.1 - ctx.diff.cap) * ctx.halfSize;
           p.tx = (Math.random() - 0.5) * spread;
           p.tz = (Math.random() - 0.5) * spread;
-          if (this.hz === 'wind') {
-            // Stand UPWIND of the middle, so a gust has the whole floor to
-            // push you across before the edge. Better bots lean further.
-            const lean = ctx.halfSize * 0.45 * ctx.diff.cap;
-            p.tx -= Math.cos(this.windAngle) * lean;
-            p.tz -= Math.sin(this.windAngle) * lean;
-          }
         }
       }
       // Against the gale it is leg strength that counts, so wind bots push as
-      // hard as a player can (95 / 100 / 100 % by difficulty) instead of at
-      // the generic bot stick (75 / 85 / 94 %), which the wind simply beat.
-      const windLegs = this.hz === 'wind' ? Math.min(1, 0.82 + ctx.diff.cap * 0.27) / botStick(ctx) : 1;
+      // hard as a player can (95 / 100 / 100 / 100 % by difficulty) instead of
+      // at the generic bot stick (75 / 85 / 94 %), which the wind simply beat —
+      // and, like the player, without the sprint bonus of the confident bots.
+      const stick = botStick(ctx);
+      const windLegs = windy ? Math.min(1, 0.82 + ctx.diff.cap * 0.27) / stick * (stick > 0.9 ? WIND_NO_SPRINT : 1) : 1;
       botMove(ctx, p, p.tx, p.tz, dt, { noClamp: open, speedMul: windLegs });
       botMaybeUltimate(ctx, p, dt);
     }
@@ -180,7 +231,7 @@ export class DodgeGame implements GameModule {
     this.checkDeaths();
 
     // Survival time doubles as the tiebreaker score.
-    for (const p of ctx.players) if (!p.dead) p.score += dt;
+    for (const p of ctx.players) if (!p.dead && !this.isFalling(p)) p.score += dt;
 
     tickRoster(ctx, dt, elapsed);
   }
@@ -360,15 +411,23 @@ export class DodgeGame implements GameModule {
         }
       });
     } else if (this.hz === 'wind') {
-      // Gale rotates slowly; strength ramps. Fight it or be blown off.
-      this.windAngle += dt * 0.25;
-      const strength = WIND_START + prog * WIND_RAMP;
-      const gust = 0.7 + 0.3 * Math.sin(this.windAngle * 3.1);
+      const w = windAt(this.gusts, this.duration - this.timeLeft, this.wind);
+      if (w.phase !== this.windPhase) {
+        // The telegraph: a call and two pips a second before the gust, a rush of air as it hits.
+        if (w.phase === 1) { ctx.fx.banner('💨 GUST!', '#FFB020'); SFX.gustWarn(); }
+        else if (w.phase === 2) { SFX.gust(); ctx.fx.shake(0.4 + w.power * 0.9); }
+        this.windPhase = w.phase;
+      }
+      // The wind CARRIES a hero (a slide across the leaning floor, on top of
+      // its own running), so a gust moves everyone the same and a hero's own
+      // speed limit cannot cancel it.
       for (const p of ctx.players) {
         if (p.dead) continue;
-        p.vx += Math.cos(this.windAngle) * strength * gust * dt;
-        p.vz += Math.sin(this.windAngle) * strength * gust * dt;
+        p.x += w.cx * dt;
+        p.z += w.cz * dt;
       }
+      this.tickFalls(dt);
+      this.windFx?.update(dt, w);
     } else if (this.hz === 'conveyor') {
       this.beltT -= dt;
       if (this.beltT <= 0) {
@@ -430,6 +489,16 @@ export class DodgeGame implements GameModule {
         SFX.fall();
         ctx.fx.burst(p.x, p.z, p.hero.col, 18);
         ctx.fx.banner(p.you ? 'YOU FELL!' : p.hero.name + ' FELL!', p.hero.col);
+        if (this.hz === 'wind') {
+          // Over the edge: watch it drop, then tickFalls() puts it back (or out).
+          this.fallT[p.index] = WIND_FALL;
+          p.invulnT = WIND_FALL + 0.2;
+          p.vx = 0;
+          p.vz = 0;
+          p.vy = 5; // a small lift off the rim before the drop
+          p.grounded = false;
+          continue;
+        }
         if (p.lives <= 0) this.eliminate(p);
         else {
           p.x = (Math.random() - 0.5) * ctx.halfSize * 0.4;
@@ -442,9 +511,36 @@ export class DodgeGame implements GameModule {
     }
   }
 
+  /** Wind Gauntlet: heroes that went over the edge drop out of sight, then come back in the middle (or are out). */
+  private tickFalls(dt: number) {
+    const ctx = this.ctx;
+    for (const p of ctx.players) {
+      const left = this.fallT[p.index];
+      if (!(left > 0) || p.dead) continue;
+      this.fallT[p.index] = left - dt;
+      p.vy -= 60 * dt;
+      p.y += p.vy * dt;
+      p.invulnT = Math.max(p.invulnT, 0.2); // nothing touches a falling hero
+      if (this.fallT[p.index] > 0) continue;
+      this.fallT[p.index] = 0;
+      p.y = 0;
+      p.vy = 0;
+      p.grounded = true;
+      p.airJumps = 0;
+      if (p.lives <= 0) { this.eliminate(p); continue; }
+      p.x = (Math.random() - 0.5) * ctx.halfSize * 0.4;
+      p.z = (Math.random() - 0.5) * ctx.halfSize * 0.4;
+      p.vx = 0;
+      p.vz = 0;
+      p.invulnT = 1;
+    }
+  }
+
   private doFinish(sub: string) {
     if (this.finished) return;
     this.finished = true;
+    // Level the island for the finishing parade (and for whatever game comes next).
+    this.windFx?.rest();
     this.ctx.players.forEach((p) => ((p as any)._res = p.dead ? 'OUT' : `${Math.max(p.lives, 0)} lives · ${Math.round(p.score)}s`));
     this.ctx.finish(rankBy(this.ctx, (p) => (p.dead ? p.score * 0.001 - 10 : p.lives * 1000 + p.score)), sub);
   }

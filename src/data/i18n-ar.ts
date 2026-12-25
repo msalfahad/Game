@@ -286,6 +286,7 @@ export const AR: Record<string, string> = {
   'BLUE GOAL': 'هدف للأزرق',
   'RED GOAL': 'هدف للأحمر',
   'BELTS REVERSED': 'انعكس اتجاه السير',
+  'GUST': 'هبّة ريح',
   'ERUPTION': 'ثوران البركان',
   'INCOMING': 'احترس',
   'KNOCKED DOWN': 'سقطت أرضًا',

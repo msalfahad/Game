@@ -354,8 +354,10 @@ const rnd = Math.random;
 /** Screen-space angle of a world direction at a world point (for streak sprites). */
 function screenAngle(x: number, y: number, z: number, dx: number, dy: number, dz: number): number {
   if (!cam) return 0;
-  v1.set(x, y, z).project(cam);
-  v2.set(x + dx, y + dy, z + dz).project(cam);
+  // Through the kit's world matrix: Wind Gauntlet leans the whole scene, and a
+  // point given in scene coordinates is not where it is drawn any more.
+  v1.set(x, y, z).applyMatrix4(points.matrixWorld).project(cam);
+  v2.set(x + dx, y + dy, z + dz).applyMatrix4(points.matrixWorld).project(cam);
   const aspect = (cam as THREE.PerspectiveCamera).aspect || 1;
   // gl_PointCoord has y pointing down, NDC has y up.
   return Math.atan2(-(v2.y - v1.y), (v2.x - v1.x) * aspect);
