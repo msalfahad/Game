@@ -369,6 +369,34 @@ async function sectionG(fast) {
   h.close(); g.close();
 }
 
+// ===== H. the winner dance travels with the seat ==========================================
+// A phone sends the dance its hero wears together with the hero. Every phone and the TV must
+// show the SAME dance, so the server passes it on with the seats — after checking it against
+// its own short list: an id it does not know (and every bot) means "the hero's own dance".
+async function sectionH(fast) {
+  const a = client(fast, 'Dana'), b = client(fast, 'Eli'), o = client(fast, 'Old');
+  await Promise.all([a.ready, b.ready, o.ready]);
+  a.s.emit('hero', 'zip', P.DANCE_IDS[0]);
+  b.s.emit('hero', 'luna', 'no-such-dance');
+  o.s.emit('hero', 'rolo'); // a phone with an older build sends no dance at all
+  await sleep(150);
+  const code = await a.ask('room:create');
+  await b.ask('room:join', code);
+  await o.ask('room:join', code);
+  const starts = [a.waitFor('match:start', 20000), b.waitFor('match:start', 20000)];
+  const cards = [a.waitFor('series:next', 9000), b.waitFor('series:next', 9000)];
+  a.s.emit('room:start');
+  const [ca, cb] = await Promise.all(cards);
+  const seat = (m, name) => m?.players.find((p) => p.name === name);
+  check('H1 a known dance id is passed on with the seat, the same to both phones', seat(ca, 'Dana')?.dance === P.DANCE_IDS[0] && seat(cb, 'Dana')?.dance === P.DANCE_IDS[0], JSON.stringify(ca?.players.map((p) => [p.name, p.heroKey, p.dance ?? null])));
+  check('H2 an unknown dance id is dropped (the hero\'s own dance is used)', !!seat(ca, 'Eli') && seat(ca, 'Eli').dance === undefined && seat(ca, 'Eli').heroKey === 'luna');
+  check('H3 no dance sent (older phone) and bots: the hero\'s own dance', !!seat(ca, 'Old') && seat(ca, 'Old').dance === undefined && ca.players.filter((p) => p.bot).every((p) => p.dance === undefined) && ca.players.length === 4);
+  const [ma, mb] = await Promise.all(starts);
+  check('H4 the game itself starts with the same dances', seat(ma, 'Dana')?.dance === P.DANCE_IDS[0] && seat(mb, 'Dana')?.dance === P.DANCE_IDS[0] && seat(mb, 'Eli')?.dance === undefined);
+  check('H5 the server\'s list is the four earned dances', P.DANCE_IDS.length === 4 && new Set(P.DANCE_IDS).size === 4);
+  a.close(); b.close(); o.close();
+}
+
 try {
   // Three small servers for the scenario sections, all running side by side:
   //  gem  — Gem Grab (nobody is knocked out), idle limit 5 s
@@ -384,7 +412,7 @@ try {
   await Promise.all([
     FAST ? null : guard('A', sectionA()),
     guard('B', sectionB(gem)), guard('C', sectionC(slow)), guard('D', sectionD(gem)),
-    guard('E', sectionE(fast)), guard('F', sectionF(fast)), guard('G', sectionG(fast)),
+    guard('E', sectionE(fast)), guard('F', sectionF(fast)), guard('G', sectionG(fast)), guard('H', sectionH(fast)),
   ]);
 } catch (e) {
   fail++;

@@ -2,6 +2,7 @@ import type { Engine } from '../core/engine';
 import type { Player } from './player';
 import { equippedDance } from '../data/cosmetics';
 import { reducedMotion } from './dance';
+import { DEBUG } from '../core/storage';
 
 // End-of-match ceremony: everyone RUNS to a line-up in finishing order
 // (best on the left), the camera zooms in, medals + scores float above
@@ -46,6 +47,7 @@ export function victoryWalk(
     // offline the player wears the dance chosen in the locker and a bot its hero's own.
     if (still) p.dance = '';
     else p.dance ||= p.you ? equippedDance(p.hero.key) : p.hero.key;
+    if (DEBUG) (globalThis as Record<string, unknown>).__walk = ranked.map((q) => [q.index, q.hero.key, q.dance, dancers.includes(q)]); // tests: who dances what
     p.setStatusIcon(`${MEDALS[i] ?? i + 1 + '.'} ${labels[i] ?? ''}`.trim(), 6);
   });
   // Camera: frame the WHOLE line-up (4 heroes span ~22 units) with headroom

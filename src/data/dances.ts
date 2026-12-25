@@ -180,11 +180,11 @@ export const DANCES: Record<string, DanceDef> = {
       [4, 'k', 's'], [4.5, 'o'], [5, 'k~', 's'], [5.5, 'o'], [6, 'k', 's'], [6.5, 'o'], [7, 'h'], [7.5, 'o', '', S360], [8, 'c', '', S360],
     ],
   },
-  // Sidewinder: slide-steps to one side and back; one arm reaches long, the other folds across, then both gather low.
+  // Sidewinder: slide-steps to one side and back; one arm reaches long with the other fist on the hip, then both gather low.
   side: {
     bpm: 112, beats: 8, bounce: 3,
     poses: {
-      a: { h: [14, -12, 0], hr: [0, 0, -6], c: [0, -6, 12], n: [0, 22, -6], l: [96, 0, 100, 0], r: [84, 110, 92, 176], fl: [34, 0, 0, 0, 10] },
+      a: { h: [14, -12, 0], hr: [0, 0, -6], c: [0, -6, 12], n: [0, 22, -6], l: [104, 0, 110, 0], r: HIP, fl: [34, 0, 0, 0, 10] },
       b: { x: 22, h: [0, -20, 0], c: [10, 0, 0], n: [6, 0, 0], l: [40, 100, 52, 160], r: [40, 100, 52, 160] },
     },
     keys: [

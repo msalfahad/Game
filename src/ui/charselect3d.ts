@@ -199,7 +199,9 @@ export function startPodium3d(views: HeroView[]) {
   const list: View[] = [];
   for (const v of views) {
     const tile = tiles.find((t) => t.key === v.key);
-    if (tile) list.push({ tile, el: v.el, pose: v.pose, pad: v.pad ?? 1.14, shown: false, dance: (!reducedMotion() && v.dance) || '', t0: -1, at: v.at, turn: v.turn ?? 0 });
+    const dance = (!reducedMotion() && v.dance) || '';
+    if (dance) v.el.dataset.dance = dance; // (tests read which dance a podium shows)
+    if (tile) list.push({ tile, el: v.el, pose: v.pose, pad: v.pad ?? 1.14, shown: false, dance, t0: -1, at: v.at, turn: v.turn ?? 0 });
   }
   podium = list;
   startCharSelect3d();

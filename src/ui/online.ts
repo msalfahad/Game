@@ -1152,7 +1152,7 @@ let lastCard: PartyCardView | null = null;
 export function showPartyCard(v: PartyCardView, on: PartyHandlers | null = null) {
   local = on;
   lastCard = v;
-  counted = false;
+  counted = 0;
   const def = gameById(v.gameId);
   $('serTitle').textContent = `GAME ${v.gameNum} OF ${v.ofN}`;
   $('serTitle').classList.toggle('hidden', v.ofN <= 1);
@@ -1175,7 +1175,7 @@ export function showPartyResult(v: PartyResultView, on: PartyHandlers | null = n
   // The locker counts a game won (once, even if this screen is painted again after a re-connect).
   const me = v.seats.findIndex((s) => s.you);
   if (me >= 0 && !counted) {
-    counted = true;
+    counted = 1;
     showUnlocks(recordResult({ win: v.mode === '2v2' ? v.seats[me].team === v.winnerTeam : v.rows[0]?.seat === me }));
   }
   const def = gameById(v.gameId);
@@ -1206,8 +1206,8 @@ export function showPartyResult(v: PartyResultView, on: PartyHandlers | null = n
   $('scrResult').classList.remove('hidden');
 }
 
-/** The locker has already counted the result on screen (showPartyCard starts the next one). */
-let counted = false;
+/** What the locker has counted since the last card: 1 = the game's result, 2 = the party's too (a screen can be painted again after a re-connect). */
+let counted = 0;
 
 /** The final podium: top 3 on the steps (gold / silver / bronze), 4th below, then PLAY AGAIN and HOME. */
 export function showPartyPodium(v: PartyPodiumView, on: PartyHandlers | null = null) {
@@ -1275,8 +1275,8 @@ export function showPartyPodium(v: PartyPodiumView, on: PartyHandlers | null = n
     }), v.order.length);
   }
   // A party won (five games, not a single picked one) can unlock a dance.
-  if (mine >= 0 && v.games > 1 && !counted) {
-    counted = true;
+  if (mine >= 0 && v.games > 1 && counted < 2) {
+    counted = 2;
     showUnlocks(recordResult({ partyWin: youWon }));
   }
   const first = v.seats[v.order[0]];
