@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { artMesh, bombGeo, cannonballGeo, crateGeo, snowballGeo } from '../art/objects';
+import { animatePickup, makePickup } from '../art/pickups';
 import type { GameModule, MatchContext } from '../context';
 import type { Player } from '../player';
 import { HITBOX_RADIUS } from '../player';
@@ -159,29 +160,11 @@ export class ThrowFightGame implements GameModule {
   private spawnPerk() {
     const kinds = ['shoes', 'zap', 'shield'] as const;
     const kind = kinds[Math.floor(Math.random() * kinds.length)];
-    const emoji = kind === 'shoes' ? '👟' : kind === 'zap' ? '⚡' : '🛡️';
-    const grp = new THREE.Group();
-    const base = new THREE.Mesh(
-      new THREE.CylinderGeometry(1.5, 1.7, 0.5, 16),
-      new THREE.MeshStandardMaterial({ color: 0x9adfff, emissive: 0x2a6a9a, emissiveIntensity: 0.5 }),
-    );
-    grp.add(base);
-    const c = document.createElement('canvas');
-    c.width = c.height = 64;
-    const x2 = c.getContext('2d')!;
-    x2.font = '50px serif';
-    x2.textAlign = 'center';
-    x2.textBaseline = 'middle';
-    x2.fillText(emoji, 32, 36);
-    const t = new THREE.CanvasTexture(c);
-    t.colorSpace = THREE.SRGBColorSpace;
-    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false }));
-    sp.scale.set(3.2, 3.2, 1);
-    sp.position.y = 2.6;
-    grp.add(sp);
+    // The same shoe / bolt / shield pick-ups as everywhere else (shared art, nothing built per item).
+    const grp = makePickup(kind === 'shoes' ? 'speed' : kind);
     const x = (Math.random() - 0.5) * this.ctx.halfSize * 1.6;
     const z = (Math.random() - 0.5) * this.ctx.halfSize * 1.6;
-    grp.position.set(x, 0.3, z);
+    grp.position.set(x, 0, z);
     this.ctx.scene.add(grp);
     this.perks.push({ m: grp, x, z, kind });
   }
@@ -357,7 +340,7 @@ export class ThrowFightGame implements GameModule {
         this.perkT = 5 + Math.random() * 5;
         if (this.perks.length < 2) this.spawnPerk();
       }
-      for (const pk of this.perks) pk.m.rotation.y += dt * 2;
+      for (const pk of this.perks) animatePickup(pk.m, dt);
       for (const p of ctx.players) {
         if (p.dead) continue;
         this.perks = this.perks.filter((pk) => {

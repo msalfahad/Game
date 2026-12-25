@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { artMesh, iceMaterial, iceWallGeo, powerCrateGeo } from '../art/objects';
+import { pickupBadge } from '../art/pickups';
 import type { GameModule, MatchContext } from '../context';
 import { later } from '../context';
 import type { Player } from '../player';
@@ -92,8 +93,9 @@ export class IcePushGame implements GameModule {
     const crate = artMesh(powerCrateGeo(2.6, 0xffd23f));
     crate.castShadow = true;
     grp.add(crate);
-    const bolt = new THREE.Mesh(new THREE.ConeGeometry(0.8, 2.2, 4), new THREE.MeshBasicMaterial({ color: 0xfff7aa }));
-    bolt.position.y = 2.6;
+    // The lightning badge says what is in the box (it used to be a plain cone).
+    const bolt = pickupBadge('zap', 3.4);
+    bolt.position.y = 3.6;
     grp.add(bolt);
     const a = Math.random() * Math.PI * 2;
     const r = Math.random() * R * 0.7;

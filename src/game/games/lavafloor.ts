@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { floorTileMaterial, tileGeo } from '../art/objects';
+import { animatePickup, makePickup } from '../art/pickups';
 import type { GameModule, MatchContext } from '../context';
 import type { Player } from '../player';
 import { setupRoster, localMove, botMove, botStick, collidePlayers, tickRoster, rankBy } from '../freeroam';
@@ -330,7 +331,7 @@ export class LavaFloorGame implements GameModule {
   private tickPickups(dt: number) {
     this.pickupT -= dt;
     if (this.pickupT <= 0 && this.pickups.length < 2) { this.pickupT = 6 + Math.random() * 6; this.spawnPickup(); }
-    for (const pk of this.pickups) pk.group.rotation.y += dt * 2;
+    for (const pk of this.pickups) animatePickup(pk.group, dt);
     // Drop pickups whose tile fell.
     for (let i = this.pickups.length - 1; i >= 0; i--) {
       const pk = this.pickups[i];
@@ -349,15 +350,7 @@ export class LavaFloorGame implements GameModule {
     const solid = this.tiles.filter((t) => t.state === 'solid');
     if (!solid.length) return;
     const t = solid[Math.floor(Math.random() * solid.length)];
-    const group = new THREE.Group();
-    for (let i = 0; i < 2; i++) {
-      const c = new THREE.Mesh(new THREE.ConeGeometry(0.8, 1.1, 4),
-        new THREE.MeshStandardMaterial({ color: 0x2fe04a, emissive: 0x0d5a1a, emissiveIntensity: 0.7, roughness: 0.4 }));
-      c.rotation.x = -Math.PI / 2; c.position.set(0, 2.2, -0.5 + i * 1.0); group.add(c);
-    }
-    const ring = new THREE.Mesh(new THREE.RingGeometry(1.4, 2.0, 20),
-      new THREE.MeshBasicMaterial({ color: 0x2fe04a, transparent: true, opacity: 0.5, side: THREE.DoubleSide, forceSinglePass: true }));
-    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.3; group.add(ring);
+    const group = makePickup('speed', { size: 3.4, badge: 2.6, ring: 2.3, lift: 2.4 });
     group.position.set(t.x, 0, t.z);
     this.ctx.scene.add(group);
     this.pickups.push({ x: t.x, z: t.z, group, tile: t });

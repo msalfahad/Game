@@ -7,6 +7,7 @@ import { setupRoster, tickRoster, rankBy } from '../freeroam';
 import { SFX } from '../../core/audio';
 import { markDead } from '../../ui/hud';
 import { tr } from '../../data/i18n';
+import { animatePickup, makePickup } from '../art/pickups';
 
 // MUSICAL CHAIRS (Dune Clash). Everyone marches CLOCKWISE around a ring of
 // chairs — you can't steer left/right, you can only tap RUN to dash forward
@@ -279,16 +280,8 @@ export class MusicalChairsGame implements GameModule {
     const a = Math.random() * Math.PI * 2;
     // ON the walk ring so players pick it up as they march past.
     const x = Math.cos(a) * WALK_R, z = Math.sin(a) * WALK_R;
-    const group = new THREE.Group();
-    const col = kind === 'stun' ? 0x4da6ff : 0xff3d9e;
-    const cube = new THREE.Mesh(
-      new THREE.BoxGeometry(2.2, 2.2, 2.2),
-      new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.5, roughness: 0.4, metalness: 0.3 }),
-    );
-    cube.position.y = 2.2; group.add(cube);
-    const ring = new THREE.Mesh(new THREE.RingGeometry(1.5, 2.1, 20),
-      new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.5, side: THREE.DoubleSide, forceSinglePass: true }));
-    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.15; group.add(ring);
+    // A bolt stuns the nearest rival, a struck-through note stops the song: two effects, two shapes.
+    const group = makePickup(kind === 'stun' ? 'zap' : 'stop', { size: 3.4, badge: 2.6, ring: 2.3, lift: 2.4 });
     group.position.set(x, 0, z);
     this.ctx.scene.add(group);
     this.boxes.push({ x, z, kind, group });
@@ -323,7 +316,7 @@ export class MusicalChairsGame implements GameModule {
         (cushion.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.4 + Math.sin(elapsed * 5) * 0.2;
       }
     }
-    for (const b of this.boxes) b.group.rotation.y += dt * 2;
+    for (const b of this.boxes) animatePickup(b.group, dt);
     this.tickDust(dt);
 
     tickRoster(ctx, dt, elapsed);
