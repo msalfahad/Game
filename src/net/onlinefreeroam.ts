@@ -15,7 +15,9 @@ import { net } from './client';
 import { SnapBuffer, unitAxes } from './interp';
 import { Predictor, RealClock, type Body } from './predict';
 import { bannerNames, tvTaunt } from './names';
-import { ET, type MatchEndMsg, type MatchStartMsg, type StateMsg } from './protocol';
+import { ET, TICK_RATE, type MatchEndMsg, type MatchStartMsg, type StateMsg } from './protocol';
+import { newWindState, windAt, windSchedule, type Gust } from '../game/windmodel';
+import { WindFx } from '../game/fx/windfx';
 import { spawnBolt, tickBolts, type Bolt } from '../game/boltfx';
 import { victoryWalk } from '../game/victorywalk';
 import { FAMILY_GRADE } from '../core/postfx';
@@ -76,6 +78,14 @@ export class OnlineFreeRoam {
   private guardian: Player | null = null;
   private guardianTX = 0;
   private embers: THREE.Sprite[] = [];
+  // Wind Gauntlet: the server sends only a seed (StateMsg.aux); the gusts, the
+  // arrow, the streaks and the lean all follow from it and the tick clock.
+  private gusts: Gust[] = [];
+  private wind = newWindState(); // the wind on screen this frame
+  private windStep = newWindState(); // the wind of one prediction step
+  private windTick = 0; // server tick of the last prediction step taken
+  private windPhase = 0;
+  private windFx: WindFx | null = null;
   private onFinish: (end: MatchEndMsg, youSlot: number) => void;
 
   constructor(engine: Engine, input: Input, onFinish: (end: MatchEndMsg, youSlot: number) => void) {
@@ -103,6 +113,11 @@ export class OnlineFreeRoam {
     this.guardian = null;
     this.embers = [];
     this.youScoreShown = -1;
+    this.gusts = [];
+    this.windTick = 0;
+    this.windPhase = 0;
+    this.windFx?.rest();
+    this.windFx = null;
 
     this.engine.clearScene();
     this.world = buildWorld(
@@ -136,6 +151,7 @@ export class OnlineFreeRoam {
     });
 
     this.buildMechanicScenery();
+    if (this.game.mechanic === 'dodge' && this.game.mods?.hz === 'wind') this.windFx = new WindFx(this.engine.scene, this.half);
 
     const mech = this.game.mechanic;
     const snow = this.game.mods?.proj === 'snowball';
@@ -177,6 +193,10 @@ export class OnlineFreeRoam {
           dead: this.players.map((p) => p.dead),
           snaps: this.buf.snaps.map((sn) => ({ tick: sn.tick, pos: sn.msg.players.map((q) => [q[0], q[1], q[2]]) })),
         },
+        // Wind Gauntlet: the wind this phone is drawing (null in every other game).
+        wind: this.windFx && this.gusts.length
+          ? { angle: this.wind.angle, next: this.wind.next, carry: this.wind.carry, phase: this.wind.phase, idx: this.wind.idx, gusts: this.gusts.length, tilt: this.windFx.tiltDeg }
+          : null,
       },
     );
     SFX.unlock();
@@ -451,6 +471,11 @@ export class OnlineFreeRoam {
   private onState(m: StateMsg) {
     this.buf.push(m.tick, m);
     HUD.setClock(m.timeLeft);
+    if (this.windFx) {
+      // First state: build the match's gusts from the seed (the length of the match is clock + time played).
+      if (!this.gusts.length && m.aux) this.gusts = windSchedule(m.aux, Math.round(m.timeLeft + m.tick / TICK_RATE));
+      this.windTick = m.tick; // the replay below starts from the server's tick
+    }
 
     const mech = this.game.mechanic;
     for (const ps of m.players) {
@@ -678,6 +703,18 @@ export class OnlineFreeRoam {
       );
     }
     HUD.setAbilityHint(!you || you.dead ? '' : you.cd <= 0 ? 'ready' : '', you?.cd ?? 0);
+    if (this.windFx && this.gusts.length) {
+      const tick = this.buf.tickNow();
+      if (!Number.isNaN(tick)) {
+        const w = windAt(this.gusts, Math.max(0, tick / TICK_RATE), this.wind);
+        if (w.phase !== this.windPhase) {
+          if (w.phase === 1) { HUD.banner('💨 GUST!', '#FFB020'); SFX.gustWarn(); }
+          else if (w.phase === 2) { SFX.gust(); this.engine.camera.shake(0.4 + w.power * 0.9); }
+          this.windPhase = w.phase;
+        }
+        this.windFx.update(dt, w);
+      }
+    }
     HUD.tickOnline(dt, this.engine.camera.cam, you);
     this.world.tick(dt);
     this.tickParts(dt);
@@ -720,6 +757,16 @@ export class OnlineFreeRoam {
     if (sp > lim) { b.vx *= lim / sp; b.vz *= lim / sp; }
     b.x += b.vx * dt;
     b.z += b.vz * dt;
+    if (this.gusts.length) {
+      // Wind Gauntlet: the same carry the server adds on this tick. A whole
+      // step is the next server tick; a part step (drawing between two ticks)
+      // looks ahead without moving the counter.
+      const whole = dt > 0.999 / TICK_RATE;
+      if (whole) this.windTick++;
+      const w = windAt(this.gusts, whole ? this.windTick / TICK_RATE : this.windTick / TICK_RATE + dt, this.windStep);
+      b.x += w.cx * dt;
+      b.z += w.cz * dt;
+    }
     if (mech === 'climb') b.x += b.vx * dt * (volcano ? 0.45 : 0.9); // sideways ~normal
     if (mech === 'climb') {
       const w = CLIMB_W - 1;
@@ -839,6 +886,7 @@ export class OnlineFreeRoam {
     this.engine.stop();
     this.input.setEnabled(false);
     HUD.showHud(false);
+    this.windFx?.rest(); // level the island for the parade
     const won = this.spectator || (m.mode === '2v2'
       ? m.ranking.find((r) => r.slot === this.youSlot)?.team === m.winnerTeam
       : m.ranking[0]?.slot === this.youSlot); // a TV always cheers the winner
@@ -859,6 +907,7 @@ export class OnlineFreeRoam {
     this.engine.stop();
     this.input.setEnabled(false);
     HUD.showHud(false);
+    this.windFx?.rest(); // the lean is a rotation of the shared scene: never leave it behind
     net.cb.onState = undefined;
     net.cb.onMatchEnd = undefined;
     net.cb.onResync = undefined;

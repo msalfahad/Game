@@ -4,6 +4,7 @@ import { ET } from './protocol.js';
 import type { MatchSeat } from './sim.js';
 import { guardedInterval, teamWinner, tieOrder } from './guard.js';
 import type { OnlineGameDef } from './catalog.js';
+import { newWindBot, newWindState, windAt, windBotThink, windSchedule, type Gust, type WindBot } from './wind.js';
 
 // Universal authoritative free-roam simulation (20Hz) covering the remaining
 // online mechanics: collect, mash, paint, breaktiles, throwfight, race and
@@ -37,9 +38,9 @@ const FIRE_KNOCK = 20, FIRE_KNOCK_BIG = 32;
 // limit bleeds off at KNOCK_BLEED per second and never exceeds KNOCK_TOP.
 const KNOCK_BLEED = 3;
 const KNOCK_TOP = 40;
-// Rolling Logs / Wind Gauntlet (KEEP IN SYNC with src/game/games/dodge.ts).
+// Rolling Logs (KEEP IN SYNC with src/game/games/dodge.ts). Wind Gauntlet's
+// wind lives in ./wind.ts (the same file as the client's src/game/windmodel.ts).
 const LOG_CARRY = 0.8, LOG_DRAG = 0.85, LOG_STUN = 0.2;
-const WIND_START = 20, WIND_RAMP = 55;
 // --- bot + pacing constants mirrored from the client (src/game/freeroam.ts,
 // games/breaktiles.ts, games/dodge.ts). Online bots play at the client's
 // "normal" difficulty: cap 0.66, lapse 0.38, err 0.18.
@@ -106,6 +107,10 @@ export class FreeSim {
   private respawnT: Float32Array | null = null;
   private beams: number[] = [];
   private aux = 0;
+  // Wind Gauntlet: every gust of the match (from the seed sent as `aux`), the wind of this tick, one planner per seat.
+  private gusts: Gust[] = [];
+  private wind = newWindState();
+  private windBots: WindBot[] = [];
   private timeLeft: number;
   private duration: number;
   private tickN = 0;
@@ -190,6 +195,12 @@ export class FreeSim {
       });
     } else if (this.mech === 'dodge' && this.mods.hz === 'lasers') {
       this.beams = [Math.random() * 6, Math.random() * 6 + Math.PI];
+    } else if (this.mech === 'dodge' && this.mods.hz === 'wind') {
+      // The whole wind follows from this seed and the tick clock; clients get
+      // the seed in `aux` and draw the same arrow from StateMsg.tick alone.
+      this.aux = 1 + Math.floor(Math.random() * 9998);
+      this.gusts = windSchedule(this.aux, this.duration);
+      this.windBots = this.players.map(() => newWindBot());
     } else if (this.mech === 'icepush') {
       // 16 breakable arc segments around the round rink (1 intact, 0 shattered).
       this.tiles = new Int8Array(ICE_SEGS).fill(1);
@@ -303,6 +314,8 @@ export class FreeSim {
     this.tickN++;
     this.timeLeft -= dt;
     const prog = 1 - Math.max(this.timeLeft, 0) / this.duration;
+    // The wind of this tick (heroes are carried by it inside move()).
+    if (this.gusts.length) windAt(this.gusts, this.tickN / TICK_RATE, this.wind);
 
     for (const p of this.players) {
       if (p.dead) continue;
@@ -366,6 +379,9 @@ export class FreeSim {
     p.x += p.vx * dt;
     p.z += p.vz * dt;
     if (this.mech === 'climb') p.x += p.vx * dt * (this.mods.volcano ? CLIMB_LATERAL_VOLCANO : CLIMB_LATERAL_ICE); // sideways ~normal speed
+    // Wind Gauntlet: the wind carries a hero on top of its own running (the
+    // client predictor adds the same carry for the same tick).
+    if (this.gusts.length) { p.x += this.wind.cx * dt; p.z += this.wind.cz * dt; }
     if (p.y > 0 || p.vy !== 0) {
       p.y += p.vy * dt;
       p.vy -= GRAVITY * dt;
@@ -1103,15 +1119,6 @@ export class FreeSim {
           }
         }
       });
-    } else if (hz === 'wind') {
-      this.aux += dt * 0.25;
-      const strength = WIND_START + prog * WIND_RAMP;
-      const gust = 0.7 + 0.3 * Math.sin(this.aux * 3.1);
-      for (const p of this.players) {
-        if (p.dead) continue;
-        p.vx += Math.cos(this.aux) * strength * gust * dt;
-        p.vz += Math.sin(this.aux) * strength * gust * dt;
-      }
     } else if (hz === 'conveyor') {
       this.beltT -= dt;
       if (this.beltT <= 0) {
@@ -1198,6 +1205,21 @@ export class FreeSim {
 
   private botThink(p: FPlayer, dt: number) {
     if (this.mech === 'breaktiles') return this.botBreak(p, dt);
+    if (this.gusts.length) {
+      // Wind Gauntlet: read the arrow, walk upwind before the gust, lean into
+      // it, sometimes misjudge one (the client's normal bot: dodge.ts).
+      const b = this.windBots[p.slot];
+      windBotThink(b, p.x, p.z, this.wind, HALF, BOT_CAP, BOT_LAPSE, dt, Math.random);
+      p.tx = b.tx;
+      p.tz = b.tz;
+      p.retarget -= dt;
+      if (p.retarget <= 0) {
+        p.retarget = 0.4 + Math.random() * 0.4;
+        if (p.cd <= 0 && Math.random() < 0.15) p.input.ult = true;
+      }
+      this.steer(p);
+      return;
+    }
     p.retarget -= dt;
     if (p.retarget > 0) {
       this.steer(p);
@@ -1381,11 +1403,6 @@ export class FreeSim {
       // dodge: drift near center
       p.tx = (Math.random() - 0.5) * HALF * 0.5;
       p.tz = (Math.random() - 0.5) * HALF * 0.5;
-      if (this.mods.hz === 'wind') {
-        // Stand upwind of the middle (mirrors client dodge.ts).
-        p.tx -= Math.cos(this.aux) * HALF * 0.45 * BOT_CAP;
-        p.tz -= Math.sin(this.aux) * HALF * 0.45 * BOT_CAP;
-      }
     }
     this.steer(p);
   }
