@@ -68,3 +68,22 @@ leader session; the shared rules are in `WORKER-RULES.md` beside this file.
 - Higgsfield pictures can be fetched through `sandbox_exec` with
   `image_paths` (JPEG, under 512 KiB per call). Sound files cannot.
 - Still open from earlier rounds: see `docs/team/LEADER-PLAN.md`.
+
+## Test run on the leader branch (`9cae418` build, after the pick-ups merge)
+
+`scripts/qa/all.sh merged` + extras, 31 min, no agents running:
+
+- PASS: unused, gpu-leak 19/19, sweep 33/33, flow-back 38/38, flow-storage
+  18/18, flow-input 122/122, flow-online 30/30, flow-party 179/179, flow-misc
+  31/31, flow-sw 11/11, flow-phone 30/30, flow-img 4/4, layout 33/33, fit
+  264/264, sideways 11/11, pickups 27/27, party-socket 94/94, tv-socket
+  119/119.
+- FAIL, new: `size` 12/13 — the game script is 314 kB (brotli), budget 310 kB.
+  The pick-up art added about 4 kB. Trim it or raise the budget on purpose
+  before this goes live.
+- FAIL, known from earlier rounds: `games` frame budget, 9 of 33 games over
+  `scripts/qa/perf-baseline.json` (inferno-2 draw calls +60 %; wild-3, sky-2,
+  sky-4, mech-1, mech-3, classic-3, classic-4, classic-5 triangles +23-39 %).
+  Still needs a decision: reduce the art or accept and re-baseline.
+- Not run: `scripts/tv-browser-test.mjs`, `scripts/reconnect-browser-test.mjs`,
+  load tests.
