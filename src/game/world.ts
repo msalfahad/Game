@@ -95,18 +95,20 @@ function groundFade(halfSize: number): THREE.CanvasTexture {
 
 // Once a scenic backdrop image is behind the arena, the ground only needs to
 // be a soft halo around the board so the picture shows through everywhere else.
-function groundHalo(radius: number, innerK: number, outerK: number): THREE.CanvasTexture {
+function groundHalo(radius: number, innerK: number, outerK: number, N = 256): THREE.CanvasTexture {
+  // N: texture size. The plane is 500 units wide, so at 256 one texel is 2
+  // units: fine for a wide fade, visibly stepped for a tight one (pass 1024).
   const c = document.createElement('canvas');
-  c.width = c.height = 256;
+  c.width = c.height = N;
   const g = c.getContext('2d')!;
-  const R = 128;
+  const R = N / 2;
   const inner = Math.min(0.45, (radius * innerK) / 250) * R;
   const outer = Math.min(0.98, (radius * outerK) / 250) * R;
-  const grd = g.createRadialGradient(128, 128, inner, 128, 128, outer);
+  const grd = g.createRadialGradient(R, R, inner, R, R, outer);
   grd.addColorStop(0, 'rgba(255,255,255,1)');
   grd.addColorStop(1, 'rgba(255,255,255,0)');
   g.fillStyle = grd;
-  g.fillRect(0, 0, 256, 256);
+  g.fillRect(0, 0, N, N);
   return new THREE.CanvasTexture(c);
 }
 
@@ -119,7 +121,13 @@ addEventListener('resize', () => refitBackground?.());
 
 // Games that ship their own background picture, public/maps/<gameId>-bg.webp.
 // Add the id here when you add the file (every family has <family>-bg.webp).
-const GAME_BG = new Set(['frost-4', 'inferno-4', 'dune-4']);
+const GAME_BG = new Set(['frost-1', 'frost-4', 'inferno-4', 'dune-4']);
+// A game whose own picture has scenery worth seeing right around the board: a
+// smaller, softer ground halo in a colour taken from the picture, so the board
+// sits IN the scene instead of on a flat disc that covers it.
+const GAME_GROUND: Record<string, { col: number; halo: [number, number] }> = {
+  'frost-1': { col: 0x7d84b4, halo: [1.1, 1.9] }, // dusk-indigo ice under the snowy mountain
+};
 // Bumped per world so a picture that finishes loading after its match was quit
 // is not painted behind the next match (the scene is shared).
 let bgGen = 0;
@@ -178,13 +186,18 @@ export function buildWorld(
     // Let the picture show through: shrink the ground to a soft halo.
     const gm = groundRef?.material as THREE.MeshStandardMaterial | undefined;
     if (gm) { gm.alphaMap?.dispose(); gm.alphaMap = haloFor(); gm.needsUpdate = true; }
+    // (only once this game's OWN picture is the one on screen, not a fallback)
+    if (gm && sceneGround && ownPicture) gm.color.setHex(sceneGround.col);
   };
   let groundRef: THREE.Mesh | null = null;
   // Halo size depends on the camera: top-down boards fill the view, so the
   // ground must vanish right at their edge for the picture to show in the
   // margins; the climb corridor is narrow, so size by its width, not length.
   const topDown = game.mechanic === 'chase' || game.mechanic === 'maze' || game.mechanic === 'dodgeball';
-  const haloFor = () => topDown ? groundHalo(halfSize, 1.03, 1.3)
+  const sceneGround = GAME_GROUND[game.id];
+  let ownPicture = false; // this game's own picture loaded (not the family fallback)
+  const haloFor = () => sceneGround && ownPicture ? groundHalo(halfSize, sceneGround.halo[0], sceneGround.halo[1], 1024)
+    : topDown ? groundHalo(halfSize, 1.03, 1.3)
     : rect ? groundHalo(rect.w, 1.1, 2.2)
     : groundHalo(halfSize, 1.2, 2.5);
   // The croc raft lives in the sky family but wants a clean forest-river look —
@@ -211,6 +224,7 @@ export function buildWorld(
     if (i >= bgCandidates.length || gen !== bgGen) return;
     loader.load(bgCandidates[i], (tex) => {
       if (gen !== bgGen) { tex.dispose(); return; } // a newer world owns the scene now
+      ownPicture = ownBg.length > 0 && i === 0;
       applyBg(tex);
       // The portrait -bg pictures are already well exposed; only the darker
       // card art needs the full boost to survive the cinematic grade.

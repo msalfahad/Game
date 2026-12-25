@@ -10,7 +10,7 @@ _Audit date: 2026-07-14 · Auditor: Claude (acting Game/Technical/Art/Audio Dire
 
 ## 1. Executive Summary
 
-Bash Arena is an **original** 2–4 player Crash-Bash-style online party game built
+Bash Arena is an **original** 2–4 player online party game of one-minute arena mini-games built
 on **Three.js r160 + TypeScript + Vite** (client) and **Node.js + Socket.IO**
 (authoritative server). It ships **34 mini-games across 9 families**, full online
 play (quick-play matchmaking, party rooms with codes, FFA + 2v2), an offline
@@ -246,7 +246,7 @@ cohesive game._
 
 ---
 
-## Appendix — Nintendo Fun Test (current build)
+## Appendix — Party-game fun test (current build)
 
 Scores are for the **current shipped build**; anything < 7 is flagged for the
 improvement work above. (Fun/fairness/readability of *rules* are already strong;

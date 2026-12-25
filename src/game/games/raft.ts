@@ -8,8 +8,8 @@ import { setScore } from '../../ui/hud';
 import { tr } from '../../data/i18n';
 import { setCss, pct } from '../../ui/domcache';
 
-// CROC RIVER RAFT (Sky tier 1) — a CO-OP river run inspired by Mario Party's
-// River Survival. All four heroes ride ONE big raft, TWO in front and TWO in the
+// CROC RIVER RAFT (Sky tier 1) — a CO-OP river run where one raft is shared.
+// All four heroes ride ONE big raft, TWO in front and TWO in the
 // back. You PADDLE it yourself with LEFT/RIGHT strokes (kayak-style): paddle both
 // sides to surge straight, one side to steer — there's no automatic speed, so
 // keep paddling. Easy crocodiles bump you (they can't sink you). Blast through

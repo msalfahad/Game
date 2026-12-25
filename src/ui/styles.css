@@ -927,6 +927,22 @@ h1.logo { font-size: calc(clamp(40px, min(17.5vw, var(--vh) * 11.5), 84px * var(
 #scrSeries .serScore { margin-bottom: 0; } #scrSeries .serGame { margin: 0; max-width: 100%; }
 .reactBar { margin-top: 0 !important; gap: calc(8px * var(--ui)) !important; flex-wrap: nowrap !important; max-width: 100%; }
 .reactBar .reactBtn { min-width: calc(46px * var(--ui)); min-height: calc(46px * var(--ui)); font-size: calc(18px * var(--ui)) !important; padding: 4px 8px !important; box-shadow: none; }
+/* The shortest phones (320-375 wide, under 570 tall): the longest rules cards were
+   up to 56 px taller than the screen, so the LEAVE button was cut off. The card
+   keeps its text size; the things around it give up the room. */
+#scrSeries.tighter > .tinyTag { display: none; }
+#scrSeries.tighter .serCount:not(.count3) { font-size: calc(40px * var(--ui) * max(.7, var(--fit))); }
+/* (face and points side by side under the name instead of stacked) */
+#scrSeries.tighter .pSeat { padding: 3px 2px; gap: 1px 5px; flex-direction: row; flex-wrap: wrap; justify-content: center; }
+#scrSeries.tighter .pSeat .n { flex: 0 0 100%; order: -1; text-align: center; }
+#scrSeries.tighter .pSeat .pFace { width: 22px; height: 22px; border-width: 2px; }
+#scrSeries.tighter .pSeat em { font-size: 16px; }
+html[lang=ar] #scrSeries.tighter :is(.htRow, .htTip) { line-height: 1.34; }
+#scrSeries.tighter .pSeat.lead::after { top: -9px; font-size: 12px; }
+#scrSeries.tighter .htCard { padding-top: 7px; padding-bottom: 7px; gap: 3px; }
+#scrSeries.tighter .htTip { padding-top: 3px; padding-bottom: 3px; }
+#scrSeries.tighter .reactBar .reactBtn { min-height: 44px; }
+#scrSeries.tighter > #serLeave { min-height: 44px; padding-top: 5px; padding-bottom: 5px; }
 #onlineResList { width: min(100%, calc(340px * var(--ui))); }
 #boardList { width: min(100%, calc(420px * var(--ui))) !important; }
 #netLost { top: 0; left: 0; right: 0; bottom: auto; height: var(--app-h); padding: var(--sat) var(--sar) var(--sab) var(--sal); }

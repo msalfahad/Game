@@ -10,7 +10,7 @@ import { setScore, setObjective } from '../../ui/hud';
 import { tr } from '../../data/i18n';
 
 // FOOT BRAWL (Wildwood tier 4). A simple, chunky, zoomed-in 2v2 table-football
-// (Mario-Party ice-hockey feel). BLUE (left) vs RED (right); an ATTACKER + a
+// (arcade ice-hockey feel). BLUE (left) vs RED (right); an ATTACKER + a
 // DEFENDER per team slide up/down their rails and whack a fast ball into the
 // rival goal. Two team abilities that reward playing together:
 //   • SMASH — a cannon shot (needs the ball, 3s), stuns the first blocker.

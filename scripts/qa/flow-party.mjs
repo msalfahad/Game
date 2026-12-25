@@ -138,8 +138,8 @@ try {
       await page.goto(`${stat.base}?debug=1&server=${encodeURIComponent(silent.url)}`, { waitUntil: 'load' });
       await page.waitForTimeout(800);
       const title = await page.evaluate(() => [...document.querySelectorAll('#scrTitle > button, #scrTitle #titleChips button')].filter((b) => b.getClientRects().length && b.id !== 'serverWarn').map((b) => b.id || b.dataset.go)); // (this page was opened with ?server=, so the "another game server" warning is up)
-      c.ok(title.join() === 'playBtn,scrChar,onlineBtn,dailyBtn,boardBtn,tuneBtn,settingsBtn,langBtn', 'title: PLAY, PICK A GAME, PLAY WITH FRIENDS, daily, leaderboard, (debug: tuning,) settings, language — in that order', title.join());
-      c.ok(await page.evaluate(() => !document.getElementById('quickBtn') && !document.querySelector('#scrTitle #tvBtn') && !document.getElementById('btnQuickPlay')), 'the separate QUICK PLAY / PLAY ONLINE / TV buttons are gone from the title');
+      c.ok(title.join() === 'playBtn,scrChar,onlineBtn,dailyBtn,boardBtn,tvBtn,tuneBtn,settingsBtn,langBtn', 'title: PLAY, PICK A GAME, PLAY WITH FRIENDS, daily, leaderboard, CONNECT TO TV, (debug: tuning,) settings, language — in that order', title.join());
+      c.ok(await page.evaluate(() => !document.getElementById('quickBtn') && !document.getElementById('btnQuickPlay') && /CONNECT TO TV/.test(document.querySelector('#scrTitle #tvBtn')?.textContent ?? '')), 'the separate QUICK PLAY / PLAY ONLINE buttons are gone from the title; the one TV entry says CONNECT TO TV');
       c.ok(/PLAY$/.test(await txt(page, '#playBtn')) && /PLAY WITH FRIENDS/.test(await txt(page, '#onlineBtn')), 'the two play buttons say PLAY and PLAY WITH FRIENDS', `${await txt(page, '#playBtn')} | ${await txt(page, '#onlineBtn')}`);
       const t0 = Date.now();
       await page.click('#playBtn');
@@ -335,7 +335,7 @@ try {
           cols: ['pod1', 'pod2', 'pod3'].map((k) => { const e = document.querySelector('#partyPodium .' + k); return e ? { name: e.querySelector('.podStep span').textContent, pts: e.querySelector('.podPts').textContent, you: e.classList.contains('you') } : null; }),
           below: [...document.querySelectorAll('#onlineResList .resRow')].map((r) => ({ rk: r.querySelector('.rk').textContent, face: r.querySelector('[data-face]').dataset.face, pts: r.querySelector('.rs').textContent, you: r.classList.contains('you') })),
           title: document.getElementById('onlineOverTitle').textContent, again: !document.getElementById('onlineRematch').classList.contains('hidden'), home: document.getElementById('onlineFindNew').textContent,
-          fits: document.getElementById('scrOnlineOver').scrollHeight <= innerHeight + 1 && getComputedStyle(document.getElementById('scrOnlineOver')).overflowX === 'hidden',
+          fits: document.getElementById('scrOnlineOver').scrollHeight <= innerHeight + 1 && ['hidden', 'clip'].includes(getComputedStyle(document.getElementById('scrOnlineOver')).overflowX),
         }));
         c.ok(pod.scr === 'scrOnlineOver' && !st.running, T(`the podium comes after game ${nGames}`), pod.scr);
         // The order the rules give: points, then 1st places, then the last game.
@@ -517,7 +517,7 @@ try {
       pts: ['pod1', 'pod2', 'pod3'].map((k) => parseInt(document.querySelector(`#partyPodium .${k} .podPts`)?.textContent ?? '', 10)).concat(parseInt(document.querySelector('#onlineResList .rs')?.textContent ?? '', 10)),
       sub: document.getElementById('onlineOverSub').textContent, again: document.getElementById('onlineRematch').textContent, room: !document.getElementById('onlineToParty').classList.contains('hidden'),
       // (the winner's turning rays are decoration wider than the phone: the screen must simply not scroll sideways)
-      fits: getComputedStyle(document.getElementById('scrOnlineOver')).overflowX === 'hidden' && document.getElementById('scrOnlineOver').scrollHeight <= innerHeight + 1,
+      fits: ['hidden', 'clip'].includes(getComputedStyle(document.getElementById('scrOnlineOver')).overflowX) && document.getElementById('scrOnlineOver').scrollHeight <= innerHeight + 1,
       wide: [...document.querySelectorAll('#scrOnlineOver *')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && !e.closest('.confetti, .podRays') && (r.right > innerWidth + 0.5 || r.left < -0.5); }).map((e) => `${e.tagName}#${e.id}.${String(e.className).slice(0, 16)} ${Math.round(e.getBoundingClientRect().left)}..${Math.round(e.getBoundingClientRect().right)}`).slice(0, 6),
     }));
     c.ok(over && pod.cols === 3 && pod.below === 1 && pod.pts.join() === '10,6,3,1', 'online podium: top 3 on the steps, 4th below, with their points', JSON.stringify(pod));

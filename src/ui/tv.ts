@@ -10,6 +10,7 @@ import type {
 import { rankParty } from '../net/protocol';
 import { howTo, gameName } from '../data/howto';
 import { store } from '../core/storage';
+import { refreshViewport } from '../core/viewport';
 import { hideScreens } from './screens';
 import { hideOnlineScreens } from './online';
 import { drawQr } from './qr';
@@ -138,7 +139,9 @@ export function startTv(h: TvHooks, fromGesture = false) {
   build();
   showTv('scrTv');
   // 4K TVs: the engine caps the canvas at about 1920x1080 in TV mode (see
-  // tierSpec in core/engine.ts); a resize event makes it re-read the size now.
+  // tierSpec in core/engine.ts); the screen size did not change, so ask for the
+  // re-read explicitly (a `resize` event with an unchanged size is ignored).
+  refreshViewport();
   dispatchEvent(new Event('resize'));
 
   // The TV owns the lobby / series events on this page (the phone UI in

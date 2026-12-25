@@ -96,7 +96,8 @@ try {
   const rejoin = await tv.p.evaluate(() => window.__TV_REJOINED ?? null);
   check('TV reloaded mid-match re-attaches to the running series (not a new lobby)', back && rejoin?.live === true, `match back on screen ${took} ms after the reload began`);
   const heads2 = await tv.p.evaluate(() => [...document.querySelectorAll('#hudHeads .head')].map((h) => h.innerText.replace(/\s+/g, ' ')));
-  check('same players on the re-attached TV', /SARA/.test(heads2[0] ?? '') && /DAD/.test(heads2[1] ?? ''), JSON.stringify(heads2));
+  // (the two test phones never move, so by now the server's idle rule may have handed Dad's seat to a bot)
+  check('same room on the re-attached TV: four seats, Sara first', heads2.length === 4 && /SARA/.test(heads2[0] ?? '') && (/DAD/.test(heads2[1] ?? '') || /🤖/.test(heads2[1] ?? '')), JSON.stringify(heads2));
   const tt = await tv.p.evaluate(() => window.__TV_TIMES);
   log(`info: reloaded TV page, ms after its navigation started: page script running ${tt.boot}, signed in ${tt.ready}, match:start received ${tt.start} (the rest is building the 3D scene in this software-rendered browser)`);
   check('the server puts the reloaded TV back into the match within 1.5 s of its sign-in', tt.start - tt.ready < 1500, `${tt.start - tt.ready} ms`);

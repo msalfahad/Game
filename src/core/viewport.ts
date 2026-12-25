@@ -185,6 +185,18 @@ export function matchInsets(): Insets {
 let headsH = 0;
 
 /**
+ * Re-run everything that depends on the viewport even though its size did not
+ * change — for a switch that changes how the same screen is drawn (TV mode caps
+ * the canvas resolution). A plain `resize` event is not enough: update() skips
+ * its listeners when the measured size is the same.
+ */
+export function refreshViewport() {
+  measure();
+  for (const fn of listeners) fn();
+  fitNow();
+}
+
+/**
  * The score cards are not always the same height (long scores such as "32M",
  * lives, laps), and the clock hangs right under them: publish the real height
  * of the row as --heads-h so the clock and the objective move down with it.

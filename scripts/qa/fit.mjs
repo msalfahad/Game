@@ -136,7 +136,7 @@ function problems(opts) {
         let clipBy = null;
         for (let n = el; n && !n.classList.contains('screen') && n !== document.body; n = n.parentElement) {
           const o = getComputedStyle(n);
-          if (o.overflowX === 'hidden' && n !== el && (o.textOverflow === 'ellipsis' || n.tagName === 'BUTTON' || n.classList.contains('famCard') || n.classList.contains('cc') || n.classList.contains('gameBtn') || n.classList.contains('podStep') || n.classList.contains('head'))) { clipBy = n; break; }
+          if ((o.overflowX === 'hidden' || o.overflowX === 'clip') && n !== el && (o.textOverflow === 'ellipsis' || n.tagName === 'BUTTON' || n.classList.contains('famCard') || n.classList.contains('cc') || n.classList.contains('gameBtn') || n.classList.contains('podStep') || n.classList.contains('head'))) { clipBy = n; break; }
         }
         const er = clipBy ? clipBy.getBoundingClientRect() : r;
         if (er.left < lim.l - 1 || er.right > lim.r + 1 || er.top < lim.t - 1 || er.bottom > lim.b + 1) {
@@ -157,7 +157,7 @@ function problems(opts) {
             }
           }
         }
-        if (el.scrollWidth > el.clientWidth + 1 && cs.overflowX === 'hidden' && cs.textOverflow !== 'ellipsis' && ownText && cs.whiteSpace === 'nowrap') out.push(`TEXT CUT in ${name(el)} (${el.scrollWidth} > ${el.clientWidth})`);
+        if (el.scrollWidth > el.clientWidth + 1 && (cs.overflowX === 'hidden' || cs.overflowX === 'clip') && cs.textOverflow !== 'ellipsis' && ownText && cs.whiteSpace === 'nowrap') out.push(`TEXT CUT in ${name(el)} (${el.scrollWidth} > ${el.clientWidth})`);
       }
     }
     // 2. buttons on top of each other
