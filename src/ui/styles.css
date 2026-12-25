@@ -688,7 +688,7 @@ html[dir=rtl] .htName small { text-align: right; }
 .partyPodium .podStep b { color: var(--medal); }
 #scrOnlineOver:not(.hidden) .podStep { animation: stepUp .46s cubic-bezier(.2, 1.3, .4, 1) backwards; }
 #scrOnlineOver:not(.hidden) .pod3 .podStep { animation-delay: .05s; } #scrOnlineOver:not(.hidden) .pod2 .podStep { animation-delay: .17s; } #scrOnlineOver:not(.hidden) .pod1 .podStep { animation-delay: .3s; }
-#scrOnlineOver { gap: 8px; overflow-x: hidden; } /* (the winner's turning rays are wider than a phone) */
+#scrOnlineOver { gap: 8px; } /* (the winner's turning rays are wider than a phone: every .screen clips, see MOBILE FIT) */
 #scrOnlineOver h2.win { color: var(--gold); }
 
 /* "Online play is not switched on yet" / "you were away". */
@@ -781,6 +781,11 @@ button, select, input, [role=button], .diff, .cc, .famCard, .gameBtn { touch-act
 .screen > * { flex-shrink: 0; max-width: 100%; }
 /* Last resort (see viewport.ts): at the smallest size it still does not fit, so it may scroll. */
 .screen.fitScroll { overflow-x: hidden; overflow-y: auto; touch-action: pan-y; -webkit-overflow-scrolling: touch; }
+/* A menu never moves sideways. Some art (the title's rays and heroes, the winner's rays) is wider
+   than a phone on purpose; `hidden` hides it but still lets a script, a focus jump or an old
+   browser's rubber band slide the screen over to it. `clip` makes the screen no scroll container
+   at all. (viewport.ts puts back anything that moves sideways anyway, for browsers without clip.) */
+@supports (overflow: clip) { .screen:not(.fitScroll) { overflow: clip; } }
 /* A real list: it takes the height that is left and scrolls inside itself. */
 .setList, #boardList, #scrGames .gameRow, #onlineResList { flex: 0 1 auto; min-height: min(150px, 100%); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
   touch-action: pan-y; -webkit-overflow-scrolling: touch; scrollbar-width: none; }

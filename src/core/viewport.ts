@@ -334,6 +334,13 @@ function lockGestures() {
   document.addEventListener('contextmenu', (e) => { if (!isTextField(e.target as Element)) e.preventDefault(); });
   document.addEventListener('selectstart', (e) => { if (!isTextField(e.target as Element)) e.preventDefault(); });
   document.addEventListener('dragstart', (e) => e.preventDefault());
+  // Nothing in the game scrolls sideways. If a screen or a list was moved sideways anyway (a
+  // focus jump, a script, an old browser's rubber band over art that is wider than the phone),
+  // put it back at once. Text fields scroll their own text and are left alone.
+  document.addEventListener('scroll', (e) => {
+    const t = e.target;
+    if (t instanceof HTMLElement && t.scrollLeft !== 0 && !isTextField(t)) t.scrollLeft = 0;
+  }, true);
   // After the keyboard closes iOS can leave the page panned up: put it back.
   document.addEventListener('focusout', (e) => {
     if (!isTextField(e.target as Element)) return;
