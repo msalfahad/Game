@@ -34,7 +34,7 @@ interface Worn {
 }
 
 const LABEL: Record<PowerupKind, string> = {
-  speed: 'SPEED BOOST', shield: 'SHIELD', giant: 'GIANT FORM', magnet: 'MAGNET', heal: 'HEALING ORB',
+  speed: 'SPEED BOOST', shield: 'SHIELD', giant: 'GIANT FORM', magnet: 'MAGNET', heal: 'HEALTH UP',
 };
 const DURATION = 6;
 const WORN_SIZE = 3.4;

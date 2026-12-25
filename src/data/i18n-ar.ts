@@ -363,7 +363,7 @@ export const AR: Record<string, string> = {
   'SHIELD': 'درع',
   'GIANT FORM': 'الحجم العملاق',
   'MAGNET': 'مغناطيس',
-  'HEALING ORB': 'كرة الشفاء',
+  'HEALTH UP': 'زادت الصحة',
   'SPEED RUSH': 'اندفاع السرعة',
   'GIANT MODE': 'وضع العمالقة',
   'SLOW-MO': 'حركة بطيئة',
