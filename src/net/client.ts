@@ -6,6 +6,7 @@ import type {
   AfkRemovedMsg, AfkWarnMsg, PartyResultMsg, SeatUpdateMsg,
 } from './protocol';
 import { store } from '../core/storage';
+import { wireDance } from '../data/cosmetics';
 import {
   BLOCKED_AFTER_MS, CONNECT_DEADLINE_MS, ConnectError, blockedError, connectStatus, noAnswerError,
   probeUntilAwake, refusalError, type ConnectStatus,
@@ -383,7 +384,8 @@ export class Net {
   }
 
   setHero(heroKey: string) {
-    this.socket?.emit('hero', heroKey);
+    // With the hero goes the winner dance it wears (nothing for the hero's own dance).
+    this.socket?.emit('hero', heroKey, wireDance(heroKey));
   }
   joinQueue() {
     this.socket?.emit('queue:join');

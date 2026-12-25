@@ -143,7 +143,7 @@ io.on('connection', (socket) => {
   // Connection-quality probe: answered at once through the acknowledgement.
   on('net:ping', 'ping', false, (...args) => ack(args)?.(Date.now()));
 
-  on('hero', 'lobby', true, (heroKey) => lobby.setHero(socket.id, heroKey));
+  on('hero', 'lobby', true, (heroKey, dance) => lobby.setHero(socket.id, heroKey, dance));
   on('queue:join', 'lobby', true, () => lobby.joinQueue(socket.id));
   on('queue:leave', 'lobby', true, () => lobby.leaveQueue(socket.id));
   on('room:create', 'lobby', true, (...args) => {

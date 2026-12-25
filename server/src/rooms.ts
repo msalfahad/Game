@@ -7,7 +7,7 @@ import { recordForfeit, recordGameXp, recordParty, type Account } from './accoun
 import { HEROES } from './heroes.js';
 import { cleanInput, cleanRoomCode, cleanShortText, teamWinner, tieOrder } from './guard.js';
 import {
-  MAX_PLAYERS, PARTY_GAMES, PARTY_MAX_PER_WORLD, AFK_IDLE_SEC, AFK_IDLE_SLOW_SEC, AFK_SLOW_MECHANICS, AFK_WARN_SEC, AFK_MIN_ACTIVE_SEC,
+  MAX_PLAYERS, PARTY_GAMES, PARTY_MAX_PER_WORLD, DANCE_IDS, AFK_IDLE_SEC, AFK_IDLE_SLOW_SEC, AFK_SLOW_MECHANICS, AFK_WARN_SEC, AFK_MIN_ACTIVE_SEC,
   partyPoints, pickPartyGames, rankParty,
   type MatchEndMsg, type MatchMode, type MatchPlayerInfo, type MatchStartMsg,
   type QueueUpdateMsg, type RematchUpdateMsg, type RoomUpdateMsg, type PartyResultMsg, type SeatUpdateMsg,
@@ -113,6 +113,7 @@ interface Session {
   socket: Socket;
   account: Account;
   heroKey: string;
+  dance: string; // the winner dance sent with the hero: one of DANCE_IDS, or '' for the hero's own
   team: number; // 0 | 1, used when the room is in 2v2 mode
   roomCode: string | null;
   inQueue: boolean;
@@ -156,6 +157,7 @@ export class Lobby {
       socket,
       account,
       heroKey: HEROES[0].key,
+      dance: '',
       team: 0,
       roomCode: null,
       inQueue: false,
@@ -166,11 +168,13 @@ export class Lobby {
     });
   }
 
-  setHero(socketId: string, heroKey: unknown) {
+  setHero(socketId: string, heroKey: unknown, dance?: unknown) {
     const s = this.sessions.get(socketId);
     if (!s || typeof heroKey !== 'string') return;
     if (s.series) return; // the hero is fixed for the length of a series
     if (HEROES.some((h) => h.key === heroKey)) s.heroKey = heroKey;
+    // The dance comes from the player's device: only a known id is kept, anything else means the hero's own dance.
+    s.dance = typeof dance === 'string' && DANCE_IDS.includes(dance) ? dance : '';
     if (s.roomCode) this.broadcastRoom(s.roomCode);
   }
 
@@ -221,6 +225,7 @@ export class Lobby {
       seat.socketId = socketId;
       s.series = state;
       s.heroKey = seat.heroKey;
+      s.dance = seat.dance ?? '';
       s.team = seat.team;
       if (state.emptyTimer) { clearTimeout(state.emptyTimer); state.emptyTimer = null; }
       const room = state.room && this.rooms.get(state.room.code) === state.room ? state.room : null;
@@ -596,7 +601,7 @@ export class Lobby {
   private buildSeats(humans: Session[], mode: MatchMode): MatchSeat[] {
     const seats: MatchSeat[] = humans.map((s) => ({
       socketId: s.socket.id, name: s.account.name, heroKey: s.heroKey,
-      team: mode === '2v2' ? s.team : 0,
+      team: mode === '2v2' ? s.team : 0, dance: s.dance || undefined,
     }));
     const usedHeroes = new Set(seats.map((s) => s.heroKey));
     const botPool = HEROES.filter((h) => !usedHeroes.has(h.key));
@@ -643,6 +648,7 @@ export class Lobby {
       } else sess.heroKey = seat.heroKey; // a player already wears it: play the seat's hero
       seat.socketId = id;
       seat.name = sess.account.name;
+      seat.dance = sess.dance || undefined;
       state.afkName[slot] = null;
       this.resetIdle(state, slot);
       this.releaseHolds(sess.account.token, state);
@@ -685,6 +691,7 @@ export class Lobby {
       // or the held seat of someone who dropped and may come back.
       if (s.socketId === null && state.afkName[i]) info.forName = state.afkName[i]!;
       else if (s.socketId === null && state.owners[i]) { info.forName = s.name; info.away = true; }
+      if (s.dance) info.dance = s.dance;
       return info;
     });
   }
@@ -1031,6 +1038,7 @@ export class Lobby {
     // The bot's own name on the cards; who it plays for travels as forName.
     state.afkName[slot] = name;
     seat.name = (HEROES.find((h) => h.key === seat.heroKey)?.name ?? 'Bot') + ' (bot)';
+    seat.dance = undefined; // a bot dances the hero's own dance
     this.quietDetach = true; // one 'afk' seat update below, not a 'left' one as well
     try {
       if (sess?.roomCode && state.room?.code === sess.roomCode) this.leaveRoom(id); // out of the party room as well
@@ -1131,6 +1139,7 @@ export class Lobby {
       // Left on purpose: an ordinary bot plays on under the hero's name.
       state.afkName[slot] = leftName;
       state.seats[slot].name = (HEROES.find((h) => h.key === state.seats[slot].heroKey)?.name ?? 'Bot') + ' (bot)';
+      state.seats[slot].dance = undefined; // a bot dances the hero's own dance
     }
     if (!state.seats.some((x) => x.socketId)) {
       // Nobody is connected. While a seat is held the series plays on for a

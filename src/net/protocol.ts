@@ -60,7 +60,16 @@ export interface MatchPlayerInfo {
   forName?: string;
   /** The seat is held for its owner, who dropped and may come back (a bot plays meanwhile). */
   away?: boolean;
+  /** The winner dance this player wears, when it is not the hero's own: one of DANCE_IDS. Bots never have one. */
+  dance?: string;
 }
+
+/**
+ * The winner dances a player can earn and wear on any hero (the client's locker
+ * decides who owns which: src/data/cosmetics.ts). Sent with the hero; anything
+ * else is ignored and the seat shows the hero's own dance.
+ */
+export const DANCE_IDS = ['star', 'side', 'clap', 'crown'];
 export interface MatchStartMsg {
   gameId: string;
   mode: MatchMode;

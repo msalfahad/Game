@@ -46,6 +46,8 @@ export interface MatchSeat {
   name: string;
   heroKey: string;
   team: number;
+  /** The winner dance the player wears (one of DANCE_IDS); not set = the hero's own. Never used by the sim. */
+  dance?: string;
 }
 
 export class MatchSim {
