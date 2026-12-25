@@ -159,7 +159,7 @@ export const HOWTO: Record<string, HowTo> = {
     move: 'Drag to run. Robbers: tap TORCH to turn your light on and off.',
     keys: 'Arrows or WASD = run · Space = TORCH',
     goal: 'One player is the COP. Three are ROBBERS. Robbers shine their torches on the cop.',
-    win: 'Robbers win when the COP BLINDED bar is full. The cop wins if time runs out first.',
+    win: 'Robbers win when the COP BLINDED bar is full. The cop wins if time runs out first. The robber who lit the cop the longest takes 1st place among the robbers.',
     tip: 'Robbers: shine together to fill the bar faster. Cop: touch a robber from behind to stun them.',
   },
 
