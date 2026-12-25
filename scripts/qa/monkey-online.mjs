@@ -136,7 +136,7 @@ if (want('O2')) {
       await A.page.click('#btnCreateParty'); await waitScr(A, 'scrParty', 6000);
       const code = (await A.page.textContent('#partyCode')).trim();
       B.code = code;
-      await B.page.click('#btnJoinParty');
+      await B.page.click('#btnJoinParty'); await B.page.fill('#codeAskIn', code); await B.page.click('#codeAskOk');
       const ok = await waitScr(B, 'scrParty', 6000);
       await A.page.waitForTimeout(300);
       return ok && code;
@@ -145,7 +145,7 @@ if (want('O2')) {
     c.ok(!!(await party()), 'O2 host creates a party, guest joins by code');
     await B.page.click('#partyLeave');
     await cleanMenu(B, 'scrOnlineHome', 'O2 lobby: guest LEAVE returns to the online home');
-    await B.page.click('#btnJoinParty');
+    await B.page.click('#btnJoinParty'); await B.page.fill('#codeAskIn', B.code); await B.page.click('#codeAskOk');
     c.ok(await waitScr(B, 'scrParty', 6000), 'O2 lobby: guest can join the same party again');
     await A.page.waitForTimeout(300);
     // --- countdown: guest leaves the series before game 1

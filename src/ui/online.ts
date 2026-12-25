@@ -444,7 +444,7 @@ export function buildOnlineScreens(h: OnlineHooks) {
     } else setErr('Could not open a room. Please try again.');
   });
   $('btnJoinParty').addEventListener('click', async () => {
-    const code = prompt(t('Enter the 4-letter party code:'));
+    const code = await askPartyCode();
     if (code) await joinPartyCode(code);
   });
   $('partyInvite').addEventListener('click', () => {
@@ -724,7 +724,43 @@ function setErr(text: string) {
   if (el) el.textContent = text;
 }
 
+/**
+ * Ask for the party code in the page itself. The browser's own text box froze
+ * the page while it was open, so the phone could not answer the server's
+ * "still there?" and was dropped after 15 seconds: a friend who took that long
+ * to type four letters was told the room did not exist.
+ */
+function askPartyCode(): Promise<string | null> {
+  return new Promise((res) => {
+    document.getElementById('codeAsk')?.remove();
+    const d = document.createElement('div');
+    d.id = 'codeAsk';
+    d.innerHTML = `<div class="box">
+      <b>${t('Enter the 4-letter party code:')}</b>
+      <input id="codeAskIn" type="text" maxlength="4" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go" aria-label="${t('Enter the 4-letter party code:')}">
+      <div class="row"><button class="alt" id="codeAskNo">${t('CANCEL')}</button><button id="codeAskOk" disabled>${t('JOIN')}</button></div>
+    </div>`;
+    document.body.appendChild(d);
+    const inp = d.querySelector<HTMLInputElement>('#codeAskIn')!;
+    const okBtn = d.querySelector<HTMLButtonElement>('#codeAskOk')!;
+    const done = (v: string | null) => { d.remove(); res(v); };
+    inp.addEventListener('input', () => {
+      inp.value = inp.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
+      okBtn.disabled = inp.value.length !== 4;
+    });
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && inp.value.length === 4) done(inp.value); });
+    okBtn.addEventListener('click', () => done(inp.value));
+    d.querySelector('#codeAskNo')!.addEventListener('click', () => done(null));
+    d.addEventListener('click', (e) => { if (e.target === d) done(null); });
+    inp.focus();
+  });
+}
+
 async function joinPartyCode(code: string) {
+  // The connection may have just dropped (the phone was in another app): give
+  // the automatic re-connect a few seconds before asking, instead of calling
+  // a room "not found" that was never asked for.
+  for (let i = 0; i < 40 && !net.connected; i++) await new Promise((r) => setTimeout(r, 200));
   net.setHero(hero.key);
   const ok = await net.joinRoom(code.trim().toUpperCase());
   if (ok) {

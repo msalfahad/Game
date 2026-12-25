@@ -405,6 +405,7 @@ export const AR: Record<string, string> = {
   'CREATE PARTY': 'أنشئ غرفة',
   'Get a 4-letter code, friends join you.': 'احصل على رمز من 4 أحرف لينضم إليك أصدقاؤك.',
   'JOIN PARTY': 'انضم إلى غرفة',
+  'JOIN': 'انضم',
   'Enter a friend\'s room code.': 'أدخل رمز غرفة صديقك.',
   'FINDING PLAYERS': 'جارٍ البحث عن لاعبين',
   'Waiting': 'انتظار',
