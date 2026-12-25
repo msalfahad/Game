@@ -194,9 +194,26 @@ export function showHowLine(icon: string, text: string) {
 export function placeHowLine() {
   const e = document.getElementById('howLine');
   if (!e || e.style.display === 'none') return;
+  const blockers = Array.from(document.querySelectorAll<HTMLElement>('body > div[id$="UI"] button, #abilityHint, #jumpBtn'));
+  // Upright the ribbon sits in the bottom corner beside the thumb buttons
+  // (styles.css): first make room for a wide button stack, so it is not
+  // lifted over the near edge of the board.
+  e.style.left = e.style.right = '';
+  if (innerHeight > innerWidth) {
+    const lefty = document.documentElement.classList.contains('lefty');
+    let edge = lefty ? 0 : innerWidth;
+    for (const b of blockers) {
+      const br = b.getBoundingClientRect();
+      if (br.width === 0 || br.height === 0 || br.top < innerHeight * 0.45) continue;
+      if (lefty ? br.right < innerWidth * 0.5 : br.left > innerWidth * 0.5) edge = lefty ? Math.max(edge, br.right) : Math.min(edge, br.left);
+    }
+    const now = e.getBoundingClientRect();
+    if (lefty ? edge > now.left - 8 && now.right - edge - 8 >= 170 : edge < now.right + 8 && edge - 8 - now.left >= 170) {
+      if (lefty) e.style.left = edge + 8 + 'px'; else e.style.right = innerWidth - edge + 8 + 'px';
+    }
+  }
   const r = e.getBoundingClientRect();
   let top = innerHeight - 12; // lowest allowed bottom edge of the ribbon
-  const blockers = Array.from(document.querySelectorAll<HTMLElement>('body > div[id$="UI"] button, #abilityHint, #jumpBtn'));
   for (const b of blockers) {
     const br = b.getBoundingClientRect();
     if (br.width === 0 || br.height === 0) continue; // hidden button

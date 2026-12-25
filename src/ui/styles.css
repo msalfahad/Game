@@ -826,6 +826,14 @@ h1.logo { font-size: calc(clamp(40px, min(17.5vw, var(--vh) * 11.5), 84px * var(
 :root { --hud-row: max(58px * var(--hud), var(--heads-h, 0px) * 1.09 + 1px); }
 #clock { top: calc(var(--sat) + 6px * var(--hud) + var(--hud-row)); font-size: calc(19px * var(--hud)); padding: calc(4px * var(--hud)) calc(14px * var(--hud)); }
 #objective { top: calc(var(--sat) + 42px * var(--hud) + var(--hud-row)); font-size: calc(14px * var(--hud)); max-width: calc(var(--app-w) * .92 - var(--sal) - var(--sar)); }
+/* The control reminder of the first seconds: upright it goes in the bottom
+   corner BESIDE the thumb button (hud.ts lifts it above any button it would
+   still touch), so it is over empty ground and not over the near edge of the board. */
+@media (orientation: portrait) {
+  #howLine { left: calc(var(--sal) + 10px); right: calc(var(--sar) + 124px * var(--ctl-zoom)); transform: none; width: auto; max-width: none; margin-bottom: var(--sab);
+    font-size: calc(13px * var(--hud)); padding: 6px 10px 6px 8px; }
+  html.lefty #howLine { left: calc(var(--sal) + 124px * var(--ctl-zoom)); right: calc(var(--sar) + 10px); }
+}
 #mute { top: calc(var(--sat) + 28px * var(--hud)); right: calc(var(--sar) + 6px); width: calc(44px * var(--hud)); height: calc(44px * var(--hud)); font-size: calc(18px * var(--hud)); }
 #quit { top: calc(var(--sat) + 28px * var(--hud)); left: calc(var(--sal) + 6px); width: calc(44px * var(--hud)); height: calc(44px * var(--hud)); font-size: calc(18px * var(--hud)); }
 #quit.ask { width: auto; }
