@@ -1303,3 +1303,19 @@ html[dir=rtl] :is(.tvScoreWins, .tvOverWins, .tvPodStep em, .tvSerCount) { direc
   #scrTvOver .tvOverList { width: 92vw; } #scrTvOver .tvOverTitle { font-size: 7vw; }
 }
 /* --- PARTY (round 4) on the TV — END */
+
+/* WINNERS' STAGE — the final results stand in a festival stadium at night
+   (public/maps/winners.webp) instead of on a plain dark panel. The picture is
+   only fetched when one of these screens is first shown. The veil keeps the
+   title, the podium labels and the buttons readable on top of it. */
+#scrOver, #scrOnlineOver, #scrTvOver {
+  background:
+    linear-gradient(180deg, rgba(10, 12, 34, .46) 0%, rgba(10, 12, 34, .1) 24%, rgba(10, 12, 34, .28) 52%, rgba(8, 10, 28, .82) 78%, rgba(8, 10, 28, .94) 100%),
+    url('/maps/winners.webp') 50% 0 / cover no-repeat,
+    #0D1026;
+}
+@media (orientation: landscape) {
+  #scrOver, #scrOnlineOver, #scrTvOver { background-position: 0 0, 50% 22%, 0 0; }
+}
+:is(#scrOver, #scrOnlineOver) > :is(h2, .tag) { text-shadow: 0 3px 0 rgba(8, 10, 30, .85), 0 0 18px rgba(8, 10, 30, .9); }
+:is(#scrOver, #scrOnlineOver) > h2.win { text-shadow: 0 4px 0 #8A5A00, 0 0 26px rgba(255, 210, 63, .7), 0 0 14px rgba(8, 10, 30, .9); }

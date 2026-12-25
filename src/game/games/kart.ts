@@ -40,6 +40,13 @@ const KERB_KEEP = 0.35;
 // Bots hold the SPEED button this share of the time: 60 / 68 / 76 / 83 %.
 const BOT_BOOST = 0.35;
 const BOT_BOOST_CAP = 0.5;
+// Catch-up: a bot more than CATCHUP_FROM laps behind the leader holds SPEED
+// more (+CATCHUP_GAIN of the time per further lap, at most +CATCHUP_MAX), so a
+// runaway leader still has someone on their tail at the flag. A close race is
+// untouched. (A good driver was finishing two laps clear of every bot.)
+const CATCHUP_FROM = 0.5;
+const CATCHUP_GAIN = 0.4;
+const CATCHUP_MAX = 0.3;
 
 export class KartGame implements GameModule {
   readonly stickMode = 'float' as const;
@@ -564,7 +571,11 @@ export class KartGame implements GameModule {
     this.botBoostT[i] = (this.botBoostT[i] ?? 0) - dt;
     if (this.botBoostT[i] <= 0) {
       this.botBoostT[i] = 0.4 + Math.random() * 0.6;
-      this.botBoostOn[i] = Math.random() < BOT_BOOST + this.ctx.diff.cap * BOT_BOOST_CAP;
+      let lead = -Infinity;
+      for (const pr of this.progress) if (pr > lead) lead = pr;
+      const behind = (lead - (this.progress[i] ?? lead)) / (Math.PI * 2); // laps
+      const catchUp = Math.max(0, Math.min(CATCHUP_MAX, (behind - CATCHUP_FROM) * CATCHUP_GAIN));
+      this.botBoostOn[i] = Math.random() < BOT_BOOST + this.ctx.diff.cap * BOT_BOOST_CAP + catchUp;
     }
     return !!this.botBoostOn[i];
   }

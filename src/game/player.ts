@@ -779,7 +779,8 @@ export class Player implements FxActor {
   private iconSprite: THREE.Sprite | null = null;
   private iconT = 0;
 
-  setStatusIcon(label: string | null, seconds = 0) {
+  /** `fit` = widest the text may be drawn, in px of the 256-px label (8 world units wide). */
+  setStatusIcon(label: string | null, seconds = 0, fit = 240) {
     if (this.iconSprite) {
       this.group.remove(this.iconSprite);
       (this.iconSprite.material as THREE.SpriteMaterial).map?.dispose();
@@ -794,7 +795,7 @@ export class Player implements FxActor {
     const x = c.getContext('2d')!;
     let size = 56;
     x.font = `bold ${size}px Nunito, serif`;
-    while (size > 22 && x.measureText(label).width > 240) {
+    while (size > 22 && x.measureText(label).width > fit) {
       size -= 4;
       x.font = `bold ${size}px Nunito, serif`;
     }

@@ -7,6 +7,11 @@ import type { Player } from './player';
 // screen appears.
 
 const MEDALS = ['🥇', '🥈', '🥉', '4.'];
+// The medal + score labels are 8 world units wide for 256 px of text, and the
+// heroes stand 6.5-7.5 units apart: full-width text ran into the neighbour's
+// ("11 laps 9 laps 7 lap4 7 laps"). Px of text allowed per unit of spacing,
+// leaving a gap between two labels.
+const LABEL_FIT = (256 / 8) * 0.86;
 
 export function victoryWalk(
   engine: Engine,
@@ -31,7 +36,7 @@ export function victoryWalk(
     p.fallen = false;
     p.standFacing = null;
     p.group.scale.setScalar(1);
-    p.setStatusIcon(`${MEDALS[i] ?? i + 1 + '.'} ${labels[i] ?? ''}`.trim(), 6);
+    p.setStatusIcon(`${MEDALS[i] ?? i + 1 + '.'} ${labels[i] ?? ''}`.trim(), 6, LABEL_FIT * 7.5);
   });
   // Camera: frame the WHOLE line-up (4 heroes span ~22 units) with headroom
   // for the medals + the winner's jump — not a tight zoom on the middle two.
@@ -97,7 +102,7 @@ function kartVictory(engine: Engine, ranked: Player[], labels: string[], laneZ: 
     p.standFacing = 0;             // face the camera (+z)
     p.celebrate = true;            // hands-only seated cheer
     p.group.scale.setScalar(1);
-    p.setStatusIcon(`${MEDALS[i] ?? i + 1 + '.'} ${labels[i] ?? ''}`.trim(), 6);
+    p.setStatusIcon(`${MEDALS[i] ?? i + 1 + '.'} ${labels[i] ?? ''}`.trim(), 6, LABEL_FIT * 6.5);
   });
   engine.camera.frameStage(13.5, laneZ);
   let t = 0;
