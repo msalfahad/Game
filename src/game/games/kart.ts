@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { bakeStatic } from '../art/geo';
 import type { GameModule, MatchContext } from '../context';
 import type { Player } from '../player';
 import { setupRoster, tickRoster, rankBy } from '../freeroam';
@@ -53,6 +54,7 @@ export class KartGame implements GameModule {
   private finished = false;
 
   private karts: THREE.Group[] = [];
+  private staticProps: THREE.Object3D[] = [];
   private head: number[] = [];
   private speed: number[] = [];
   private spinT: number[] = [];
@@ -92,6 +94,10 @@ export class KartGame implements GameModule {
 
     setupRoster(ctx, 'Lap 1', 0.5);
     this.buildTrack();
+    // Kerb blocks, lane dashes and the start grid were one mesh each (190 draw
+    // calls, most of them twice for shadows): merge them per colour.
+    bakeStatic(ctx.scene, this.staticProps);
+    this.staticProps = [];
     this.buildUI();
 
     this.karts = []; this.head = []; this.speed = []; this.spinT = [];
@@ -158,7 +164,7 @@ export class KartGame implements GameModule {
         new THREE.MeshStandardMaterial({ color: 0xf2e9c0, emissive: 0x3a3520, roughness: 0.8 }));
       dash.position.set(Math.cos(a) * this.midR, 0.09, Math.sin(a) * this.midR);
       dash.rotation.y = -a;
-      scene.add(dash);
+      this.staticProps.push(dash); // baked, see init()
     }
 
     // Black & yellow kerb rings ALIGNED just off the road edges (a clean striped
@@ -199,7 +205,6 @@ export class KartGame implements GameModule {
    *  `dir` = +1 places it just OUTSIDE `edgeR`, -1 just INSIDE. Tangential bricks
    *  tile the circle into an even black/yellow striped band. */
   private buildKerb(edgeR: number, dir: 1 | -1) {
-    const scene = this.ctx.scene;
     const bandW = 1.6, h = 0.9;
     const radius = edgeR + dir * (bandW / 2 + 0.05); // road-facing face lands on edgeR
     const n = Math.max(16, Math.round((Math.PI * 2 * radius) / 1.8));
@@ -214,7 +219,7 @@ export class KartGame implements GameModule {
       block.position.set(Math.cos(a) * radius, h / 2, Math.sin(a) * radius);
       block.rotation.y = Math.PI / 2 - a; // x → tangential, z → radial band
       block.castShadow = true;
-      scene.add(block);
+      this.staticProps.push(block); // baked, see init()
     }
   }
 
@@ -284,7 +289,6 @@ export class KartGame implements GameModule {
   }
 
   private buildFinishLine() {
-    const scene = this.ctx.scene;
     const rows = 10, cols = 3;
     const w = (this.outerR - this.innerR) / rows;
     for (let r = 0; r < rows; r++) {
@@ -297,7 +301,7 @@ export class KartGame implements GameModule {
           new THREE.MeshStandardMaterial({ color: col, roughness: 0.7 }),
         );
         tile.position.set(rad, 0.11, dz);
-        scene.add(tile);
+        this.staticProps.push(tile); // baked, see init()
       }
     }
   }
@@ -305,7 +309,7 @@ export class KartGame implements GameModule {
   private paintArrow(a: number) {
     const scene = this.ctx.scene;
     const g = new THREE.Group();
-    const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, side: THREE.DoubleSide });
+    const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, side: THREE.DoubleSide, forceSinglePass: true });
     for (let i = 0; i < 2; i++) {
       const bar = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 1.0), mat);
       bar.rotation.x = -Math.PI / 2;
@@ -622,7 +626,7 @@ export class KartGame implements GameModule {
     const spr = this.emojiSprite(ITEM_EMOJI[kind], 3);
     spr.position.y = 4.2; group.add(spr);
     const ring = new THREE.Mesh(new THREE.RingGeometry(1.6, 2.2, 20),
-      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.4, side: THREE.DoubleSide }));
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.4, side: THREE.DoubleSide, forceSinglePass: true }));
     ring.rotation.x = -Math.PI / 2; ring.position.y = 0.12; group.add(ring);
     group.position.set(x, 0, z);
     this.ctx.scene.add(group);

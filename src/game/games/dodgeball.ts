@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { setHTML, setText, setCss } from '../../ui/domcache';
 import type { GameModule, MatchContext } from '../context';
 import type { Player } from '../player';
 import { HITBOX_RADIUS } from '../player';
@@ -553,23 +554,23 @@ export class DodgeBrawlGame implements GameModule {
     if (!this.scoreEl) return;
     const hearts = (team: number) => this.ctx.players.filter((p) => this.teamOf(p) === team)
       .map((p) => p.dead ? '🖤' : '❤'.repeat(Math.max(0, p.lives))).join(' ');
-    this.scoreEl.innerHTML = `<span style="color:#8fc0ff">${tr('LEFT')} ${hearts(0)}</span><span style="opacity:.6">${tr('VS')}</span><span style="color:#ff9a8f">${hearts(1)} ${tr('RIGHT')}</span>`;
+    // Runs every frame: the setters only touch the DOM when the value changes.
+    setHTML(this.scoreEl, `<span style="color:#8fc0ff">${tr('LEFT')} ${hearts(0)}</span><span style="opacity:.6">${tr('VS')}</span><span style="color:#ff9a8f">${hearts(1)} ${tr('RIGHT')}</span>`);
     // Charging throw glows the button red as it powers up.
-    if (this.throwBtn) this.throwBtn.style.background = this.charging && this.chargeT > 0.45 ? '#ff4d4d' : '#FFD23F';
+    setCss(this.throwBtn, 'background', this.charging && this.chargeT > 0.45 ? '#ff4d4d' : '#FFD23F');
     // CATCH lights up BLUE + becomes clickable only while a ball is closing in on
     // you; otherwise it's greyed out.
     if (this.catchBtn) {
       const fumble = this.fumbleT > 0;
       const ready = !fumble && this.localCatchReady();
-      const label = fumble ? '🫳 FUMBLE' : this.catchLabel;
-      if (this.catchBtn.textContent !== label) this.catchBtn.textContent = label;
-      this.catchBtn.style.background = ready ? '#4DC3FF' : '#5a6472';
-      this.catchBtn.style.color = ready ? '#12142e' : '#aeb6c4';
-      this.catchBtn.style.opacity = ready ? '1' : '0.7';
-      this.catchBtn.style.transform = ready ? 'scale(1.06)' : 'scale(1)';
+      setText(this.catchBtn, fumble ? '🫳 FUMBLE' : this.catchLabel);
+      setCss(this.catchBtn, 'background', ready ? '#4DC3FF' : '#5a6472');
+      setCss(this.catchBtn, 'color', ready ? '#12142e' : '#aeb6c4');
+      setCss(this.catchBtn, 'opacity', ready ? '1' : '0.7');
+      setCss(this.catchBtn, 'transform', ready ? 'scale(1.06)' : 'scale(1)');
     }
     // DODGE dims while on cooldown.
-    if (this.dodgeBtn) this.dodgeBtn.style.opacity = this.dashCd > 0 ? '0.45' : '1';
+    setCss(this.dodgeBtn, 'opacity', this.dashCd > 0 ? '0.45' : '1');
   }
 
   private doFinish(winTeam: number, sub: string) {

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { bakeStatic } from '../art/geo';
 import type { GameModule, MatchContext } from '../context';
 import { setupRoster, tickRoster, rankBy } from '../freeroam';
 import { matchTime } from '../../core/tuning';
@@ -46,6 +47,7 @@ export class CoasterGame implements GameModule {
   private dist = [0, 0];      // metres per team (0 = you, 1 = rivals)
   private speed = [0, 0];     // coast momentum
   private carts: THREE.Group[] = [];
+  private staticProps: THREE.Object3D[] = [];
   private levers: THREE.Object3D[][] = [[], []]; // [team][riderInCart]
   private leverAnim = [0, 0, 0, 0]; // per player
   private pumpT = [0, 0, 0, 0];     // per-player lever cooldown
@@ -77,6 +79,10 @@ export class CoasterGame implements GameModule {
     ctx.scene.fog = new THREE.Fog(new THREE.Color(0x8fb8e8).getHex(), 120, 460);
 
     this.buildTrack();
+    // 164 sleepers and the 40 squares of the finish banner were one draw call
+    // each: merge them (3 meshes).
+    bakeStatic(ctx.scene, this.staticProps);
+    this.staticProps = [];
     setupRoster(ctx, '0m', 0.5);
 
     // Teams: 0,1 = YOUR cart, 2,3 = RIVAL cart.
@@ -132,7 +138,7 @@ export class CoasterGame implements GameModule {
         const c = this.path[i]; const [px, pz] = this.perp(i);
         const cx = c.x + px * RAIL_OFF * side, cz = c.z + pz * RAIL_OFF * side;
         const tie = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.3, 0.7), tieMat);
-        tie.position.set(cx, c.y + 0.2, cz); tie.rotation.y = this.head(i); scene.add(tie);
+        tie.position.set(cx, c.y + 0.2, cz); tie.rotation.y = this.head(i); this.staticProps.push(tie); // baked, see init()
         const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.6, c.y + 14, 6), pillarMat);
         pillar.position.set(cx, (c.y - 14) / 2, cz); scene.add(pillar);
       }
@@ -200,7 +206,7 @@ export class CoasterGame implements GameModule {
       for (let r = 0; r < 2; r++) for (let col = 0; col < bcols; col++) {
         const white = (r + col) % 2 === 0;
         const tile = new THREE.Mesh(new THREE.PlaneGeometry(bcw, 0.7), new THREE.MeshStandardMaterial({ color: white ? 0xffffff : 0x111111, side: THREE.DoubleSide }));
-        tile.position.set(cx + (col - (bcols - 1) / 2) * bcw, c.y + 8.4 - r * 0.7, cz); tile.rotation.y = this.head(i); scene.add(tile);
+        tile.position.set(cx + (col - (bcols - 1) / 2) * bcw, c.y + 8.4 - r * 0.7, cz); tile.rotation.y = this.head(i); this.staticProps.push(tile);
       }
     }
   }

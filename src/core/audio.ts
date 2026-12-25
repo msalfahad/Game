@@ -48,15 +48,28 @@ class AudioEngine {
     document.addEventListener('visibilitychange', () => this.onVisibility());
   }
 
-  private ctx(): AudioContext {
+  private noAudio = false;
+  /** The shared context, or null on a device that cannot make one (no Web
+   *  Audio, a blocked or exhausted audio device). Sound is optional: a throw
+   *  here used to abort whatever asked for a beep — including the end of a
+   *  match, which then never reached its results screen. */
+  private ctx(): AudioContext | null {
+    if (this.noAudio) return null;
     if (!this.ac) {
-      const Ctor = window.AudioContext || (window as any).webkitAudioContext;
-      this.ac = new Ctor();
-      this.master = this.ac.createGain();
-      this.master.gain.value = 0.5;
-      this.master.connect(this.ac.destination);
+      try {
+        const Ctor = window.AudioContext || (window as any).webkitAudioContext;
+        this.ac = new Ctor();
+        this.master = this.ac.createGain();
+        this.master.gain.value = 0.5;
+        this.master.connect(this.ac.destination);
+      } catch (e) {
+        console.warn('[audio] no sound on this device', e);
+        this.ac = null;
+        this.noAudio = true;
+        return null;
+      }
     }
-    if (this.ac.state === 'suspended' && !document.hidden) this.ac.resume();
+    if (this.ac.state === 'suspended' && !document.hidden) this.ac.resume().catch(() => {});
     return this.ac;
   }
 
@@ -84,6 +97,7 @@ class AudioEngine {
   /** Decode a compressed clip (MP3) with the shared context. */
   decode(data: ArrayBuffer): Promise<AudioBuffer> {
     const ac = this.ctx();
+    if (!ac) return Promise.reject(new Error('no audio on this device'));
     // Callback form: old iOS Safari has no promise-returning decodeAudioData.
     return new Promise((resolve, reject) => { ac.decodeAudioData(data, resolve, reject); });
   }
@@ -97,6 +111,7 @@ class AudioEngine {
     if (this.muted || this.asleep) return false;
     try {
       const ac = this.ctx();
+      if (!ac) return false;
       this.stopVoice();
       const src = ac.createBufferSource();
       const gain = ac.createGain();
@@ -129,6 +144,7 @@ class AudioEngine {
    *  inside the gesture, so play a 1-sample silent buffer to prime output. */
   unlock() {
     const ac = this.ctx();
+    if (!ac) return;
     if (!this.primed) {
       try {
         const buf = ac.createBuffer(1, 1, 22050);
@@ -139,12 +155,13 @@ class AudioEngine {
         this.primed = true;
       } catch { /* older browsers */ }
     }
-    if (ac.state === 'suspended') ac.resume();
+    if (ac.state === 'suspended') ac.resume().catch(() => {});
   }
 
   private tone(f0: number, f1: number, dur: number, type: OscillatorType, vol: number, delay = 0) {
     if (this.muted || this.asleep) return;
     const ac = this.ctx();
+    if (!ac) return;
     const o = ac.createOscillator();
     const g = ac.createGain();
     o.type = type;
@@ -162,6 +179,7 @@ class AudioEngine {
   private noise(dur: number, vol: number, fc = 1800, delay = 0) {
     if (this.muted || this.asleep) return;
     const ac = this.ctx();
+    if (!ac) return;
     const n = ac.sampleRate * dur;
     const buf = ac.createBuffer(1, n, ac.sampleRate);
     const d = buf.getChannelData(0);
@@ -199,6 +217,7 @@ class AudioEngine {
   /** Start, or crossfade to, the procedural music loop for a mood/family id. */
   playMusic(mood: string) {
     const ac = this.ctx();
+    if (!ac) return;
     const key = MOODS[mood] ? mood : 'menu';
     if (!this.musicGain) {
       this.musicGain = ac.createGain();

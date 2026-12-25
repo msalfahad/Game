@@ -72,6 +72,15 @@ export class Engine {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     document.body.appendChild(this.renderer.domElement);
+    // The browser can take the GPU away (driver reset, memory pressure, a long
+    // time in the background). three.js rebuilds everything when it comes back;
+    // until then say so instead of showing a blank arena under a live HUD.
+    const cover = document.createElement('div');
+    cover.textContent = 'GRAPHICS PAUSED — RESTORING… (TAP TO RELOAD)';
+    cover.style.cssText = 'position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;padding:0 24px;text-align:center;background:#0D1026;color:#fff;font:900 18px Nunito,sans-serif;cursor:pointer';
+    cover.onclick = () => location.reload();
+    this.renderer.domElement.addEventListener('webglcontextlost', () => document.body.appendChild(cover));
+    this.renderer.domElement.addEventListener('webglcontextrestored', () => cover.remove());
 
     this.scene = new THREE.Scene();
     // Remember everything detached from the scene graph mid-match (spent

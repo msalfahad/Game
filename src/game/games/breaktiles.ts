@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { floorTileMaterial, tileGeo } from '../art/objects';
 import type { GameModule, MatchContext } from '../context';
+import { later } from '../context';
 import type { Player } from '../player';
 import { setupRoster, localMove, botMove, botStick, collidePlayers, tickRoster, localJump, rankBy } from '../freeroam';
 import { tryJump } from '../physics';
@@ -41,6 +42,7 @@ export class BreakTilesGame implements GameModule {
 
   private ctx!: MatchContext;
   private tiles: Tile[] = [];
+  private tileMats: THREE.MeshStandardMaterial[] = [];
   private step = 1;
   private timeLeft = 90;
   private duration = 90;
@@ -67,18 +69,19 @@ export class BreakTilesGame implements GameModule {
     // footprint and height as the plain boxes they replace.
     const tile = tileGeo(this.step * 0.94, 1.2, this.step * 0.94);
     const floorMap = (ctx.world.floorMesh.material as THREE.MeshStandardMaterial).map ?? null;
+    // Four materials for the whole board (two shades, calm and cracking)
+    // instead of one per tile: consecutive draws with the same material skip
+    // the whole uniform upload.
+    this.tileMats = [0, 1, 2, 3].map((k) => floorTileMaterial(floorMap, {
+      color: floorMap ? (k % 2 ? 0xd8d2cc : 0xbcb6b0) : 0x556080 + (k % 2) * 0x0a0a14,
+      roughness: 0.8,
+      emissive: trim,
+      emissiveIntensity: k >= 2 ? 0.25 : 0.04,
+    }));
     for (let gy = 0; gy < N; gy++) {
       for (let gx = 0; gx < N; gx++) {
         const inPond = pond && Math.abs(gx - (N - 1) / 2) <= 1 && Math.abs(gy - (N - 1) / 2) <= 1;
-        const m = new THREE.Mesh(
-          tile,
-          floorTileMaterial(floorMap, {
-            color: floorMap ? ((gx + gy) % 2 ? 0xd8d2cc : 0xbcb6b0) : 0x556080 + ((gx + gy) % 2) * 0x0a0a14,
-            roughness: 0.8,
-            emissive: trim,
-            emissiveIntensity: 0.04,
-          }),
-        );
+        const m = new THREE.Mesh(tile, this.tileMats[(gx + gy) % 2]);
         m.position.set(-half + this.step * (gx + 0.5), -0.6, -half + this.step * (gy + 0.5));
         m.receiveShadow = true;
         if (inPond) m.visible = false;
@@ -109,6 +112,11 @@ export class BreakTilesGame implements GameModule {
   }
   jump() {
     localJump(this.ctx);
+  }
+
+  /** The glowing twins are only on a tile while it cracks, so the scene sweep can miss them. */
+  dispose() {
+    for (const m of this.tileMats) m.dispose();
   }
 
   tick(dt: number, elapsed: number) {
@@ -250,7 +258,7 @@ export class BreakTilesGame implements GameModule {
         t.crack -= dt;
         // Cracking shake.
         t.m.position.y = -0.6 + Math.sin(t.crack * 40) * 0.12;
-        (t.m.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.25;
+        t.m.material = this.tileMats[2 + ((t.gx + t.gy) % 2)];
         if (t.crack <= 0) {
           t.alive = false;
           t.fallY = 0;
@@ -277,7 +285,7 @@ export class BreakTilesGame implements GameModule {
     t.fallY = 0;
     t.m.visible = true;
     t.m.position.y = -0.6;
-    (t.m.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.04;
+    t.m.material = this.tileMats[(t.gx + t.gy) % 2];
   }
 
   private checkFalls() {
@@ -299,7 +307,7 @@ export class BreakTilesGame implements GameModule {
         SFX.out();
         ctx.fx.banner(p.you ? 'YOU ARE OUT!' : p.hero.name + ' IS OUT!', '#FF4D4D');
         const alive = ctx.players.filter((q) => !q.dead);
-        if (p.you || alive.length <= 1) setTimeout(() => this.doFinish(), 900);
+        if (p.you || alive.length <= 1) later(ctx, 900, () => this.doFinish());
       } else {
         // Respawn on a safe tile near the center.
         const safe = this.tiles.filter((t2) => t2.alive && t2.crack < 0);

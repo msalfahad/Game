@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import { makeHockeyBall, rollHockeyBall, styleHockeyBall } from '../hockeyball';
 import type { GameModule, MatchContext } from '../context';
+import { later } from '../context';
 import type { Player } from '../player';
 import { HITBOX_RADIUS } from '../player';
 import { speedMult, strengthMult, accuracyMult } from '../../data/characters';
 import { SFX } from '../../core/audio';
 import { matchTime } from '../../core/tuning';
+import { view } from '../../core/viewport';
 import { makeHeads } from '../../ui/hud';
 import { decorateRink, sealStrip, cornerServe, cornerBounce, type RinkDeco } from '../rinkdeco';
 
@@ -155,7 +157,7 @@ export class HockeyGame implements GameModule {
       sealStrip(this.deco, p.index);
       SFX.out();
       this.ctx.fx.banner(p.you ? 'YOU ARE OUT!' : p.hero.name + ' IS OUT!', '#FF4D4D');
-      if (p.you || this.ctx.players.slice(1).every((q) => q.dead)) setTimeout(() => this.doFinish(), 900);
+      if (p.you || this.ctx.players.slice(1).every((q) => q.dead)) later(this.ctx, 900, () => this.doFinish());
     }
     this.resetBall(b);
   }
@@ -205,7 +207,7 @@ export class HockeyGame implements GameModule {
     you.cd = Math.max(0, you.cd - dt);
     if (you.freezeT > 0) { you.freezeT = Math.max(0, you.freezeT - dt); return; } // frozen by hazard
     if (this.ctx.input.hockeyDX !== 0) {
-      you.pos += this.ctx.input.hockeyDX / (innerWidth * 0.75);
+      you.pos += this.ctx.input.hockeyDX / (view.w * 0.75);
       this.ctx.input.hockeyDX = 0;
     } else {
       you.pos += this.ctx.input.ax * this.paddleSpeed(you) * dt;

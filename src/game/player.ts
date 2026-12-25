@@ -375,7 +375,7 @@ export class Player implements FxActor {
     // Soft halo just outside the ring; brightens while an ability is armed.
     this.glow = new THREE.Mesh(
       new THREE.RingGeometry(r * 1.05, r * 1.42, 28),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(this.hero.col).getHex(), transparent: true, opacity: 0.28, side: THREE.DoubleSide }),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(this.hero.col).getHex(), transparent: true, opacity: 0.28, side: THREE.DoubleSide, forceSinglePass: true }),
     );
     this.glow.rotation.x = -Math.PI / 2;
     this.glow.position.y = 0.08;
@@ -457,7 +457,7 @@ export class Player implements FxActor {
         this.frameTex = sheet.clone();
         this.frameTex.needsUpdate = true;
         this.frameTex.repeat.set(1 / ANIM_CELLS, 1);
-        const mat = new THREE.MeshBasicMaterial({ map: this.frameTex, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+        const mat = new THREE.MeshBasicMaterial({ map: this.frameTex, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
         this.pieceMats = [mat];
         this.frameM = new THREE.Mesh(geo, mat);
         this.frameM.position.y = 0.15;
@@ -484,7 +484,7 @@ export class Player implements FxActor {
       const mk = (map: THREE.CanvasTexture, w: number, h: number, pivot: 'top' | 'bottom', x: number, y: number, order: number) => {
         const geo = new THREE.PlaneGeometry(w, h);
         geo.translate(0, pivot === 'top' ? -h / 2 : h / 2, 0);
-        const mat = new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+        const mat = new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
         this.pieceMats.push(mat);
         const m = new THREE.Mesh(geo, mat);
         m.position.set(x, y, 0);

@@ -202,7 +202,7 @@ export class Match {
       return p;
     });
 
-    this.ctx = {
+    const ctx: MatchContext = {
       scene: this.engine.scene,
       camera: this.engine.camera,
       world,
@@ -218,8 +218,12 @@ export class Match {
       setObjective: HUD.setObjective,
       setScore: HUD.setScore,
       setClock: HUD.setClock,
-      finish: (ranked, subtitle) => this.finish(ranked, subtitle),
+      // A game that was quit can still have a delayed finish pending; it must
+      // never end the match that replaced it.
+      finish: (ranked, subtitle) => { if (ctx.live) this.finish(ranked, subtitle); },
+      live: true,
     };
+    this.ctx = ctx;
 
     // Ice push + hockey pull back so the FULL arena fits, extra on portrait
     // phones where the rink corners were getting cut off. The chase game uses a
@@ -538,6 +542,10 @@ export class Match {
 
   stop() {
     this.running = false;
+    // The match is gone: delayed callbacks of its game must not fire into the
+    // menu or the next match, and its global listeners must go.
+    if (this.ctx) this.ctx.live = false;
+    try { this.game?.dispose?.(); } catch (e) { console.warn('[match] game dispose failed', e); }
     this.engine.stop();
     this.input.setEnabled(false);
     this.endIntro();

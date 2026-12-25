@@ -1,10 +1,12 @@
 import * as THREE from 'three';
+import { bakeStatic, refreshNormals } from '../art/geo';
 import { setupRoster, tickRoster, rankBy } from '../freeroam';
 import type { GameModule, MatchContext } from '../context';
 import { matchTime } from '../../core/tuning';
 import { SFX } from '../../core/audio';
 import { setScore } from '../../ui/hud';
 import { tr } from '../../data/i18n';
+import { setCss, pct } from '../../ui/domcache';
 
 // CROC RIVER RAFT (Sky tier 1) — a CO-OP river run inspired by Mario Party's
 // River Survival. All four heroes ride ONE big raft, TWO in front and TWO in the
@@ -45,6 +47,7 @@ export class RaftGame implements GameModule {
   private heads: number[] = [];
   private N = 0;
   private waterGeo!: THREE.BufferGeometry;
+  private staticProps: THREE.Object3D[] = [];
   private waterBase!: Float32Array;
   private frame = 0;
 
@@ -89,6 +92,9 @@ export class RaftGame implements GameModule {
     ctx.scene.fog = new THREE.Fog(new THREE.Color(0xbfe0ff).getHex(), 160, 520);
 
     this.buildCourse();
+    // The bank forest was 4 meshes per tree (600+ draw calls with shadows): merge it.
+    bakeStatic(ctx.scene, this.staticProps);
+    this.staticProps = [];
     setupRoster(ctx, '🚣', 0.5);
     this.buildUI();
 
@@ -250,7 +256,7 @@ export class RaftGame implements GameModule {
       }
     }
     this.waterGeo.attributes.position.needsUpdate = true;
-    if (this.frame % 6 === 0) this.waterGeo.computeVertexNormals();
+    if (this.frame % 6 === 0) refreshNormals(this.waterGeo);
   }
 
   private addTree(x: number, z: number) {
@@ -264,7 +270,7 @@ export class RaftGame implements GameModule {
       cone.position.y = 3.3 + i * 1.4; cone.castShadow = true; g.add(cone);
     }
     g.position.set(x, 0.5, z); g.rotation.y = Math.random() * 6; g.scale.setScalar(0.9 + Math.random() * 0.8);
-    this.ctx.scene.add(g);
+    this.staticProps.push(g); // baked into two meshes for the whole forest, see init()
   }
 
   private buildMountains() {
@@ -294,7 +300,7 @@ export class RaftGame implements GameModule {
       bluff.rotation.y = h; bluff.castShadow = true; scene.add(bluff);
     }
     // The cascade: a wide translucent white sheet dropping below the lip.
-    const fallMat = new THREE.MeshStandardMaterial({ color: 0xdaf2ff, roughness: 0.1, metalness: 0.2, transparent: true, opacity: 0.75, emissive: 0x8fc8ff, emissiveIntensity: 0.5, side: THREE.DoubleSide });
+    const fallMat = new THREE.MeshStandardMaterial({ color: 0xdaf2ff, roughness: 0.1, metalness: 0.2, transparent: true, opacity: 0.75, emissive: 0x8fc8ff, emissiveIntensity: 0.5, side: THREE.DoubleSide, forceSinglePass: true });
     const sheet = new THREE.Mesh(new THREE.PlaneGeometry(HALF_W * 2, DROP + 2), fallMat);
     sheet.position.set(c.x - Math.sin(h) * 1, -DROP / 2 + 0.3, c.z - Math.cos(h) * 1);
     sheet.rotation.y = h + Math.PI / 2; sheet.rotation.x = 0.12; scene.add(sheet);
@@ -313,7 +319,7 @@ export class RaftGame implements GameModule {
       const tile = new THREE.Mesh(new THREE.BoxGeometry(cw, 0.1, cw),
         new THREE.MeshStandardMaterial({ color: white ? 0xffffff : 0x111111, roughness: 0.7 }));
       tile.position.set(c.x + px * off + Math.sin(h) * along, 0.36, c.z + pz * off + Math.cos(h) * along);
-      tile.rotation.y = h; scene.add(tile);
+      tile.rotation.y = h; this.staticProps.push(tile);
     }
     const poleMat = new THREE.MeshStandardMaterial({ color: 0xdedede, roughness: 0.6, metalness: 0.3 });
     for (const side of [-1, 1]) {
@@ -328,7 +334,7 @@ export class RaftGame implements GameModule {
         new THREE.MeshStandardMaterial({ color: white ? 0xffffff : 0x111111, roughness: 0.8, side: THREE.DoubleSide }));
       tile.position.set((col - (bcols - 1) / 2) * bcw, (brows - 1) / 2 * bch - r * bch, 0); banner.add(tile);
     }
-    banner.position.set(c.x, 11, c.z); banner.rotation.y = h + Math.PI / 2; scene.add(banner);
+    banner.position.set(c.x, 11, c.z); banner.rotation.y = h + Math.PI / 2; this.staticProps.push(banner);
     const spr = this.textSprite('🏁 FINISH 🏁'); spr.position.set(c.x, 13.6, c.z); scene.add(spr);
   }
 
@@ -604,8 +610,10 @@ export class RaftGame implements GameModule {
   }
 
   private updateHud() {
-    if (this.powerFill) this.powerFill.style.width = Math.max(0, this.paddlePower) + '%';
-    if (!this.mapCtx) return;
+    setCss(this.powerFill, 'width', pct(this.paddlePower / 100));
+    // The mini-map is 2D canvas work (clear, a 60-segment path, dots): three
+    // times a frame-rate is plenty for dots that crawl a pixel a second.
+    if (!this.mapCtx || this.frame % 3) return;
     const g = this.mapCtx;
     g.clearRect(0, 0, this.map.width, this.map.height);
     g.strokeStyle = 'rgba(120,200,255,.85)'; g.lineWidth = 5; g.lineJoin = 'round';

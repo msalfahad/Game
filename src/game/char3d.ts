@@ -51,7 +51,11 @@ function loadGltf(key: string, cb: (l: Loaded | null) => void, light = false) {
   }
   waiters[key] = [cb];
   const done = (l: Loaded | null) => {
-    cache[key] = l;
+    // Only a model that arrived is remembered. A failed download (flaky phone
+    // network) used to be cached as "no model" for the whole session, so that
+    // hero stayed a flat sprite until the page was reloaded; now the next match
+    // simply asks again.
+    if (l) cache[key] = l;
     for (const w of waiters[key] ?? []) w(l);
     delete waiters[key];
   };

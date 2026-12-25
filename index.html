@@ -30,7 +30,9 @@
       if (t !== window && !(t && t.tagName === 'SCRIPT')) return;
       var l = document.getElementById('loading');
       if (!l) return;
-      l.textContent = 'COULD NOT START THE GAME — TAP TO RELOAD';
+      // Say why when it is the graphics: a reload cannot fix a browser with WebGL switched off.
+      var gl = /webgl/i.test(String(e.message) + (e.error && e.error.message));
+      l.textContent = gl ? 'THIS BROWSER CANNOT SHOW 3D GRAPHICS (WEBGL IS OFF) — TRY ANOTHER BROWSER, OR TAP TO RELOAD' : 'COULD NOT START THE GAME — TAP TO RELOAD';
       l.style.cssText += ';padding:0 24px;text-align:center;cursor:pointer';
       l.onclick = function () { location.reload(); };
     }, true);

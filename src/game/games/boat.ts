@@ -1,5 +1,7 @@
 import * as THREE from 'three';
+import { bakeStatic, refreshNormals } from '../art/geo';
 import type { GameModule, MatchContext } from '../context';
+import { later } from '../context';
 import type { Player } from '../player';
 import { setupRoster, tickRoster, rankBy } from '../freeroam';
 import { matchTime } from '../../core/tuning';
@@ -78,6 +80,7 @@ export class BoatGame implements GameModule {
 
   // Animated water.
   private waterGeo!: THREE.BufferGeometry;
+  private staticProps: THREE.Object3D[] = [];
   private waterBase!: Float32Array;
   private waterAmp!: Float32Array;
   private frame = 0;
@@ -110,6 +113,9 @@ export class BoatGame implements GameModule {
     ctx.scene.fog = new THREE.Fog(new THREE.Color(0x9fd8b0).getHex(), 130, 520);
 
     this.buildCourse();
+    // The bank forest was 4 meshes per tree (600+ draw calls with shadows): merge it.
+    bakeStatic(ctx.scene, this.staticProps);
+    this.staticProps = [];
     setupRoster(ctx, '1st', 0.5);
     this.buildUI();
 
@@ -354,7 +360,7 @@ export class BoatGame implements GameModule {
     g.position.set(x, 0.6, z);
     g.rotation.y = Math.random() * 6;
     g.scale.setScalar(0.9 + Math.random() * 0.9);
-    this.ctx.scene.add(g);
+    this.staticProps.push(g); // baked into two meshes for the whole forest, see init()
   }
 
   private makeRock(s: number): THREE.Mesh {
@@ -443,7 +449,7 @@ export class BoatGame implements GameModule {
     bar.position.y = 7; gate.add(bar);
     // Glowing gateway plane you drive through.
     const glow = new THREE.Mesh(new THREE.PlaneGeometry(6, 6.6),
-      new THREE.MeshStandardMaterial({ color: 0xffe23a, emissive: 0xffc000, emissiveIntensity: 0.7, transparent: true, opacity: 0.28, side: THREE.DoubleSide }));
+      new THREE.MeshStandardMaterial({ color: 0xffe23a, emissive: 0xffc000, emissiveIntensity: 0.7, transparent: true, opacity: 0.28, side: THREE.DoubleSide, forceSinglePass: true }));
     glow.position.y = 3.4; gate.add(glow);
     gate.position.set(this.fastX, 0, this.fastZ);
     gate.rotation.y = h;
@@ -525,7 +531,7 @@ export class BoatGame implements GameModule {
       const tile = new THREE.Mesh(new THREE.BoxGeometry(cw, 0.1, cw),
         new THREE.MeshStandardMaterial({ color: white ? 0xffffff : 0x111111, roughness: 0.7 }));
       tile.position.set(c.x + px * off + Math.sin(h) * along, 0.36, c.z + pz * off + Math.cos(h) * along);
-      tile.rotation.y = h; scene.add(tile);
+      tile.rotation.y = h; this.staticProps.push(tile);
     }
 
     // Stone castle straddling the river behind the line — the big landmark.
@@ -543,7 +549,7 @@ export class BoatGame implements GameModule {
       }
       const cone = new THREE.Mesh(new THREE.ConeGeometry(rad * 1.3, hgt * 0.5, 10), roof);
       cone.position.y = hgt + hgt * 0.25; g.add(cone);
-      g.position.set(tx, 0, tz); scene.add(g);
+      g.position.set(tx, 0, tz); this.staticProps.push(g);
     };
     // Two flanking gate towers + two taller keep towers behind, plus a wall with
     // a gate arch the boats pass under (the checkered banner hangs on it).
@@ -576,7 +582,7 @@ export class BoatGame implements GameModule {
         new THREE.MeshStandardMaterial({ color: white ? 0xffffff : 0x111111, roughness: 0.8, side: THREE.DoubleSide }));
       tile.position.set((col - (bcols - 1) / 2) * bcw, (brows - 1) / 2 * bch - r * bch, 0); banner.add(tile);
     }
-    banner.position.set(c.x, 14, c.z); banner.rotation.y = h + Math.PI / 2; scene.add(banner);
+    banner.position.set(c.x, 14, c.z); banner.rotation.y = h + Math.PI / 2; this.staticProps.push(banner);
     const spr = this.textSprite('🏁 FINISH 🏁');
     spr.position.set(c.x, 17, c.z); scene.add(spr);
   }
@@ -726,7 +732,7 @@ export class BoatGame implements GameModule {
       }
     }
     this.waterGeo.attributes.position.needsUpdate = true;
-    if (this.frame % 6 === 0) this.waterGeo.computeVertexNormals();
+    if (this.frame % 6 === 0) refreshNormals(this.waterGeo);
   }
 
   private driveBoat(p: Player, dt: number) {
@@ -962,7 +968,7 @@ export class BoatGame implements GameModule {
     if (p.you) { this.ctx.fx.banner('🏁 FINISH!', p.hero.col); SFX.win(); }
     else this.ctx.fx.banner(`${p.hero.name} finishes!`, p.hero.col);
     if (p.you || this.ctx.players.every((q) => this.done[q.index] || q.dead)) {
-      setTimeout(() => this.doFinish(), p.you ? 700 : 300);
+      later(this.ctx, p.you ? 700 : 300, () => this.doFinish());
     }
   }
 
@@ -993,7 +999,7 @@ export class BoatGame implements GameModule {
     const model = this.itemModel(kind); model.position.y = 1.6; group.add(model);
     const spr = this.emojiSprite(ITEM_EMOJI[kind], 2.6); spr.position.y = 3.6; group.add(spr);
     const ring = new THREE.Mesh(new THREE.RingGeometry(1.4, 2.0, 20),
-      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.4, side: THREE.DoubleSide }));
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.4, side: THREE.DoubleSide, forceSinglePass: true }));
     ring.rotation.x = -Math.PI / 2; ring.position.y = 0.5; group.add(ring);
     group.position.set(x, 0, z);
     this.ctx.scene.add(group);
@@ -1033,7 +1039,7 @@ export class BoatGame implements GameModule {
     const bz = p.z - Math.cos(this.head[p.index]) * 3.5;
     const group = new THREE.Group();
     const slick = new THREE.Mesh(new THREE.CircleGeometry(2.2, 16),
-      new THREE.MeshStandardMaterial({ color: 0x0a0a0a, roughness: 0.3, metalness: 0.5, transparent: true, opacity: 0.85, side: THREE.DoubleSide }));
+      new THREE.MeshStandardMaterial({ color: 0x0a0a0a, roughness: 0.3, metalness: 0.5, transparent: true, opacity: 0.85, side: THREE.DoubleSide, forceSinglePass: true }));
     slick.rotation.x = -Math.PI / 2; slick.position.y = 0.42; group.add(slick);
     group.position.set(bx, 0, bz);
     this.ctx.scene.add(group);
@@ -1159,7 +1165,9 @@ export class BoatGame implements GameModule {
   }
 
   private updateMinimap() {
-    if (!this.mapCtx) return;
+    // 2D canvas work (clear, the course path, dots): every third frame is
+    // plenty for dots that crawl a pixel a second.
+    if (!this.mapCtx || this.frame % 3) return;
     const g = this.mapCtx;
     g.clearRect(0, 0, this.map.width, this.map.height);
     g.strokeStyle = 'rgba(120,200,255,.85)'; g.lineWidth = 5; g.lineJoin = 'round';

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { setText, setHTML, setCss } from '../../ui/domcache';
 import type { Player } from '../player';
 import { HITBOX_RADIUS } from '../player';
 import type { GameModule, MatchContext } from '../context';
@@ -184,7 +185,7 @@ export class FoosballGame implements GameModule {
     for (const sz of [-gh, gh]) { const side = new THREE.Mesh(new THREE.PlaneGeometry(depth, H, 4, 4), netMat); side.position.set(sx * (X + depth / 2 + 0.1), H / 2, sz); g.add(side); }
     // Glowing goal-mouth on the floor (grows when the goal is widened).
     const mouth = new THREE.Mesh(new THREE.PlaneGeometry(3.0, gh * 2),
-      new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.5, side: THREE.DoubleSide }));
+      new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.5, side: THREE.DoubleSide, forceSinglePass: true }));
     mouth.rotation.x = -Math.PI / 2; mouth.position.set(sx * (X - 1.5), 0.13, 0); g.add(mouth);
     this.ctx.scene.add(g);
     this.goalGroups[sx < 0 ? 0 : 1] = g;
@@ -515,17 +516,18 @@ export class FoosballGame implements GameModule {
 
   private updateUI() {
     const balls = (n: number) => '⚽'.repeat(n) + '·'.repeat(Math.max(0, WIN_GOALS - n));
-    if (this.blueEl) this.blueEl.textContent = balls(this.score[0]);
-    if (this.redEl) this.redEl.textContent = balls(this.score[1]);
+    // Runs every frame: the setters only touch the DOM when the value changes.
+    setText(this.blueEl, balls(this.score[0]));
+    setText(this.redEl, balls(this.score[1]));
     if (this.smashBtn) {
       const cd = this.smashCd[0];
-      this.smashBtn.style.opacity = cd > 0 ? '0.5' : '1';
-      this.smashBtn.innerHTML = cd > 0 ? `⚡<br>${Math.ceil(cd)}s` : `⚡<br>${tr('SMASH')}`;
+      setCss(this.smashBtn, 'opacity', cd > 0 ? '0.5' : '1');
+      setHTML(this.smashBtn, cd > 0 ? `⚡<br>${Math.ceil(cd)}s` : `⚡<br>${tr('SMASH')}`);
     }
     if (this.widenBtn) {
       const cd = this.widenCd[0];
-      this.widenBtn.style.opacity = cd > 0 ? '0.5' : '1';
-      this.widenBtn.innerHTML = cd > 0 ? `🥅<br>${Math.ceil(cd)}s` : `🥅<br>${tr('WIDEN')}`;
+      setCss(this.widenBtn, 'opacity', cd > 0 ? '0.5' : '1');
+      setHTML(this.widenBtn, cd > 0 ? `🥅<br>${Math.ceil(cd)}s` : `🥅<br>${tr('WIDEN')}`);
     }
   }
 

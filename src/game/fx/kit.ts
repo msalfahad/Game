@@ -175,7 +175,7 @@ for (let i = 0; i < BEAMS; i++) {
   const m = new THREE.ShaderMaterial({
     uniforms: { uCol: { value: new THREE.Color(1, 1, 1) }, uA: { value: 0 } },
     vertexShader: beamVert, fragmentShader: beamFrag,
-    transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, blending: THREE.AdditiveBlending,
   });
   const mesh = new THREE.Mesh(beamGeo, m);
   mesh.visible = false;

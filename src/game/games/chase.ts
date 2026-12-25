@@ -666,7 +666,7 @@ export class ChaseGame implements GameModule {
     // A soft coloured glow ring on the ground marks it as a pickup.
     const col = kind === 'shoes' ? 0x7ed321 : kind === 'freeze' ? 0x4da6ff : 0xff3d9e;
     const ring = new THREE.Mesh(new THREE.RingGeometry(1.6, 2.2, 20),
-      new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.55, side: THREE.DoubleSide }));
+      new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.55, side: THREE.DoubleSide, forceSinglePass: true }));
     ring.rotation.x = -Math.PI / 2; ring.position.y = 0.2;
     group.add(ring);
     group.position.set(x, 0, z);
