@@ -793,6 +793,7 @@ h1.logo { font-size: calc(clamp(40px, min(17.5vw, var(--vh) * 11.5), 84px * var(
 
 /* --- 8. Online ------------------------------------------------------------ */
 #scrOnlineHome .gameRow { flex: 0 0 auto; }
+#scrParty.tighter > .tag { display: none; }
 #partyCode { font-size: calc(clamp(30px, 10vw, 52px) * var(--ui) * var(--fit)); max-width: 100%; }
 .settingRow { max-width: min(100%, calc(320px * var(--ui))); font-size: calc(12px * var(--ui)); }
 .settingRow > select { width: auto; min-width: calc(150px * var(--ui)); max-width: 70%; flex: 0 1 auto; min-height: calc(46px * var(--ui)); }
@@ -862,14 +863,14 @@ html.lefty body > div[id$="UI"] .ctlL { left: auto; right: var(--l, 18px); }
    screen has today simply stack in the right column. Rows: a stretchy first
    and last row centre the right column; the art spans all of them. */
 @media (orientation: landscape) {
-  #scrTitle:not(.hidden), #scrChar:not(.hidden), #scrOver:not(.hidden), #scrOnlineHome:not(.hidden), #scrSeries:not(.hidden), #scrVs:not(.hidden) {
+  #scrTitle:not(.hidden), #scrChar:not(.hidden), #scrOver:not(.hidden), #scrOnlineHome:not(.hidden), #scrSeries:not(.hidden), #scrVs:not(.hidden), #scrOnlineOver:not(.hidden) {
     display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); grid-template-rows: 1fr repeat(22, min-content) 1fr;
     justify-items: center; align-items: center; column-gap: calc(22px * var(--ui)); row-gap: 0; }
-  #scrTitle::before, #scrChar::before, #scrOver::before, #scrOnlineHome::before, #scrSeries::before, #scrVs::before { grid-column: 2; grid-row: 1; margin: 0; }
-  #scrTitle::after, #scrChar::after, #scrOver::after, #scrOnlineHome::after, #scrSeries::after, #scrVs::after { display: none; }
-  #scrTitle > *, #scrChar > *, #scrOver > *, #scrOnlineHome > *, #scrSeries > *, #scrVs > * { grid-column: 2; margin-top: calc(4px * var(--u)); margin-bottom: calc(4px * var(--u)); }
+  #scrTitle::before, #scrChar::before, #scrOver::before, #scrOnlineHome::before, #scrSeries::before, #scrVs::before, #scrOnlineOver::before { grid-column: 2; grid-row: 1; margin: 0; }
+  #scrTitle::after, #scrChar::after, #scrOver::after, #scrOnlineHome::after, #scrSeries::after, #scrVs::after, #scrOnlineOver::after { display: none; }
+  #scrTitle > *, #scrChar > *, #scrOver > *, #scrOnlineHome > *, #scrSeries > *, #scrVs > *, #scrOnlineOver > * { grid-column: 2; margin-top: calc(4px * var(--u)); margin-bottom: calc(4px * var(--u)); }
   /* left column */
-  #scrTitle > .titleCast, #scrTitle > .logo, #scrChar > .charGrid, #scrOnlineHome > .charGrid, #scrOver > #overPodium, #scrSeries > #serGame, #scrVs > #vsHow {
+  #scrTitle > .titleCast, #scrTitle > .logo, #scrChar > .charGrid, #scrOnlineHome > .charGrid, #scrOver > #overPodium, #scrSeries > #serGame, #scrVs > #vsHow, #scrOnlineOver > #onlineResList {
     grid-column: 1; grid-row: 1 / -1; margin-top: 0; margin-bottom: 0; }
 
   /* The art has its own column here: it is sized by the screen, not by how many buttons there are. */
@@ -915,6 +916,55 @@ html.lefty body > div[id$="UI"] .ctlL { left: auto; right: var(--l, 18px); }
   #scrTitle > .titleCast, #scrTitle > .logo { grid-column: 1; }
   #scrTitle > button { padding-left: 8px; padding-right: 8px; font-size: 14px; }
   #scrTitle > button.big, #scrTitle > button.daily, #scrTitle > #titleChips { max-width: 100%; }
+  /* Results and series over: the two way-out buttons share a row, the list rows are lower. */
+  #scrOver:not(.hidden), #scrOnlineOver:not(.hidden) { grid-template-columns: minmax(0, 1fr) minmax(0, .55fr) minmax(0, .55fr); grid-auto-flow: row dense; column-gap: 10px; }
+  #scrOver::before, #scrOnlineOver::before { grid-column: 2 / span 2; }
+  #scrOver > *, #scrOnlineOver > * { grid-column: 2 / span 2; margin-top: 3px; margin-bottom: 3px; }
+  #scrOver > #overPodium, #scrOnlineOver > #onlineResList { grid-column: 1; }
+  #scrOver > button, #scrOnlineOver > button.alt { grid-column: auto; max-width: 100%; width: 100%; padding-left: 6px; padding-right: 6px; font-size: 13px; }
+  #scrOver > button:only-of-type { grid-column: 2 / span 2; }
+  .resRow { min-height: calc(38px * max(.82, var(--fit))); }
+  .resRow .face, .resRow > img { width: 28px; height: 28px; }
+  #scrOver .htTip { font-size: 12px; padding: 4px 10px; }
+  #onlineResList { align-self: center; max-height: 100%; }
+}
+
+/* --- 13. "Add to Home Screen" note (iOS Safari, title screen) ------------- */
+#iosTip { display: flex; align-items: center; gap: 8px; width: 100%; max-width: min(100%, calc(320px * var(--ui))); box-sizing: border-box; padding: 0 0 0 12px;
+  border-radius: 14px; background: rgba(13, 16, 38, .78); border: 1.5px solid rgba(46, 230, 255, .55); color: var(--ink); font-size: 12px; font-weight: 800; line-height: 1.25; text-align: start; }
+#iosTip svg { flex: none; color: var(--aqua); }
+#iosTip span { flex: 1 1 auto; min-width: 0; padding: 5px 0; }
+#scrTitle #iosTip button { flex: none; min-width: 44px; min-height: 44px; width: 44px; padding: 0; margin: 0; background: none; box-shadow: none; color: var(--ink); font-size: 15px; opacity: .8; border-radius: 12px; }
+#scrTitle.tighter #iosTip { font-size: 11px; }
+@media (orientation: landscape) and (max-height: 480px) { #scrTitle > #iosTip { grid-column: 2 / span 2; max-width: 100%; } }
+
+/* --- 12. TV lobby opened on a phone or tablet ----------------------------- */
+/* (html in front: these must win over the TV block, which stays last.) */
+html .tvScreen { height: var(--app-h); padding: max(4vh, calc(var(--sat) + 8px)) max(5vw, calc(var(--sar) + 10px)) max(4vh, calc(var(--sab) + 8px)) max(5vw, calc(var(--sal) + 10px)); }
+html .tvTop { top: max(3.5vh, calc(var(--sat) + 6px)); left: max(5vw, calc(var(--sal) + 10px)); right: max(5vw, calc(var(--sar) + 10px)); }
+/* The quiet corner button of the TV screens keeps its own size (not the menu buttons'); a finger still gets 44 px. */
+html .tvScreen .tvExit { left: max(2vw, calc(var(--sal) + 8px)); bottom: max(2vh, calc(var(--sab) + 6px)); min-height: 0; font-size: max(11px, 1.7vh); padding: .8vh 1.2vw; border-radius: 1.2vh; box-shadow: none; }
+@media (pointer: coarse) { html .tvScreen .tvExit { min-height: 44px; padding-left: 12px; padding-right: 12px; } }
+/* Upright: one column sized by --tu, a unit that is 1% of the width or .58% of
+   the height, whichever is smaller - so the code, the QR and the four seats
+   always fit one screen and nothing scrolls. */
+@media (orientation: portrait) {
+  html .tvScreen { --tu: min(1vw, (var(--app-h) - var(--sat) - var(--sab)) * .0058); overflow: hidden; touch-action: none; justify-content: center; gap: calc(var(--tu) * 1.8);
+    padding-top: max(calc(var(--tu) * 2), calc(var(--sat) + 6px)); padding-bottom: max(calc(var(--tu) * 2), calc(var(--sab) + 6px)); }
+  html .tvTop { position: static; width: 100%; flex: none; }
+  html .tvLogo { font-size: calc(var(--tu) * 6); } html .tvBadge { font-size: calc(var(--tu) * 3.2); padding: calc(var(--tu) * .8) calc(var(--tu) * 1.6); }
+  html .tvMain { gap: calc(var(--tu) * 1.8); margin-top: 0; flex: none; }
+  html .tvQrBox canvas { width: calc(var(--tu) * 42); height: calc(var(--tu) * 42); }
+  html .tvJoin { gap: calc(var(--tu) * 1.2); max-width: 100%; }
+  html .tvJoinH { font-size: calc(var(--tu) * 6); } html .tvStep { font-size: calc(var(--tu) * 3.5); gap: calc(var(--tu) * 1.6); }
+  html .tvStep b { width: calc(var(--tu) * 6.2); height: calc(var(--tu) * 6.2); font-size: calc(var(--tu) * 3.6); }
+  html .tvCode { font-size: calc(var(--tu) * 15); }
+  html .tvPlayers, html .tvScoreRow { gap: calc(var(--tu) * 1.6); flex: none; }
+  html .tvCard, html .tvScore { width: calc(var(--tu) * 44); max-width: calc(50% - var(--tu)); min-height: 0; padding: calc(var(--tu) * .8) calc(var(--tu) * 1.6); column-gap: calc(var(--tu) * 1.6); }
+  html .tvCard img, html .tvScore img, html .tvCardPlus { height: calc(var(--tu) * 10.5); width: calc(var(--tu) * 10.5); font-size: calc(var(--tu) * 8); }
+  html .tvCardName, html .tvScoreName { font-size: calc(var(--tu) * 3.8); } html .tvCardHero { font-size: calc(var(--tu) * 3); }
+  html .tvStatus { font-size: calc(var(--tu) * 4.2); } html .tvHint, html .tvNotice { font-size: calc(var(--tu) * 3.1); }
+  html .tvScreen .tvExit { position: static; flex: none; font-size: max(12px, calc(var(--tu) * 3)); padding: 4px calc(var(--tu) * 4); opacity: .8; }
 }
 
 /* --- 11. Tablets ---------------------------------------------------------- */

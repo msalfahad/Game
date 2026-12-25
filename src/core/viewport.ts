@@ -229,7 +229,7 @@ function overflow(s: HTMLElement): 'screen' | 'list' | null {
 }
 
 function fitScreen(s: HTMLElement) {
-  if (s.dataset.nofit !== undefined) return;
+  if (s.dataset.nofit !== undefined || s.classList.contains('tvScreen')) return; // the TV screens size themselves by the screen (section 12 of the CSS)
   const set = (v: number) => {
     s.style.setProperty('--fit', String(v));
     s.classList.toggle('tight', v < 0.86);

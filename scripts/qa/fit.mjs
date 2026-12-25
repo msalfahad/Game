@@ -177,30 +177,41 @@ function problems(opts) {
       const o = getComputedStyle(p).overflowY;
       if ((o === 'auto' || o === 'scroll') && p.scrollHeight > p.clientHeight + 1 && p.clientHeight < 100) out.push(`LIST PANEL TOO SHORT ${name(p)} ${p.clientHeight}px`);
     }
-    // 4. the camera aims at the middle of the free space
+    // 4. the board fills the free space: inside it, and as big as its width or height allows
     if (inMatch && V && window.__ba?.engine) {
-      const cam = window.__ba.engine.camera;
-      const ins = V.insets;
-      const p = cam.look.clone().project(cam.cam);
-      const sx = (p.x * 0.5 + 0.5) * W, sy = (-p.y * 0.5 + 0.5) * H;
-      const fx = (ins.left + W - ins.right) / 2, fy = (ins.top + H - ins.bottom) / 2;
-      const wantX = W / 2 + Math.max(-W * 0.1, Math.min(W * 0.1, fx - W / 2));
-      const wantY = H / 2 + Math.max(-H * 0.12, Math.min(H * 0.12, fy - H / 2));
-      const k = cam.chasing ? 0.5 : 1;
-      const ex = W / 2 + (wantX - W / 2) * k, ey = H / 2 + (wantY - H / 2) * k;
+      const cam = window.__ba.engine.camera, d = cam.debugFit();
       if (!cam.cam.position.lengthSq()) out.push('camera has no framing');
-      else if (Math.abs(sx - ex) > 3 || Math.abs(sy - ey) > 3 + (cam.shakeT > 0 ? 40 : 0)) out.push(`CAMERA aims at ${Math.round(sx)},${Math.round(sy)}; the free area's middle is ${Math.round(ex)},${Math.round(ey)}`);
       if (Math.abs(cam.cam.aspect - W / H) > 0.01) out.push(`camera aspect ${cam.cam.aspect.toFixed(3)} but the screen is ${(W / H).toFixed(3)}`);
+      if (!d.chasing && d.box) {
+        const b = d.box, f = d.free, r = (v) => Math.round(v);
+        const wf = (b.x1 - b.x0) / (f.x1 - f.x0), hf = (b.y1 - b.y0) / (f.y1 - f.y0);
+        if (b.x0 < f.x0 - 2 || b.x1 > f.x1 + 2) out.push(`BOARD WIDER THAN THE FREE AREA ${r(b.x0)}..${r(b.x1)} in ${r(f.x0)}..${r(f.x1)}`);
+        if (b.y0 < f.y0 - 2) out.push(`BOARD UNDER THE HUD top ${r(b.y0)} < ${r(f.y0)}`);
+        // (a board that backs off for the buttons keeps at least 1 / 1.14 of its size)
+        if (wf < 0.82 && hf < 0.82) out.push(`BOARD SMALL: ${Math.round(wf * 100)}% of the free width, ${Math.round(hf * 100)}% of the free height`);
+      }
     }
     return [...new Set(out)];
   }, { minTap: 44, inMatch: false, allowScroll: false, ...opts });
 }
 
-/** A fingerprint of where every button is (to prove that rotating there and back changes nothing). */
+/**
+ * A fingerprint of where everything is (to prove that rotating there and back
+ * changes nothing). In a match the score cards and the clock change by
+ * themselves, so only their row is compared, plus every button and the
+ * camera's framing of the board.
+ */
 const fingerprint = () => page.evaluate(() => {
   const scr = [...document.querySelectorAll('#screens .screen')].find((s) => !s.classList.contains('hidden'));
-  const els = scr ? [...scr.querySelectorAll('button, select, .diff, .cc, .famCard, .gameBtn')] : [...document.querySelectorAll('#hudHeads .head, #clock, #abilityHint, #quit, #mute')];
-  return els.filter((e) => e.getClientRects().length).map((e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map((n) => Math.round(n)).join(','); }).join(' | ');
+  const box = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map((n) => Math.round(n)); };
+  const shown = (e) => e.getClientRects().length;
+  if (scr) return [...scr.querySelectorAll('button, select, .diff, .cc, .famCard, .gameBtn')].filter(shown).map((e) => box(e).join(',')).join(' | ');
+  const out = [...document.querySelectorAll('#quit, #mute')].filter(shown).map((e) => box(e).join(','));
+  for (const e of document.querySelectorAll('#hudHeads, #clock')) if (shown(e)) { const b = box(e); out.push(`${e.id} y${b[1]} h${b[3]}`); }
+  out.push(`${[...document.querySelectorAll('.ctl')].filter(shown).length} controls`);
+  const f = window.__ba?.engine.camera.debugFit();
+  if (f?.box) out.push('board ' + [f.box.x0, f.box.y0, f.box.x1, f.box.y1].map((n) => Math.round(n)).join(','));
+  return out.join(' | ');
 });
 
 let shotN = 0;
@@ -502,6 +513,40 @@ for (const v of [byId('iphone-se'), byId('land-852'), byId('installed')]) {
     };
   });
   c.ok(!r.scroll && r.out === 0 && r.small === 0 && r.n >= 4, `fresh visit @ ${v.id}: the title fits at first paint (?safe= in the address)`, r);
+  await F.ctx.close();
+}
+
+// --- iPhone Safari: the one-time "Add to Home Screen" note --------------------------
+{
+  const IOS = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1';
+  const base = (process.env.QA_BASE ?? 'http://localhost:3016/').replace(/\/?$/, '/');
+  const F = await newPage(browser, { w: 393, h: 659, clock: 'fast', userAgent: IOS });
+  const look = () => F.page.evaluate(() => {
+    const s = document.getElementById('scrTitle'), tip = document.getElementById('iosTip'), x = document.getElementById('iosTipX');
+    const r = tip?.getBoundingClientRect(), xr = x?.getBoundingClientRect();
+    const btns = [...s.querySelectorAll('button')].filter((b) => b.getClientRects().length).map((b) => b.getBoundingClientRect());
+    return {
+      tip: !!tip, text: tip?.textContent.trim().slice(0, 40), inside: !!r && r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth,
+      x: xr ? [Math.round(xr.width), Math.round(xr.height)] : null, install: !!document.getElementById('installBtn'),
+      scroll: s.classList.contains('fitScroll'), small: btns.filter((b) => b.height < 43.5).length,
+      over: btns.some((b) => r && b !== xr && !(b.right <= r.left || b.left >= r.right || b.bottom <= r.top || b.top >= r.bottom) && !(xr && b.left === xr.left && b.top === xr.top)),
+    };
+  });
+  for (const [w, h] of [[393, 659], [659, 393], [375, 548]]) {
+    await F.page.setViewportSize({ width: w, height: h });
+    await F.page.goto(base + '?debug=1', { waitUntil: 'load' });
+    await F.page.waitForTimeout(600);
+    const r = await look();
+    c.ok(r.tip && r.inside && r.x && r.x[0] >= 44 && r.x[1] >= 44 && !r.scroll && !r.small && !r.over && !r.install, `iPhone Safari ${w}x${h}: the Add-to-Home-Screen note shows, fits and covers nothing (no INSTALL button)`, r);
+    if (SHOTS) { await F.page.screenshot({ path: path.join(SHOTS, `ios-tip@${w}x${h}.png`) }); shotN++; }
+  }
+  await F.page.evaluate(() => document.getElementById('iosTipX').click());
+  const gone = await look();
+  await F.page.goto(base + '?debug=1', { waitUntil: 'load' });
+  await F.page.waitForTimeout(500);
+  const after = await look();
+  c.ok(!gone.tip && !after.tip, 'the note goes away when closed and does not come back', { gone: gone.tip, after: after.tip });
+  c.ok(F.log.pageerrors.length === 0, 'iPhone Safari visit: no uncaught errors', F.log.pageerrors.slice(0, 2).join(' | '));
   await F.ctx.close();
 }
 
