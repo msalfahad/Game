@@ -64,8 +64,15 @@ const MAX_SCREENS = 2; // TV-mode viewers per room (big screens, never seated)
 // The three waits below can be shortened for tests through the environment.
 /** With nobody connected, a series plays on (bots) this long for a dropped player to come back. */
 const HOLD_EMPTY_SEC = num(process.env.BA_HOLD_SEC, 45);
-/** A room emptied by dropped connections keeps its code this long (TV reload, router blip). */
-const ROOM_GRACE_SEC = num(process.env.BA_ROOM_GRACE_SEC, 90);
+/**
+ * A room emptied by dropped connections keeps its code this long. It was 90 s
+ * (a TV reload, a router blip), but the usual way to empty a room is the host
+ * leaving the browser to send the invite: a phone drops the connection in the
+ * background, and friends who opened the link two minutes later were told the
+ * room did not exist. 15 minutes covers sending the invite and waiting for
+ * friends; an empty room costs nothing.
+ */
+const ROOM_GRACE_SEC = num(process.env.BA_ROOM_GRACE_SEC, 900);
 /** A party room shows the series results this long, then returns to its lobby. */
 const RESULTS_SEC = num(process.env.BA_RESULTS_SEC, 30);
 
