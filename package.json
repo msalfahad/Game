@@ -10,6 +10,7 @@
     "build:debug": "tsc --noEmit && BA_SOURCEMAP=1 vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
+    "sync:shared": "echo \"nothing to sync (kept so a server created with the old build steps still builds)\"",
     "build:single": "npm run build && node scripts/build-single.mjs",
     "qa": "scripts/qa/all.sh merged",
     "qa:quick": "scripts/qa/all.sh quick",
