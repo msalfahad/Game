@@ -11,6 +11,7 @@ import { guardedInterval, tieOrder } from './guard.js';
 const HALF = 14.4; // ASBASE 30 * 0.48, matching the client rink
 const HITBOX = 3.0;
 const DURATION = 75; // KEEP IN SYNC with HOCKEY_TIME in src/game/games/hockey.ts
+const MIN_PUCK_SPEED = 18;
 // Bot goalkeeping at the client's normal difficulty (see hockey.ts): think
 // time, how much of the puck's path is anticipated, paddle speed share.
 const BOT_THINK = 0.6, BOT_READ = 0.05 + 0.66 * 0.8, BOT_SLIDE = 0.34 + 0.66 * 0.56;
@@ -254,6 +255,8 @@ export class HockeySim {
       const cap = b.power > 0 ? 46 : 30;
       const sp = Math.hypot(b.vx, b.vz);
       if (sp > cap) { b.vx *= cap / sp; b.vz *= cap / sp; }
+      // The puck never crawls (a slow puck mid-rink reads as lag): serves are 23-25, the cap 30.
+      else if (sp > 0.5 && sp < MIN_PUCK_SPEED) { b.vx *= MIN_PUCK_SPEED / sp; b.vz *= MIN_PUCK_SPEED / sp; }
       this.cornerBounce(b);
 
       for (const p of this.players) {

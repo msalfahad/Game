@@ -693,6 +693,16 @@ html[dir=rtl] .htName small { text-align: right; }
 
 /* "Online play is not switched on yet" / "you were away". */
 .noSrvIc { font-size: 54px; line-height: 1; }
+
+/* CONNECT TO TV: three numbered steps, the address big enough to type on a TV remote. */
+.ctvSteps { display: flex; flex-direction: column; gap: calc(9px * var(--u, 1)); width: min(100%, calc(340px * var(--ui, 1))); }
+.ctvStep { display: flex; align-items: center; gap: 11px; padding: calc(9px * var(--u, 1)) 12px; border-radius: 14px; text-align: start;
+  background: linear-gradient(180deg, rgba(39, 46, 85, .92), rgba(20, 24, 55, .92)); border: 2px solid rgba(255, 255, 255, .08); font-weight: 800; font-size: calc(14px * var(--ui, 1)); line-height: 1.3; }
+.ctvStep > b { flex: none; width: 30px; height: 30px; border-radius: 50%; background: var(--gold); color: var(--night); font: 16px/30px 'Bungee', system-ui, sans-serif; text-align: center; }
+.ctvStep > div { min-width: 0; }
+.ctvStep u { display: block; margin-top: 4px; text-decoration: none; color: var(--gold); font: 900 calc(17px * var(--ui, 1))/1.25 'Nunito', system-ui, sans-serif; word-break: break-all; direction: ltr; user-select: all; -webkit-user-select: all; } /* (not the all-caps display font: an address is typed exactly as written) */
+/* A button must never be squeezed below its label (the PLAY button, the only one that clips its content, used to be). */
+.screen > button { flex-shrink: 0; }
 #scrNoServer h2, #scrAway h2 { text-align: center; max-width: 340px; text-wrap: balance; }
 #scrNoServer .tag, #scrAway .tag, #scrBoard .tag { max-width: 340px; }
 
@@ -977,14 +987,14 @@ html.lefty body > div[id$="UI"] .ctlL { left: auto; right: var(--l, 18px); }
    screen has today simply stack in the right column. Rows: a stretchy first
    and last row centre the right column; the art spans all of them. */
 @media (orientation: landscape) {
-  #scrTitle:not(.hidden), #scrChar:not(.hidden), #scrOver:not(.hidden), #scrOnlineHome:not(.hidden), #scrSeries:not(.hidden), #scrVs:not(.hidden), #scrOnlineOver:not(.hidden) {
+  #scrTitle:not(.hidden), #scrChar:not(.hidden), #scrOver:not(.hidden), #scrOnlineHome:not(.hidden), #scrSeries:not(.hidden), #scrVs:not(.hidden), #scrOnlineOver:not(.hidden), #scrTvHow:not(.hidden) {
     display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); grid-template-rows: 1fr repeat(22, min-content) 1fr;
     justify-items: center; align-items: center; column-gap: calc(22px * var(--ui)); row-gap: 0; }
-  #scrTitle::before, #scrChar::before, #scrOver::before, #scrOnlineHome::before, #scrSeries::before, #scrVs::before, #scrOnlineOver::before { grid-column: 2; grid-row: 1; margin: 0; }
-  #scrTitle::after, #scrChar::after, #scrOver::after, #scrOnlineHome::after, #scrSeries::after, #scrVs::after, #scrOnlineOver::after { display: none; }
-  #scrTitle > *, #scrChar > *, #scrOver > *, #scrOnlineHome > *, #scrSeries > *, #scrVs > *, #scrOnlineOver > * { grid-column: 2; margin-top: calc(4px * var(--u)); margin-bottom: calc(4px * var(--u)); }
+  #scrTitle::before, #scrChar::before, #scrOver::before, #scrOnlineHome::before, #scrSeries::before, #scrVs::before, #scrOnlineOver::before, #scrTvHow::before { grid-column: 2; grid-row: 1; margin: 0; }
+  #scrTitle::after, #scrChar::after, #scrOver::after, #scrOnlineHome::after, #scrSeries::after, #scrVs::after, #scrOnlineOver::after, #scrTvHow::after { display: none; }
+  #scrTitle > *, #scrChar > *, #scrOver > *, #scrOnlineHome > *, #scrSeries > *, #scrVs > *, #scrOnlineOver > *, #scrTvHow > * { grid-column: 2; margin-top: calc(4px * var(--u)); margin-bottom: calc(4px * var(--u)); }
   /* left column */
-  #scrTitle > .titleCast, #scrTitle > .logo, #scrChar > .charGrid, #scrOnlineHome > .charGrid, #scrOver > #overPodium, #scrSeries > #serGame, #scrVs > #vsHow, #scrOnlineOver > #onlineResList {
+  #scrTitle > .titleCast, #scrTitle > .logo, #scrChar > .charGrid, #scrOnlineHome > .charGrid, #scrOver > #overPodium, #scrSeries > #serGame, #scrVs > #vsHow, #scrOnlineOver > #onlineResList, #scrTvHow > .ctvSteps {
     grid-column: 1; grid-row: 1 / -1; margin-top: 0; margin-bottom: 0; }
 
   /* The art has its own column here: it is sized by the screen, not by how many buttons there are. */
@@ -1041,6 +1051,9 @@ html.lefty body > div[id$="UI"] .ctlL { left: auto; right: var(--l, 18px); }
   .resRow .face, .resRow > img { width: 28px; height: 28px; }
   #scrOver .htTip { font-size: 12px; padding: 4px 10px; }
   #onlineResList { align-self: center; max-height: 100%; }
+  /* CONNECT TO TV: the three steps on the left, the buttons on the right. */
+  #scrTvHow > .ctvSteps { width: 100%; }
+  #scrTvHow > .tinyTag { display: none; }
   /* Party over: the podium is the picture on the left; the rows under it (4th place) join the right column. */
   #scrOnlineOver > #partyPodium:not(.hidden) { grid-column: 1; grid-row: 1 / -1; margin-top: 0; margin-bottom: 0; height: clamp(110px, var(--vh) * 62, 360px * var(--ui)); width: min(100%, calc(400px * var(--ui))); }
   #scrOnlineOver > #partyPodium:not(.hidden) ~ #onlineResList { grid-column: 2 / span 2; grid-row: auto; align-self: auto; }
@@ -1114,7 +1127,7 @@ html.tv { cursor: default; }
    column. On phones the title column is already full height, so there it is a
    small corner chip (where apps put their "cast" button) and costs no height. */
 @media (max-width: 819px), (max-height: 699px) {
-  #tvBtn { position: absolute; top: 8px; right: 8px; width: auto; max-width: none; font-size: 11px; padding: 7px 10px; border-radius: 12px; box-shadow: 0 3px 0 #0E9CB2; z-index: 1; }
+  #tvBtn { position: absolute; top: 8px; right: 8px; width: auto; max-width: none; font-size: 13px; padding: 8px 12px; border-radius: 13px; box-shadow: 0 3px 0 #0E9CB2; z-index: 1; }
 }
 
 /* In-match HUD: names on the score cards, everything ~2.3x. Clock moves to the

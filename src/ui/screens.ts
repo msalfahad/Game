@@ -13,6 +13,16 @@ import { prefs, setPref, onPrefsChange, canVibrate, haptic, type Prefs } from '.
 import { resetCoach } from './coach';
 import { lastHero, rememberHero } from '../data/party';
 import { CB_SHAPES } from './hud';
+import { tr } from '../data/i18n';
+
+/** The address to open on the big screen: this page + ?tv=1 (+ the server the page was opened with, if any). */
+function tvScreenUrl(): string {
+  const u = new URL(location.pathname, location.origin);
+  u.searchParams.set('tv', '1');
+  const server = new URLSearchParams(location.search).get('server');
+  if (server) u.searchParams.set('server', server);
+  return u.toString();
+}
 
 // Screen flow (SPEC section 8): title -> hero select -> FAMILY picker ->
 // game picker (4 per family) -> versus -> results, plus a live tuning drawer
@@ -32,6 +42,8 @@ interface Hooks {
   onQualityChange: (t: 'low' | 'medium' | 'high' | 'ultra') => void;
   /** The big PLAY button: a party of 5 games (online if a server answers, else against bots). */
   onPlay: () => void;
+  /** CONNECT TO TV: turn this screen into the big screen (the caller decides whether to explain first). */
+  onTv: (explain: boolean) => void;
 }
 
 const root = document.getElementById('screens')!;
@@ -110,11 +122,26 @@ export function buildScreens(hooks: Hooks) {
     <button class="alt big" id="onlineBtn">👥 PLAY WITH FRIENDS</button>
     <button class="daily" id="dailyBtn"></button>
     <button class="alt big" id="boardBtn">🏆 LEADERBOARD</button>
+    <button class="alt big" id="tvBtn">📺 CONNECT TO TV</button>
     <button class="alt big" id="tuneBtn">⚙️ TUNING</button>
     <div id="titleChips">
       <button class="alt" id="settingsBtn" data-go="scrSettings">⚙️ SETTINGS</button>
       <button class="alt" id="langBtn" data-noi18n></button>
     </div>
+  </div>
+
+  <div id="scrTvHow" class="screen hidden">
+    <h2>📺 CONNECT TO TV</h2>
+    <p class="tag">Everyone watches the big screen and plays from their own phone.</p>
+    <div class="ctvSteps">
+      <div class="ctvStep"><b>1</b><div><span>On the TV, laptop or iPad, open this address in the browser:</span><u id="tvHowUrl" data-noi18n></u></div></div>
+      <div class="ctvStep"><b>2</b><div><span>A square code appears on the big screen. Every player points their phone camera at it.</span></div></div>
+      <div class="ctvStep"><b>3</b><div><span>The first player in presses START on their phone.</span></div></div>
+    </div>
+    <button class="big" id="tvHowShare">🔗 SEND THE TV LINK</button>
+    <button class="alt big" id="tvHowHere">📺 THIS SCREEN IS THE TV</button>
+    <p class="tinyTag">For an iPad or laptop that everyone can see. A screen only shows the game — players still use their phones.</p>
+    <button class="alt" data-go="scrTitle">◀ BACK</button>
   </div>
 
   <div id="scrSettings" class="screen hidden">
@@ -304,6 +331,22 @@ export function buildScreens(hooks: Hooks) {
   document.getElementById('vsBack')!.addEventListener('click', () => openFamily(gameById(chosenGameId).familyId));
   // PLAY: the party. One tap — the hero is the last one chosen.
   document.getElementById('playBtn')!.addEventListener('click', () => hooks.onPlay());
+  // CONNECT TO TV. On a phone the button first explains: the big screen is ANOTHER device.
+  const tvUrl = tvScreenUrl();
+  document.getElementById('tvHowUrl')!.textContent = tvUrl.replace(/^https?:\/\//, '');
+  document.getElementById('tvBtn')!.addEventListener('click', () => hooks.onTv(true));
+  document.getElementById('tvHowHere')!.addEventListener('click', () => hooks.onTv(false));
+  const shareBtn = document.getElementById('tvHowShare')!;
+  shareBtn.addEventListener('click', async () => {
+    const said = (text: string) => { shareBtn.textContent = tr(text); setTimeout(() => { shareBtn.textContent = tr('🔗 SEND THE TV LINK'); }, 2200); };
+    try {
+      if (navigator.share) { await navigator.share({ title: 'Bash Arena', url: tvUrl }); return; }
+      await navigator.clipboard.writeText(tvUrl);
+      said('✅ LINK COPIED');
+    } catch (e) {
+      if ((e as Error)?.name !== 'AbortError') said('Type the address above on the TV');
+    }
+  });
   document.getElementById('overGames')!.addEventListener('click', () => openFamily(gameById(chosenGameId).familyId));
 
   document.getElementById('charNext')!.addEventListener('click', () => {

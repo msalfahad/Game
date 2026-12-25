@@ -69,8 +69,17 @@ const party = new OfflineParty(match, {
   home: () => { SFX.playMusic('menu'); show('scrTitle'); },
 });
 
+// CONNECT TO TV. A phone is rarely the big screen itself: explain first (open the address on the
+// TV, scan the code). A tablet, laptop or TV becomes the screen at once.
+const smallPhone = () => matchMedia('(pointer: coarse)').matches && Math.min(innerWidth, innerHeight) < 600;
+const connectTv = (explain: boolean) => {
+  if (explain && smallPhone()) show('scrTvHow');
+  else startTv(onlineHooks, true);
+};
+
 buildScreens({
   onPlay: () => startPlay(),
+  onTv: connectTv,
   onStart: (sel) => {
     party.stop();
     hideScreens();
@@ -118,7 +127,7 @@ const onlineHooks = {
 buildOnlineScreens(onlineHooks);
 document.getElementById('onlineBtn')!.addEventListener('click', () => enterOnline());
 // TV mode: this screen becomes a big-screen viewer of a party room (src/ui/tv.ts).
-document.getElementById('btnTv')?.addEventListener('click', () => startTv(onlineHooks, true));
+document.getElementById('btnTv')?.addEventListener('click', () => connectTv(true));
 document.getElementById('boardBtn')!.addEventListener('click', () => showLeaderboard());
 
 // ✕ quit button (shown during matches) + the browser/phone BACK button both

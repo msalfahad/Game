@@ -284,7 +284,7 @@ export function buildOnlineScreens(h: OnlineHooks) {
       <div class="gameBtn" id="btnJoinParty"><div class="ico">🔑</div>
         <div><div class="nm">JOIN PARTY</div><div class="ds">Enter a friend's room code.</div></div></div>
       <div class="gameBtn" id="btnTv"><div class="ico">📺</div>
-        <div><div class="nm">WATCH ON TV</div><div class="ds">Use this screen as the big screen. Phones scan a code to join.</div></div></div>
+        <div><div class="nm">CONNECT TO TV</div><div class="ds">Show the game on a TV, laptop or iPad. Phones scan a code to join.</div></div></div>
     </div>
     <p class="tag" id="onlineErr" style="color:var(--red)"></p>
     <button class="alt" id="onlineBack">◀ BACK</button>

@@ -28,6 +28,9 @@ interface Puck {
 
 // Clock (s). A match also ends when the player or all three bots are out.
 const HOCKEY_TIME = 75;
+// The puck never crawls: wind and glancing blocks may curve it, they do not brake it
+// (a slow puck in the middle of the rink reads as lag). Serve speed is 34-36, the cap 42.
+const MIN_PUCK_SPEED = 26;
 // Bot goalkeeping. THINK: share of the usual bot think time between looks.
 // READ: how much of the puck's path to the wall the bot anticipates (0 = chase
 // where it is now, 1 = go where it will arrive): 45 / 58 / 71 / 81 %.
@@ -291,6 +294,7 @@ export class HockeyGame implements GameModule {
       const cap = b.power > 0 ? 58 : 42; // faster puck
       const sp = Math.hypot(b.vx, b.vz);
       if (sp > cap) { b.vx *= cap / sp; b.vz *= cap / sp; }
+      else if (sp > 0.5 && sp < MIN_PUCK_SPEED) { b.vx *= MIN_PUCK_SPEED / sp; b.vz *= MIN_PUCK_SPEED / sp; }
       // Never let the puck crawl to a halt mid-rink: if it's been sluggish for
       // a beat, retire it and serve a fresh, fast one from a corner.
       if (sp < 8 && b.grace <= 0) {

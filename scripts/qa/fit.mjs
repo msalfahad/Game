@@ -262,6 +262,17 @@ c.ok(env === '59px 34px', 'the emulated notch reaches the stylesheet', env);
 
 // --- menus ---------------------------------------------------------------------
 await checkScreen('title', { expect: 'scrTitle' });
+// CONNECT TO TV (the explainer a phone gets). Shown by hand, so every size is checked — also the
+// ones that skip it and become the TV at once — with an address as long as the real one.
+await page.evaluate(() => {
+  document.querySelectorAll('#screens .screen').forEach((s) => s.classList.add('hidden'));
+  document.getElementById('tvHowUrl').textContent = 'msalfahad.github.io/Game/?tv=1';
+  document.getElementById('scrTvHow').classList.remove('hidden');
+});
+await turbo(page, 100);
+await checkScreen('connect to tv', { expect: 'scrTvHow' });
+await page.evaluate(() => { document.getElementById('scrTvHow').classList.add('hidden'); document.getElementById('scrTitle').classList.remove('hidden'); });
+await turbo(page, 100);
 if (await reach('scrSettings', '[data-go="scrSettings"]', '#settingsBtn')) {
   await checkScreen('settings', { expect: 'scrSettings' });
   // The list is longer than a phone: it must scroll inside its own panel, the screen must not.
