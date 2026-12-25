@@ -318,7 +318,9 @@ for (const [id, name, keys] of [
   await gotoTitle(page, '?debug=1'); await startGame(page, 'dune-1'); await turbo(page, 6000);
   const sp = () => page.evaluate(() => { const g = window.__ba.match.game; return Math.hypot(g.karts?.[0]?.vx ?? 0, g.karts?.[0]?.vz ?? 0) || (g.speed?.[0] ?? g.karts?.[0]?.speed ?? 0); });
   await turbo(page, 2000); const cruise = await sp();
-  await page.keyboard.down('ArrowUp'); await turbo(page, 2500); const fast = await sp();
+  // Best of several samples: a banana or a shot at the wrong moment slows the kart for a second.
+  await page.keyboard.down('ArrowUp'); let fast = 0;
+  for (let i = 0; i < 6; i++) { await turbo(page, 500); fast = Math.max(fast, await sp()); }
   await page.keyboard.up('ArrowUp');
   c.ok(fast > cruise * 1.05, 'Race Kart: holding ↑ makes the kart faster than cruising', `${cruise.toFixed(2)} -> ${fast.toFixed(2)}`);
   await ctx.close();

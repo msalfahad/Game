@@ -75,7 +75,7 @@ try {
     await runFor(page, 60); // honest frames: everything on screen is uploaded
     const play = await read();
     const over = (await screens(page)).includes('scrOver');
-    if (!over) await page.evaluate(() => document.getElementById('quit').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+    if (!over) await page.evaluate(() => { const q = document.getElementById('quit'); for (let i = 0; i < 2; i++) q.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); });
     else await page.evaluate(() => history.back());
     await page.waitForTimeout(200);
     await turbo(page, 7500);

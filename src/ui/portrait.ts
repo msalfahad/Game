@@ -4,7 +4,8 @@ import { heroByKey, heroImg, heroPortrait, type Hero } from '../data/characters'
 // sprite when the HD art isn't available (e.g. the single-file build).
 
 export function portraitImg(h: Hero): string {
-  return `<img src="${heroPortrait(h)}" data-fb="${h.key}">`;
+  // lazy: three hidden hero grids are built at boot, and must not download 220 kB before the title is usable.
+  return `<img src="${heroPortrait(h)}" data-fb="${h.key}" loading="lazy" decoding="async">`;
 }
 
 /** Attach the heroImg() fallback to every portrait img inside `scope`. */

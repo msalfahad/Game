@@ -437,12 +437,21 @@ if (MODE !== 'menus') {
         await page.waitForTimeout(300); await turbo(page, 200);
       }
     }
-    // Series-over screen with four rows (filled by hand: a real one takes five matches).
+    // Party-over screen (filled by hand: a real one takes five matches): the podium of three with
+    // their points, the fourth player in a row under it — what renderPartyEnd + mountPodium build.
     await page.evaluate(() => {
       document.querySelectorAll('#screens .screen').forEach((s) => s.classList.add('hidden'));
+      const who = ['Zip', 'Rax', 'Luna', 'Ollie'];
+      const pod = document.getElementById('partyPodium');
+      pod.classList.remove('hidden');
+      pod.innerHTML = [1, 0, 2].map((i) => `<div class="podCol pod${i + 1}${i === 1 ? ' you' : ''}">${i === 0 ? '<div class="podRays"></div>' : ''}` +
+        `<div class="podHero"><img src="chars/${who[i].toLowerCase()}.webp"></div>` +
+        `<div class="podStep"><b>${i + 1}</b><span>${who[i].toUpperCase()} THE GREAT</span><em class="podPts">${[38, 27, 19][i]} pts</em></div></div>`).join('');
       const list = document.getElementById('onlineResList');
-      list.style.cssText = 'display:flex;flex-direction:column;gap:8px';
-      list.innerHTML = ['Zip', 'Rax', 'Luna', 'Ollie'].map((n, i) => `<div class="resRow${i ? '' : ' first'}"><img src="chars/${n.toLowerCase()}.webp"><div class="rn">${i + 1}. ${n} the Great${i === 1 ? ' (YOU)' : ''}</div><div class="rs">${3 - i} 🏆</div></div>`).join('');
+      list.className = 'pBelow';
+      list.innerHTML = `<div class="resRow"><b class="rk rk4">4</b><img src="chars/ollie.webp"><div class="rn">Ollie the Great</div><div class="rs">9 pts</div></div>`;
+      document.getElementById('onlineOverTitle').textContent = '🥈 2ND PLACE!';
+      document.getElementById('onlineOverSub').textContent = '5 games played · +120 XP';
       document.getElementById('onlineToParty')?.classList.remove('hidden');
       const st = document.getElementById('rematchStatus'); if (st) st.textContent = '1 / 2 players want a rematch';
       document.getElementById('scrOnlineOver').classList.remove('hidden');

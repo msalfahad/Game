@@ -69,11 +69,13 @@ The `server/` folder is a Node + Socket.IO multiplayer server:
 
 - **Accounts** — pick a username once; a private device token stored in the
   browser is your sign-in. XP / games / wins tracked per account.
-- **Quick Play** — press 🌐 PLAY ONLINE → QUICK PLAY: you join a queue; when 4
-  players gather (or after 12 s) a match starts on a random online map, with
-  **bots filling empty seats**. A dropped player's seat becomes a bot.
-- **Party rooms** — CREATE PARTY gives a 4-letter code; friends JOIN PARTY
-  with the code; the host starts the match.
+- **PLAY** — one button: four players are found (**bots fill empty seats**),
+  a HOW TO PLAY card shows the rules, then a party of 5 mini-games is played
+  for points (10 / 6 / 3 / 1 per game) and the top three stand on the podium.
+  A player who goes idle or drops out is replaced by a bot. With no server
+  reachable the same party is played offline against three bots.
+- **Party rooms** — 👥 PLAY WITH FRIENDS → CREATE PARTY gives a 4-letter code;
+  friends JOIN PARTY with the code (or the share link); the host starts.
 - **Modes** — the host picks ⚔️ Free-for-all (1v1v1v1, everyone against
   everyone) or 🤝 2 vs 2 (Team Blue vs Team Red). In 2v2 players can switch
   sides in the lobby (max 2 per team), bots balance uneven teams, teammates

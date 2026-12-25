@@ -480,6 +480,8 @@ html.btn-big { --ctl-zoom: 1.2; }
 .ctlL { position: fixed; left: var(--l, 18px); right: auto; bottom: calc(var(--b, 24px) + env(safe-area-inset-bottom, 0px)); }
 html.lefty .ctlR { right: auto; left: var(--r, 18px); }
 html.lefty .ctlL { left: auto; right: var(--l, 18px); }
+/* Roller Rush Duo, LARGE buttons on a phone: USE and SPEED UP no longer fit side by side, so USE sits above. */
+@media (max-width: 480px) { html.btn-big #coUse { --b: 112px !important; } } /* (!important: the game sets --b inline) */
 /* Game overlays are laid out for hands, not for reading direction. */
 body > div[id$="UI"] { direction: ltr; }
 
@@ -866,6 +868,15 @@ h1.logo { font-size: calc(clamp(40px, min(17.5vw, var(--vh) * 11.5), 84px * var(
 .podStep b { font-size: calc(20px * var(--u)); } .pod1 .podStep b { font-size: calc(30px * var(--u)); }
 .podStep span { font-size: calc(12px * var(--ui)); }
 .screen.tighter .podStep span { display: none; }
+/* The party's podium (PLAY: five games, then this) is the same art and shrinks the same way.
+   Its steps also carry the points, so they keep more of their height, and the names stay. */
+.partyPodium { width: min(100%, calc(340px * var(--ui))); height: calc(clamp(110px, var(--vh) * 30, 250px * var(--ui)) * max(.6, var(--fit))); }
+.partyPodium .podStep { height: calc(62px * var(--ui) * max(.74, var(--fit))); } .partyPodium .pod1 .podStep { height: calc(76px * var(--ui) * max(.74, var(--fit))); } .partyPodium .pod3 .podStep { height: calc(56px * var(--ui) * max(.74, var(--fit))); }
+.screen.tighter .partyPodium .podStep span { display: block; }
+.screen.tighter .partyPodium .podStep b { display: none; }
+#scrOnlineOver { gap: calc(8px * var(--u)); }
+#scrOnlineOver.tighter > .tag { display: none; }
+#scrOnlineOver > #partyPodium:not(.hidden) ~ #onlineResList { min-height: 0; } /* under the podium: one row (4th place), not a long list that needs a panel */
 #resList { width: min(100%, calc(340px * var(--ui))); gap: calc(6px * var(--u)); }
 .resRow { min-height: calc(44px * var(--ui) * max(.82, var(--fit))); gap: calc(9px * var(--ui)); }
 .resRow .rn, .resRow .rs { font-size: calc(15px * var(--ui)); }
@@ -1030,6 +1041,10 @@ html.lefty body > div[id$="UI"] .ctlL { left: auto; right: var(--l, 18px); }
   .resRow .face, .resRow > img { width: 28px; height: 28px; }
   #scrOver .htTip { font-size: 12px; padding: 4px 10px; }
   #onlineResList { align-self: center; max-height: 100%; }
+  /* Party over: the podium is the picture on the left; the rows under it (4th place) join the right column. */
+  #scrOnlineOver > #partyPodium:not(.hidden) { grid-column: 1; grid-row: 1 / -1; margin-top: 0; margin-bottom: 0; height: clamp(110px, var(--vh) * 62, 360px * var(--ui)); width: min(100%, calc(400px * var(--ui))); }
+  #scrOnlineOver > #partyPodium:not(.hidden) ~ #onlineResList { grid-column: 2 / span 2; grid-row: auto; align-self: auto; }
+  #scrOnlineOver > button.alt.hidden + button.alt { grid-column: 2 / span 2; } /* HOME alone takes the whole row */
 }
 
 /* --- 13. "Add to Home Screen" note (iOS Safari, title screen) ------------- */

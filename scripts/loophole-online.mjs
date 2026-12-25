@@ -2,12 +2,16 @@
 // Plays the cheater with plain sockets: no browser needed.
 //
 //   npm run build && (cd server && npm run build)
-//   FORCE_GAME=pirate-2 BA_HOLD_SEC=5 PORT=3031 DATA_DIR=/tmp/ba-loophole node server/dist/index.js &
+//   FORCE_GAME=pirate-2 BA_HOLD_SEC=5 BA_CARD_SEC=1 BA_GAME_RESULT_SEC=1 BA_AFK_SEC=0 MAX_CONN_PER_IP=2000 \
+//     PORT=3031 DATA_DIR=/tmp/ba-loophole node server/dist/index.js &
 //   node scripts/loophole-online.mjs http://localhost:3031            # all checks, ~2 min
 //   node scripts/loophole-online.mjs http://localhost:3031 quit,dupe  # only some
 //
 // The server MUST run with FORCE_GAME=pirate-2 (Sinking Ship: an idle player is
 // out in ~10 s, so a whole game fits in seconds). Use a throw-away DATA_DIR.
+// Results are recorded when a PARTY (5 games) ends, so the short card / result
+// times keep a party under a minute; BA_AFK_SEC=0 keeps idle tabs seated as
+// "humans"; the connection cap is lifted because every cheat here comes from one address.
 //
 // Output, one line per check:
 //   PASS  the hole is closed
@@ -61,6 +65,8 @@ function walker(c) {
   }, 33);
   return () => clearInterval(iv);
 }
+/** Play a whole party: results are recorded when the party ends, not after each game. */
+async function playParty(c, ms = 300000) { const stop = walker(c); const end = await c.once('series:end', ms); stop(); await sleep(400); return end; }
 const board = async () => (await (await fetch(URL_ + '/leaderboard')).json()).rows;
 
 // ---------------------------------------------------------------------------
@@ -127,14 +133,10 @@ if (want('dupe')) {
     // Since rooms can be re-joined, the newest connection of the host's account is the host.
     main1.s.emit('room:start'); main2.s.emit('room:start');
     await main1.once('match:start', 15000);
-    const stop = walker(main1);
-    const end = await main1.once('match:end', 60000);
-    stop();
-    await sleep(300);
+    const end = await playParty(main1);
     const after = await stats(main1.w.token);
-    const won = end && end.winnerTeam === 0;
-    check('the same account seated twice is credited once per game', after.games === 1 && after.wins <= 1,
-      `second tab joined the room; team of two tabs ${won ? 'won' : 'lost'} one game → games=${after.games} wins=${after.wins} xp=${after.xp} (teams set: ${teamOk})`);
+    check('the same account seated twice is credited once per party', !!end && after.games === 1 && after.wins <= 1,
+      `second tab joined the room; the party ${end ? 'ended' : 'DID NOT END'} → games=${after.games} wins=${after.wins} xp=${after.xp} (teams set: ${teamOk})`);
   } else {
     check('the same account cannot take a second seat in one room', true, 'second tab was refused');
   }
@@ -256,14 +258,11 @@ if (want('farm')) {
   main.s.emit('room:start');
   await main.once('match:start', 15000);
   const t0 = Date.now();
-  const stop = walker(main);
-  const end = await main.once('match:end', 60000);
-  stop();
-  await sleep(300);
+  const end = await playParty(main);
   const after = await stats(main.w.token);
   const rows = await board();
   known('wins against your own idle tabs do not reach the leaderboard', after.wins === 0,
-    `1 phone + 3 idle tabs: game won in ${((Date.now() - t0) / 1000).toFixed(0)} s, account wins=${after.wins} on the top-10 board=${rows.some((r) => r.name === 'Farmer')}`);
+    `1 phone + 3 idle tabs: party ${end ? 'over' : 'DID NOT END'} in ${((Date.now() - t0) / 1000).toFixed(0)} s, account games=${after.games} wins=${after.wins} on the top-10 board=${rows.some((r) => r.name === 'Farmer')}`);
   for (const c of [main, ...alts]) c.s.close();
   await sleep(300);
 
@@ -271,13 +270,10 @@ if (want('farm')) {
   const solo = await mk('SoloBot');
   solo.s.emit('queue:join');
   await solo.once('match:start', 15000);
-  const stop2 = walker(solo);
-  const end2 = await solo.once('match:end', 90000);
-  stop2();
-  await sleep(300);
+  const end2 = await playParty(solo);
   const st2 = await stats(solo.w.token);
   known('games against bots only are kept off the ranked leaderboard', st2.games === 0,
-    `solo Quick Play game finished (${end2?.ranking?.[0]?.name} won); account games=${st2.games} wins=${st2.wins} xp=${st2.xp}`);
+    `solo party against three bots ${end2 ? 'finished' : 'DID NOT END'}; account games=${st2.games} wins=${st2.wins} xp=${st2.xp}`);
   solo.s.close();
 }
 

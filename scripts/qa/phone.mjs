@@ -66,7 +66,7 @@ for (const tier of TIERS) {
   await page.click('#startBtn', { force: true });
   await page.waitForTimeout(250);
   await turbo(page, 8000);
-  await page.evaluate(() => document.getElementById('quit').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+  await page.evaluate(() => { const q = document.getElementById('quit'); for (let i = 0; i < 2; i++) q.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); });
   await page.waitForTimeout(150);
   await turbo(page, 300);
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: RATE });
@@ -89,7 +89,7 @@ for (const tier of TIERS) {
       const m = await page.evaluate(SAMPLE);
       rows.push({ id, name, ...m, want: tier });
       const over = (await screens(page)).includes('scrOver');
-      if (!over) await page.evaluate(() => document.getElementById('quit').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+      if (!over) await page.evaluate(() => { const q = document.getElementById('quit'); for (let i = 0; i < 2; i++) q.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); });
       else await page.evaluate(() => history.back());
       await page.waitForTimeout(300);
       await turbo(page, 300);
