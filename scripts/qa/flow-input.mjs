@@ -369,15 +369,19 @@ for (const [id, name, keys] of [
   await P.ctx.close();
 }
 
-// QUICK PLAY: two taps from the title to a running match.
+// PLAY: ONE tap from the title to a running party game (real clock: the server seats the bots and counts down).
 {
-  const { ctx, page, log } = await newPage(browser, {});
+  const { ctx, page, log } = await newPage(browser, { turbo: false });
   await gotoTitle(page, '?debug=1');
-  await page.click('#quickBtn'); await page.waitForTimeout(200);
-  c.ok((await screens(page)).join() === 'scrVs', 'tap 1: QUICK PLAY opens the HOW TO PLAY card of a random game', await page.textContent('#vsHow .htName'));
-  await page.click('#startBtn'); await page.waitForTimeout(300); await turbo(page, 6000);
-  c.ok((await screens(page)).length === 0 && !!(await page.evaluate(() => window.__ba.match?.game)), 'tap 2: START — the match is running');
-  c.ok(log.pageerrors.length === 0, 'no page errors (quick play)', log.pageerrors);
+  await page.click('#playBtn'); await page.waitForTimeout(300);
+  c.ok((await screens(page)).join() === 'scrQueue', 'tap 1: PLAY opens "finding players"', (await screens(page)).join());
+  const card = await page.waitForFunction(() => document.getElementById('scrSeries')?.classList.contains('hidden') === false, null, { timeout: 16000 }).then(() => true, () => false);
+  c.ok(card && /1/.test(await page.textContent('#serTitle')), 'the HOW TO PLAY card of game 1 follows by itself', `${await page.textContent('#serTitle')} · ${await page.textContent('#serGame .htName')}`);
+  const run = await page.waitForFunction(() => document.querySelectorAll('#screens .screen:not(.hidden)').length === 0, null, { timeout: 16000 }).then(() => true, () => false);
+  c.ok(run, 'and the game starts by itself — no second tap');
+  await page.goBack().catch(() => {}); await page.waitForTimeout(500);
+  c.ok((await screens(page)).join() === 'scrTitle', 'BACK leaves the party for the title', (await screens(page)).join());
+  c.ok(log.pageerrors.length === 0, 'no page errors (PLAY)', log.pageerrors);
   await ctx.close();
 }
 
@@ -393,8 +397,8 @@ for (const [id, name, keys] of [
   await page.reload(); await page.waitForTimeout(800);
   const b = await st();
   c.ok(/btn-big/.test(b.cls) && /lefty/.test(b.cls) && /\bcb\b/.test(b.cls) && b.dir === 'rtl', '… and survive a reload', b);
-  const quick = await page.textContent('#quickBtn');
-  c.ok(/لعب سريع/.test(quick), 'the title is in Arabic after the reload', quick);
+  const quick = await page.textContent('#playBtn');
+  c.ok(/العب/.test(quick) && /العب مع الأصدقاء/.test(await page.textContent('#onlineBtn')), 'the title is in Arabic after the reload', quick);
   const latin = await page.evaluate(() => [...document.querySelectorAll('#scrTitle button, #scrTitle p')].filter((e) => e.offsetParent && !e.closest('[data-noi18n]') && e.id !== 'langBtn' && /[A-Za-z]{3,}/.test(e.textContent.replace(/Bash Arena|XP/gi, ''))).map((e) => e.textContent.trim().slice(0, 40)));
   c.ok(latin.length === 0, 'no English left on the Arabic title screen', latin);
   c.ok(log.pageerrors.length === 0, 'no page errors (settings)', log.pageerrors);

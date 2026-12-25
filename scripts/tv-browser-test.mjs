@@ -4,10 +4,15 @@
 //   node scripts/tv-browser-test.mjs [base] [mode] [outDir]
 //     base    game URL, default http://localhost:3001/
 //     mode    short (default) — lobby, QR, join, one match, TV reload mid-match
-//             full            — also the whole series, rematch vote, the room
-//                               returning to its lobby and a late join. Run the
+//             full            — also the whole 5-game party, PLAY AGAIN vote, the
+//                               room returning to its lobby and a late join. Run the
 //                               server with FORCE_GAME=pirate-2 BA_RESULTS_SEC=12
-//                               so the series takes about a minute.
+//                               BA_CARD_SEC=3 BA_GAME_RESULT_SEC=2 so the party
+//                               takes a few minutes.
+//             Both modes: start the server with BA_AFK_SEC=0. Nobody touches the
+//             phones in this test, and a seat without input for 20 s of play goes
+//             to a bot (that rule has its own tests: scripts/party-socket-test.mjs
+//             and scripts/qa/flow-party.mjs).
 //     outDir  screenshots, default <tmp>/bash-arena-tv
 //
 // The "TV and phones show the same game" check is tick-aligned (see
@@ -59,7 +64,7 @@ try {
 
   await tv.p.mouse.click(640, 30); // first press on the TV: sound + full screen
   await a.p.click('#partyStart');
-  check('TV shows the intermission', await waitVis(tv.p, 'scrTvSeries', 10000));
+  check('TV shows the HOW TO PLAY card of game 1', await waitVis(tv.p, 'scrTvSeries', 10000) && /1/.test(await tv.p.textContent('#tvSerTitle')), await tv.p.textContent('#tvSerTitle').catch(() => ''));
   await sleep(800);
   await shot(tv.p, 'intermission');
   check('TV enters the match', await waitVis(tv.p, 'hudHeads', 20000));
@@ -120,10 +125,10 @@ try {
     const heads3 = await tv.p.evaluate(() => [...document.querySelectorAll('#hudHeads .head')].map((h) => h.innerText.replace(/\s+/g, ' ')));
     check('the TV shows the late joiner by name in a former bot seat', heads3.filter((h) => /🤖/.test(h)).length === 1 && heads3.some((h) => /KID/.test(h)), JSON.stringify(heads3));
     await shot(tv.p, 'late-join');
-    check('TV reaches the series-end screen', await waitVis(tv.p, 'scrTvOver', 400000));
+    check('TV reaches the podium', (await waitVis(tv.p, 'scrTvOver', 500000)) && (await tv.p.evaluate(() => document.querySelectorAll('#tvPodium .tvPodCol').length)) === 3);
     await sleep(600);
     await shot(tv.p, 'over');
-    check('phones are on their series-end screen with BACK TO PARTY ROOM', (await waitVis(a.p, 'scrOnlineOver', 8000)) && (await a.p.isVisible('#onlineToParty')));
+    check('phones are on their podium screen with BACK TO PARTY ROOM', (await waitVis(a.p, 'scrOnlineOver', 8000)) && (await a.p.isVisible('#onlineToParty')));
     await shot(a.p, 'phone-over');
     await b.p.click('.reactBtn[data-emoji="GG"] >> visible=true');
     check('phone reaction pops on the TV', !!(await waitFor(tv.p, () => [...document.querySelectorAll('#tvPops .tvPop')].some((e) => (e.textContent ?? '').includes('GG')), 4000)));
@@ -137,7 +142,7 @@ try {
     check('phones are back in the party room, host can START again', (await waitVis(a.p, 'scrParty', 5000)) && (await waitVis(c.p, 'scrParty', 5000)) && (await a.p.isVisible('#partyStart')));
     await shot(tv.p, 'lobby-again');
     await a.p.click('#partyStart');
-    check('a second series starts in the same room, three players and one bot', (await waitVis(tv.p, 'scrTvSeries', 15000)) && (await waitVis(c.p, 'scrSeries', 8000)));
+    check('a second party starts in the same room, three players and one bot', (await waitVis(tv.p, 'scrTvSeries', 15000)) && (await waitVis(c.p, 'scrSeries', 8000)));
   }
   // A 4K television: the 3D canvas must not be rendered at 3840x2160.
   const big = await device(browser, 'TV4K', 3840, 2160);

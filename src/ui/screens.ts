@@ -3,7 +3,7 @@ import { SFX } from '../core/audio';
 import { portraitImg, attachPortraitFallback, faceIcon, attachFaces } from './portrait';
 import { initCharSelect3d, startCharSelect3d, stopCharSelect3d, setCharSelectSelected, startPodium3d } from './charselect3d';
 import { logoHtml, titleBackdropHtml, titleCastHtml, mountTitleParallax, confetti } from './menuart';
-import { FAMILIES, GAMES, familyGames, gameById, type GameDef } from '../data/maps';
+import { FAMILIES, familyGames, gameById, type GameDef } from '../data/maps';
 import { dailyChallenge } from '../data/daily';
 import { howTo, howToCardHtml } from '../data/howto';
 import type { Player } from '../game/player';
@@ -11,6 +11,7 @@ import { TUNING, saveTuning, resetTuning } from '../core/tuning';
 import { store, DEBUG } from '../core/storage';
 import { prefs, setPref, onPrefsChange, canVibrate, haptic, type Prefs } from '../core/prefs';
 import { resetCoach } from './coach';
+import { lastHero, rememberHero } from '../data/party';
 import { CB_SHAPES } from './hud';
 
 // Screen flow (SPEC section 8): title -> hero select -> FAMILY picker ->
@@ -29,18 +30,33 @@ interface Hooks {
   onStart: (sel: Selection) => void;
   onShakeChange: (v: number) => void;
   onQualityChange: (t: 'low' | 'medium' | 'high' | 'ultra') => void;
+  /** The big PLAY button: a party of 5 games (online if a server answers, else against bots). */
+  onPlay: () => void;
 }
 
 const root = document.getElementById('screens')!;
-let sel: Hero = HEROES[0];
+/** The chosen hero. Remembered between visits: PLAY uses it without asking again. */
+let sel: Hero = lastHero();
 let diff: Diff = 'normal';
 let chosenGameId = 'frost-1';
 /** True while the player came in via the DAILY card: NEXT skips the world list. */
 let dailyPending = false;
-/** The versus screen was opened by QUICK PLAY: BACK returns to the title. */
-let quickPick = false;
-/** Easy games a first-time player gets from QUICK PLAY (one stick, at most one button). */
-const STARTER_GAMES = ['classic-2', 'classic-3', 'classic-5', 'frost-1', 'classic-1', 'pirate-3'];
+
+/** The hero PLAY starts with (the last one chosen anywhere). */
+export function partyHero(): Hero {
+  return sel;
+}
+/** Choose the hero from outside the hero-select screen ("change hero" of PLAY, the friends screen). */
+export function setPartyHero(h: Hero) {
+  sel = h;
+  rememberHero(h);
+  document.querySelectorAll<HTMLElement>('#charGrid .cc').forEach((e) => {
+    e.classList.remove('pick');
+    e.classList.toggle('sel', e.dataset.hero === h.key);
+  });
+  setCharSelectSelected(h.key);
+  if (document.getElementById('selInfo')) updInfo();
+}
 
 /**
  * Hide EVERY menu screen — the local ones built here and any screen another
@@ -62,7 +78,7 @@ export function show(id: string) {
   // Only run the live hero animations while the select screen is on view.
   if (id === 'scrChar') startCharSelect3d();
   else stopCharSelect3d();
-  if (id === 'scrTitle') { dailyPending = false; quickPick = false; renderDaily(); }
+  if (id === 'scrTitle') { dailyPending = false; renderDaily(); }
   if (id === 'scrSettings') refreshSettings();
 }
 
@@ -89,11 +105,10 @@ export function buildScreens(hooks: Hooks) {
     ${titleCastHtml()}
     <h1 class="logo" aria-label="Bash Arena">${logoHtml()}</h1>
     <p class="tag">${countGames()} party games in ${FAMILIES.length} worlds. Play with friends or bots — every game shows you how to play before it starts.</p>
-    <button class="big" id="quickBtn">⚡ QUICK PLAY</button>
+    <button class="big play" id="playBtn">▶ PLAY</button>
     <button class="big" data-go="scrChar">🎮 PICK A GAME</button>
+    <button class="alt big" id="onlineBtn">👥 PLAY WITH FRIENDS</button>
     <button class="daily" id="dailyBtn"></button>
-    <button class="alt big" id="onlineBtn">🌐 PLAY ONLINE</button>
-    <button class="alt big" id="tvBtn" title="Show the party on a big screen — phones scan a code to join">📺 WATCH ON TV</button>
     <button class="alt big" id="boardBtn">🏆 LEADERBOARD</button>
     <button class="alt big" id="tuneBtn">⚙️ TUNING</button>
     <div id="titleChips">
@@ -238,12 +253,14 @@ export function buildScreens(hooks: Hooks) {
   const tile3d: { key: string; imgEl: HTMLElement }[] = [];
   HEROES.forEach((h, i) => {
     const d = document.createElement('div');
-    d.className = 'cc' + (i === 0 ? ' sel' : '');
+    d.className = 'cc' + (h.key === sel.key ? ' sel' : '');
+    d.dataset.hero = h.key;
     d.style.setProperty('--hc', h.col);
     d.style.setProperty('--i', String(i));
     d.innerHTML = `${portraitImg(h)}<div class="n" style="color:${h.col}">${h.name.toUpperCase()}</div>`;
     d.onclick = () => {
       sel = h;
+      rememberHero(h);
       grid.querySelectorAll('.cc').forEach((e) => e.classList.remove('sel', 'pick'));
       d.classList.add('sel', 'pick'); // `pick` replays the pop on the tile just tapped
       setCharSelectSelected(h.key); // the picked hero waves/shows off
@@ -257,6 +274,7 @@ export function buildScreens(hooks: Hooks) {
   // Live animated 3D heroes overlaid on the tiles (falls back to the static
   // portraits if a model or WebGL is unavailable).
   initCharSelect3d(tile3d);
+  setCharSelectSelected(sel.key);
 
   document.querySelectorAll('.diff').forEach((d) =>
     d.addEventListener('click', () => setDiff((d as HTMLElement).dataset.d as Diff)),
@@ -283,19 +301,9 @@ export function buildScreens(hooks: Hooks) {
   root.querySelectorAll('[data-go]').forEach((b) =>
     b.addEventListener('click', () => show((b as HTMLElement).dataset.go!)),
   );
-  document.getElementById('vsBack')!.addEventListener('click', () => {
-    if (quickPick) show('scrTitle');
-    else openFamily(gameById(chosenGameId).familyId);
-  });
-  // QUICK PLAY: a random game, straight to its how-to card — START is the second tap.
-  document.getElementById('quickBtn')!.addEventListener('click', () => {
-    const first = store.get('played') !== '1';
-    const pool = (first ? STARTER_GAMES : GAMES.map((x) => x.id)).filter((id) => id !== chosenGameId);
-    chosenGameId = pool[Math.floor(Math.random() * pool.length)];
-    if (first) setDiff('easy'); // a brand-new player meets gentle bots first
-    toVersus();
-    quickPick = true;
-  });
+  document.getElementById('vsBack')!.addEventListener('click', () => openFamily(gameById(chosenGameId).familyId));
+  // PLAY: the party. One tap — the hero is the last one chosen.
+  document.getElementById('playBtn')!.addEventListener('click', () => hooks.onPlay());
   document.getElementById('overGames')!.addEventListener('click', () => openFamily(gameById(chosenGameId).familyId));
 
   document.getElementById('charNext')!.addEventListener('click', () => {
@@ -476,6 +484,39 @@ function toVersus() {
   document.getElementById('vsMap')!.textContent = `${gm.name} · ${gm.blurb}`;
   show('scrVs');
   document.getElementById('scrVs')!.scrollTop = 0;
+}
+
+/**
+ * The podium art (steps, rays, live posed 3D heroes) for any top-3: the results
+ * of one game and the final podium of a party use the same picture. `total` =
+ * how many took part (the last of them slumps instead of clapping). Call it
+ * AFTER the screen is shown.
+ */
+export function mountPodium(podium: HTMLElement, top: { hero: Hero; name: string; you: boolean; sub?: string }[], total: number) {
+  const steps = [1, 0, 2].filter((i) => i < top.length);
+  podium.innerHTML = steps.map((i) => {
+    const p = top[i];
+    return `<div class="podCol pod${i + 1}${p.you ? ' you' : ''}" style="--pc:${p.hero.col}">` +
+      (i === 0 ? '<div class="podRays"></div>' : '') +
+      `<div class="podHero">${portraitImg(p.hero)}</div>` +
+      `<div class="podStep"><b>${i + 1}</b><span style="color:${p.hero.col}"></span>${p.sub ? '<em class="podPts"></em>' : ''}</div></div>`;
+  }).join('');
+  steps.forEach((i) => {
+    const col = podium.querySelector(`.pod${i + 1}`)!;
+    const name = col.querySelector('.podStep span') as HTMLElement;
+    name.textContent = top[i].name.toUpperCase();
+    name.dir = 'auto';
+    const sub = col.querySelector('.podPts');
+    if (sub) sub.textContent = top[i].sub ?? '';
+  });
+  attachPortraitFallback(podium);
+  // Live posed 3D heroes take over from the still portraits once their models are ready.
+  startPodium3d(steps.map((i) => ({
+    key: top[i].hero.key,
+    el: podium.querySelector(`.pod${i + 1} .podHero img`) as HTMLElement,
+    pose: i === 0 ? 'cheer' as const : i === total - 1 ? 'defeat' as const : 'clap' as const,
+    pad: i === 0 ? 1.28 : 1.14,
+  })));
 }
 
 export function showResults(ranked: Player[], subtitle: string, youWon: boolean) {

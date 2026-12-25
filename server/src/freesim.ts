@@ -235,6 +235,10 @@ export class FreeSim {
   get humanCount(): number {
     return this.players.filter((p) => p.socketId !== null).length;
   }
+  /** Lobby AFK watch: this seat's hero is out of the game (knocked out / eliminated), so no input is expected. */
+  isOut(slot: number): boolean {
+    return !!this.players[slot]?.dead;
+  }
 
   // --- helpers ----------------------------------------------------------------
   private addEnt(type: number, x: number, z: number, y: number, extra = 0): Ent {

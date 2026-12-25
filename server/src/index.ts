@@ -128,7 +128,7 @@ io.on('connection', (socket) => {
       if (!tv && sid) lobby.retireSameTab(acc.token, sid, socket.id)?.disconnect(true);
       lobby.addSession(socket, acc, tv, sid);
       authed = true;
-      welcome = { token: acc.token, id: acc.id, name: acc.name, xp: acc.xp, games: acc.games, wins: acc.wins, features: ['tv', 'resume', 'rooms2', 'ping'] };
+      welcome = { token: acc.token, id: acc.id, name: acc.name, xp: acc.xp, games: acc.games, wins: acc.wins, features: ['tv', 'resume', 'rooms2', 'ping', 'party'] };
       if (tv) { const lan = lanUrlFor(socket.handshake.headers.host); if (lan) welcome.lanUrl = lan; }
       // Seat reclaim: a player who dropped out of a running series gets the same seat back.
       if (!tv && msg.resume === true) resumed = lobby.resume(socket.id);
@@ -165,6 +165,8 @@ io.on('connection', (socket) => {
   on('reaction', 'reaction', true, (emoji) => lobby.sendReaction(socket.id, emoji));
   on('rematch:vote', 'lobby', true, () => lobby.voteRematch(socket.id));
   on('series:leave', 'lobby', true, () => lobby.leaveSeries(socket.id));
+  // Party: "I am still here" — answers the AFK warning in a game and the question on a card.
+  on('afk:here', 'lobby', true, () => lobby.confirmHere(socket.id));
 
   // TV mode: a big screen opens (or attaches to) a room as a non-playing viewer.
   on('tv:create', 'join', true, (...args) => {

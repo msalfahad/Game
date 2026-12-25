@@ -636,6 +636,101 @@ html[dir=rtl] :is(#hudHeads, #clock, .head .sc, .resRow .rs, .serCount, #countNu
 html[dir=rtl] .htName small { text-align: right; }
 
 /* ==========================================================================
+   PARTY (round 4) — BEGIN. PLAY → finding players → HOW TO PLAY card with the
+   standings → quick result → podium; the "are you still there?" prompt; the
+   "online play is not switched on yet" message. Markup: src/ui/online.ts.
+   Only what these NEW elements need. Logical properties (inline-start/-end),
+   so the Arabic layout mirrors by itself. The title's layout is NOT touched.
+   ========================================================================== */
+/* A round hero face outside a result row (seats, standings). */
+.pFace { display: block; flex: none; width: 44px; height: 44px; border-radius: 50%; border: 3px solid var(--pc, #fff); background-color: #1A1F3D; background-repeat: no-repeat; box-shadow: 0 2px 0 rgba(0, 0, 0, .4); }
+.pFace.anon { display: flex; align-items: center; justify-content: center; font: 900 20px 'Nunito', sans-serif; color: #C9D2FF; }
+.pFor { display: block; font: 800 10px/1.15 'Nunito', sans-serif; color: #F4F7FF; opacity: .85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.pLabel { display: block; font: 800 11px/1.2 'Nunito', sans-serif; color: #F4F7FF; opacity: .8; }
+.pTeamDot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; vertical-align: middle; }
+
+/* Finding players: the four seats fill one by one. */
+.findSeats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; width: min(340px, 92vw); flex: none; }
+.findSeat { --pc: #8C95C4; display: flex; flex-direction: column; align-items: center; gap: 5px; min-width: 0; padding: 9px 2px 7px; border-radius: 14px; background: var(--panel); border: 2px solid var(--pc); animation: seatIn .32s cubic-bezier(.2, 1.5, .4, 1) backwards; }
+.findSeat.you { border-color: var(--gold); box-shadow: 0 0 12px rgba(255, 210, 63, .5); }
+.findSeat.empty { border-style: dashed; border-color: rgba(255, 255, 255, .28); background: rgba(255, 255, 255, .04); animation: seatWait .9s ease-in-out infinite alternate; }
+.findSeat.empty .pFace { border-color: rgba(255, 255, 255, .28); box-shadow: none; }
+.findSeat .n { font: 11px/1.2 'Bungee', system-ui, sans-serif; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--pc); padding: 0 2px; }
+.findSeat.you .n, .findSeat.empty .n { color: #F4F7FF; }
+.findSeat .youTag { display: block; margin: 2px auto 0; width: max-content; }
+@keyframes seatIn { from { transform: scale(.6); opacity: 0; } }
+@keyframes seatWait { from { opacity: .45; } to { opacity: 1; } }
+#scrQueue .charGrid { grid-template-columns: repeat(4, minmax(60px, 80px)); }
+#scrQueue .cc img { height: 62px; }
+
+/* The card: standings so far, best first. */
+.pStand { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; width: min(340px, 92vw); margin: 0; flex: none; }
+.pSeat { --pc: #8C95C4; position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; padding: 6px 2px 5px; border-radius: 12px; background: var(--panel); border: 2px solid rgba(255, 255, 255, .1); }
+.pSeat.you { border-color: var(--gold); background: linear-gradient(180deg, rgba(255, 210, 63, .22), rgba(255, 210, 63, .05)), var(--panel); }
+.pSeat .pFace { width: 36px; height: 36px; }
+.pSeat .n { font: 10px/1.2 'Bungee', system-ui, sans-serif; color: var(--pc); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pSeat .n .youTag { font-size: 9px; padding: 0 4px; margin: 0; animation: none; }
+.pSeat em { font: 20px/1 'Bungee', system-ui, sans-serif; font-style: normal; color: #fff; text-shadow: 0 2px 0 rgba(0, 0, 0, .45); }
+.pSeat.lead em { color: var(--gold); }
+.pSeat.lead::after { content: '👑'; position: absolute; top: -11px; inset-inline-end: -4px; font-size: 15px; }
+.pTeams { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; width: min(340px, 92vw); }
+.pTeam { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 7px 6px; border-radius: 12px; background: var(--panel); border: 2px solid var(--pc); min-width: 0; }
+.pTeam b { font: 13px/1.2 'Bungee', system-ui, sans-serif; color: var(--pc); }
+.pTeam span { font: 800 11px/1.25 'Nunito', sans-serif; text-align: center; }
+.pTeam em { font: 22px/1 'Bungee', system-ui, sans-serif; font-style: normal; color: #fff; }
+#scrSeries #serTitle { color: var(--gold); }
+
+/* The quick result: drawn over the finished game's victory parade, which stays visible in the middle. */
+#scrResult { justify-content: space-between; padding: 0; gap: 0; background: none; overflow: hidden; }
+#scrResult::before, #scrResult::after { display: none; }
+.pResTop { width: 100%; box-sizing: border-box; padding: max(14px, env(safe-area-inset-top)) 14px 26px; text-align: center; background: linear-gradient(180deg, rgba(13, 16, 38, .94) 0%, rgba(13, 16, 38, .8) 62%, rgba(13, 16, 38, 0) 100%); }
+.pResTop h2 { color: var(--gold); margin: 0; }
+.pResTitle { font: 17px/1.25 'Bungee', system-ui, sans-serif; margin-top: 4px; }
+.pResBottom { width: 100%; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 30px 14px max(14px, env(safe-area-inset-bottom)); background: linear-gradient(0deg, rgba(13, 16, 38, .96) 0%, rgba(13, 16, 38, .9) 78%, rgba(13, 16, 38, 0) 100%); }
+#resRows, .pBelow { display: flex; flex-direction: column; gap: 6px; width: min(340px, 92vw); }
+.pBelow { margin-top: 4px; }
+#resRows .rs { font-size: 19px; }
+#scrResult:not(.hidden) .resRow { animation: rowIn .36s cubic-bezier(.2, 1.3, .4, 1) backwards; animation-delay: calc(.1s + var(--i) * .12s); }
+#scrResult .rn, .pBelow .rn { min-width: 0; }
+
+/* The podium of the party (same art as the single-game results). */
+.partyPodium { display: flex; align-items: flex-end; justify-content: center; gap: 5px; width: min(340px, 92vw); height: clamp(170px, 32vh, 260px); flex: none; direction: ltr; }
+.partyPodium .podStep { height: 62px; } .partyPodium .pod1 .podStep { height: 76px; } .partyPodium .pod3 .podStep { height: 56px; }
+.podPts { display: block; font: 12px/1.2 'Bungee', system-ui, sans-serif; font-style: normal; color: var(--gold); }
+.partyPodium .pod2 { --medal: #C9D2E6; } .partyPodium .pod3 { --medal: #D98B4A; } .partyPodium .pod1 { --medal: var(--gold); }
+.partyPodium .podStep { border-top-color: var(--medal); }
+.partyPodium .podStep b { color: var(--medal); }
+#scrOnlineOver:not(.hidden) .podStep { animation: stepUp .46s cubic-bezier(.2, 1.3, .4, 1) backwards; }
+#scrOnlineOver:not(.hidden) .pod3 .podStep { animation-delay: .05s; } #scrOnlineOver:not(.hidden) .pod2 .podStep { animation-delay: .17s; } #scrOnlineOver:not(.hidden) .pod1 .podStep { animation-delay: .3s; }
+#scrOnlineOver { gap: 8px; overflow-x: hidden; } /* (the winner's turning rays are wider than a phone) */
+#scrOnlineOver h2.win { color: var(--gold); }
+
+/* "Online play is not switched on yet" / "you were away". */
+.noSrvIc { font-size: 54px; line-height: 1; }
+#scrNoServer h2, #scrAway h2 { text-align: center; max-width: 340px; text-wrap: balance; }
+#scrNoServer .tag, #scrAway .tag, #scrBoard .tag { max-width: 340px; }
+
+/* "Are you still there?" — over a game or a card; one tap anywhere on it answers. */
+#afkAsk { position: fixed; inset: 0; z-index: 61; display: flex; align-items: center; justify-content: center; background: rgba(8, 10, 26, .62); touch-action: manipulation; cursor: pointer; }
+#afkAsk .box { display: flex; flex-direction: column; align-items: center; gap: 9px; padding: 18px 20px; width: min(320px, 86vw); box-sizing: border-box; text-align: center; border-radius: 18px; background: #1B2150; border: 3px solid var(--gold); box-shadow: 0 10px 30px rgba(0, 0, 0, .55); animation: countPop .3s cubic-bezier(.2, 1.6, .4, 1) both; }
+#afkAsk .afkIc { font-size: 44px; line-height: 1; animation: pulse .6s infinite alternate; }
+#afkAsk b { font: 20px/1.25 'Bungee', system-ui, sans-serif; color: var(--gold); }
+#afkAsk span { font: 800 15px/1.35 'Nunito', sans-serif; color: #F4F7FF; }
+#afkAsk button { pointer-events: auto; min-height: 52px; padding: 10px 26px; border: 0; border-radius: 16px; font: 18px 'Bungee', system-ui, sans-serif; color: #0D1026; background: linear-gradient(180deg, #7CF07C, #34C759); box-shadow: 0 5px 0 #1E8A3A; cursor: pointer; }
+#afkAsk em { font: 26px/1 'Bungee', system-ui, sans-serif; font-style: normal; color: #fff; }
+html[lang=ar] #afkAsk :is(b, button) { font-weight: 900; font-synthesis: none; }
+#afkAsk.done { background: transparent; }
+#afkAsk.done .box { opacity: 0; }
+
+/* A seat changed hands ("a bot is now playing for …"): a line that goes away by itself. */
+#partyToast { position: fixed; top: max(62px, calc(env(safe-area-inset-top) + 54px)); left: 50%; transform: translateX(-50%); z-index: 44; pointer-events: none; width: max-content; max-width: 88vw; padding: 7px 13px; border-radius: 12px; font: 800 13px/1.3 'Nunito', sans-serif; text-align: center; color: #fff; background: rgba(20, 28, 54, .93); border: 1px solid rgba(255, 255, 255, .25); box-shadow: 0 5px 14px rgba(0, 0, 0, .4); animation: rowIn .3s ease-out backwards; }
+
+html[lang=ar] :is(.findSeat .n, .pSeat .n, .pTeam b, .pResTitle, .podPts, #partyToast) { font-weight: 900; font-synthesis: none; }
+html[dir=rtl] :is(.pSeat em, .pTeam em, .podPts, #afkAsk em) { direction: ltr; }
+@media (prefers-reduced-motion: reduce) { .findSeat, .findSeat.empty, #afkAsk .box, #afkAsk .afkIc, #partyToast { animation: none !important; } }
+/* PARTY (round 4) — END ===================================================== */
+
+/* ==========================================================================
    TV MODE (src/ui/tv.ts) — big-screen spectator. Everything here is scoped to
    html.tv / .tv* so phones are untouched. Sizes are in vh so a 720p laptop and
    a 4K TV get the same layout; nothing readable is under 2.2vh (24px at 1080p).
@@ -761,3 +856,45 @@ html.tv #netChip { display: none !important; }
 .tvChip { margin: 0; padding: 6px 12px; border-radius: 12px; font-size: 12px; font-weight: 800; color: #0D1026; background: #5CE1E6; box-shadow: 0 3px 0 #0E9CB2; }
 .tvChip.hidden { display: none; }
 #partyWait { background: #FFD23F; box-shadow: 0 3px 0 #B38E12; }
+
+/* --- PARTY (round 4) on the TV — BEGIN: the card's goal / win / tip lines, the quick
+   result over the parade, the podium, and the "not switched on yet" panel. .tv* only. */
+#scrTv:not(.ready) :is(.tvMain, .tvPlayers), #scrTv.off :is(.tvMain, .tvPlayers, .tvStatus, .tvHint, .tvNotice, .tvExit) { display: none; }
+.tvOff { display: flex; flex-direction: column; align-items: center; gap: 2.4vh; margin-top: 6vh; text-align: center; }
+.tvOffIc { font-size: 13vh; line-height: 1; }
+.tvOffTitle { font-family: 'Bungee', system-ui, sans-serif; font-size: 6vh; line-height: 1.15; color: var(--gold); max-width: 86vw; text-wrap: balance; }
+.tvOffText { font-size: 3.2vh; font-weight: 800; line-height: 1.35; max-width: 78vw; }
+.tvOffBack { font-size: 3.4vh; padding: 1.6vh 4vw; border-radius: 2vh; margin-top: 1.5vh; }
+.tvSerHow { display: flex; flex-direction: column; gap: .8vh; max-width: 84vw; }
+.tvHowLine { display: flex; gap: 1.2vw; align-items: baseline; font-size: 3vh; font-weight: 800; line-height: 1.25; text-align: start; }
+.tvHowIc { flex: none; }
+.tvFor { grid-column: 1 / -1; font-size: 1.9vh; font-weight: 800; opacity: .85; white-space: nowrap; }
+.tvScore { position: relative; }
+.tvResult { background: none; justify-content: space-between; padding: 0; }
+.tvResult::before, .tvResult::after { display: none; }
+.tvResTop { width: 100%; display: flex; flex-direction: column; align-items: center; gap: .6vh; padding: 3vh 2vw 6vh; background: linear-gradient(180deg, rgba(13, 16, 38, .94), rgba(13, 16, 38, .75) 60%, rgba(13, 16, 38, 0)); }
+.tvResName { font-family: 'Bungee', system-ui, sans-serif; font-size: 5vh; color: var(--gold); }
+.tvResRows { width: 100%; box-sizing: border-box; display: grid; grid-template-columns: repeat(2, minmax(0, 36vw)); justify-content: center; gap: 1.2vh 2vw; padding: 7vh 2vw 3.5vh; background: linear-gradient(0deg, rgba(13, 16, 38, .96), rgba(13, 16, 38, .85) 70%, rgba(13, 16, 38, 0)); }
+.tvResRows .tvOverName { font-size: 3.2vh; }
+.tvPodium { display: flex; align-items: flex-end; justify-content: center; gap: 1.2vw; height: 46vh; direction: ltr; }
+.tvPodCol { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; width: 22vw; height: 78%; }
+.tvPodCol.tvPod1 { height: 100%; width: 25vw; } .tvPodCol.tvPod3 { height: 68%; }
+.tvPodCol img { flex: 1 1 0; min-height: 0; max-width: 100%; object-fit: contain; object-position: 50% 100%; filter: drop-shadow(0 .6vh .6vh rgba(0, 0, 0, .5)); }
+.tvPodStep { width: 100%; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: .2vh; padding: .8vh .6vw 1.2vh; border-radius: 1.8vh 1.8vh .6vh .6vh; background: linear-gradient(180deg, #3A4488, #1A1F4A); border-top: .8vh solid #C9D2E6; box-shadow: 0 .7vh 0 rgba(0, 0, 0, .4); }
+.tvPod1 .tvPodStep { border-top-color: var(--gold); padding-bottom: 3.4vh; } .tvPod3 .tvPodStep { border-top-color: #D98B4A; padding-bottom: .6vh; }
+.tvPodStep b { font-size: 4.6vh; line-height: 1; }
+.tvPodName { font-family: 'Bungee', system-ui, sans-serif; font-size: 3vh; line-height: 1.1; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tvPodStep em { font-family: 'Bungee', system-ui, sans-serif; font-style: normal; font-size: 3.2vh; color: var(--gold); }
+#scrTvOver .tvOverList { width: 46vw; }
+#scrTvOver .tvOverTitle { font-size: 6vh; }
+html[lang=ar] :is(.tvOffTitle, .tvResName, .tvPodName, .tvPodStep em, .tvSerTitle, .tvSerName, .tvOverTitle, .tvStatus) { font-weight: 900; font-synthesis: none; }
+html[dir=rtl] :is(.tvScoreWins, .tvOverWins, .tvPodStep em, .tvSerCount) { direction: ltr; }
+@media (orientation: portrait) {
+  .tvOffTitle { font-size: 6.4vw; } .tvOffText { font-size: 4vw; max-width: 90vw; } .tvOffBack { font-size: 4.4vw; padding: 2.4vw 8vw; } .tvOffIc { font-size: 18vw; }
+  .tvHowLine { font-size: 3.8vw; } .tvFor { font-size: 2.8vw; }
+  .tvResRows { grid-template-columns: minmax(0, 92vw); } .tvResName { font-size: 6vw; } .tvResRows .tvOverName { font-size: 4.4vw; }
+  .tvPodium { height: 34vh; gap: 2vw; } .tvPodCol { width: 30vw; } .tvPodCol.tvPod1 { width: 33vw; }
+  .tvPodName { font-size: 3.6vw; } .tvPodStep em { font-size: 3.8vw; } .tvPodStep b { font-size: 6vw; }
+  #scrTvOver .tvOverList { width: 92vw; } #scrTvOver .tvOverTitle { font-size: 7vw; }
+}
+/* --- PARTY (round 4) on the TV — END */

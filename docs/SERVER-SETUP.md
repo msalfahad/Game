@@ -6,7 +6,7 @@ The game has two parts:
 
 - **The website** (https://msalfahad.github.io/Game/) — already works. It is the
   game itself, and playing against bots works without anything else.
-- **The game server** — a small computer on the internet that PLAY ONLINE,
+- **The game server** — a small computer on the internet that PLAY WITH FRIENDS,
   the party rooms, the LEADERBOARD and WATCH ON TV all talk to. **This is the
   part that is missing today.** This page creates it, free, on a service called
   Render.
@@ -69,12 +69,12 @@ name below is not exactly what you see, pick the closest one.
 
 13. Open the game: **https://msalfahad.github.io/Game/**
     (if it was already open, close it and open it again).
-14. Tap **PLAY ONLINE**.
+14. Tap **PLAY WITH FRIENDS**.
     - If nobody has played for a while you see **WAKING THE SERVER…** with a
       bar and a seconds counter. That is normal on the free plan and takes up
       to a minute. Then you are in.
     - If the server is awake you are in within a second or two.
-15. On a second phone open the game, tap **PLAY ONLINE**, and join the first
+15. On a second phone open the game, tap **PLAY WITH FRIENDS**, and join the first
     phone's party with its 4-letter code (or its invite link).
 16. Tap **LEADERBOARD** on the title screen: it should open (it is empty until
     someone wins an online series).
@@ -96,7 +96,7 @@ name below is not exactly what you see, pick the closest one.
 | The game says **"…awake, but the game connection could not be made"** | The Wi-Fi or mobile network blocks the connection | Try mobile data instead of Wi-Fi (or the other way round). |
 | **WAKING THE SERVER…** for a minute each time you start | The free plan sleeps after 15 quiet minutes | Normal. To remove it, see "The server sleeps" below. |
 | XP, wins and the leaderboard went back to zero | The free plan has no disk; scores are erased when the server restarts or wakes up | See "Keep the scores" below. |
-| Everyone was thrown out of a match at the same moment | The server restarted (an update was installed, or Render moved it) | Tap **PLAY ONLINE** again. Updates restart the server, so install them when nobody is playing. |
+| Everyone was thrown out of a match at the same moment | The server restarted (an update was installed, or Render moved it) | Tap **PLAY WITH FRIENDS** again. Updates restart the server, so install them when nobody is playing. |
 | Play is jumpy for everyone | Too many players for the plan, or the server is far away | Open `/health` and look at `"loopLag"`: if `p95Ms` is above 15 the server is too weak (move to a paid plan). If it is small, the distance is the cause (see the Gulf option below). |
 
 A developer can see everything the server knows about itself at `/health`:
@@ -110,7 +110,7 @@ are saved.
 The free plan stops the server after 15 minutes without visitors and needs up
 to a minute to start it again. The game shows this honestly ("WAKING THE
 SERVER… 23 s so far") and connects by itself as soon as the server is up.
-While at least one phone is signed in to PLAY ONLINE, the game quietly asks
+While at least one phone is signed in to PLAY WITH FRIENDS, the game quietly asks
 the server "are you there?" every 4 minutes, so it should not fall asleep in
 the middle of a party. (We tested that the phone sends this; whether Render
 counts it could only be checked on Render itself — if a party is ever cut off

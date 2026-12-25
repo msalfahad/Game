@@ -4,14 +4,16 @@ import { SFX } from './core/audio';
 import { loadTuning } from './core/tuning';
 import { Match } from './game/match';
 import { buildScreens, show, hideScreens, showResults } from './ui/screens';
-import { buildOnlineScreens, enterOnline, leaveOnline, offerInviteJoin, showLeaderboard } from './ui/online';
+import { buildOnlineScreens, enterOnline, leaveOnline, offerInviteJoin, showLeaderboard, startPlay, quitOnline } from './ui/online';
+import { OfflineParty } from './game/party';
 import { setupInstall } from './ui/install';
 import { characterVoice } from './core/voice-barks';
 import { OnlineMatch } from './net/onlinematch';
 import { OnlineHockey } from './net/onlinehockey';
 import { OnlineFreeRoam } from './net/onlinefreeroam';
-import { net, resolveServerUrl, foreignServer, useHomeServer } from './net/client';
+import { resolveServerUrl, foreignServer, useHomeServer } from './net/client';
 import type { MatchStartMsg } from './net/protocol';
+import type { Hero } from './data/characters';
 import { gameById, familyById } from './data/maps';
 import { startFpsMeter } from './ui/fps';
 import { startTv, tvParam } from './ui/tv';
@@ -36,11 +38,11 @@ bindInput(input); // the round action button + JUMP queue their presses here
 // In-match tracking so the ✕ button and the phone back button can bail out to
 // the menu (a match has no screen of its own to navigate away from).
 let inMatch = false;
-let matchKind: 'offline' | 'online' = 'offline';
+let matchKind: 'offline' | 'online' | 'party' = 'offline';
 // A page reloaded on a match's history entry starts on the title again: drop
 // the stale marker so the next match pushes its own entry for ✕ / BACK.
 if (history.state?.inMatch) history.replaceState(null, '');
-function enterMatch(kind: 'offline' | 'online') {
+function enterMatch(kind: 'offline' | 'online' | 'party') {
   inMatch = true;
   matchKind = kind;
   // Push a history entry so the browser/phone BACK button pops back to the menu
@@ -51,15 +53,26 @@ function enterMatch(kind: 'offline' | 'online') {
 function quitToMenu() {
   if (!inMatch) return;
   inMatch = false;
+  party.stop(); // a party game: the whole party ends with it
   match.stop();
   online?.stop();
   SFX.playMusic('menu');
-  if (matchKind === 'online') { net.leaveSeries(); enterOnline(); }
+  if (matchKind === 'online') quitOnline(); // PLAY → title, a friends room → its menu
   else show('scrTitle');
 }
 
+// PLAY against bots: the same 5-game party the server runs, on this device (src/game/party.ts).
+const party = new OfflineParty(match, {
+  gameStarts: () => { hideScreens(); enterMatch('party'); },
+  gameEnds: () => { inMatch = false; },
+  again: () => startPlay(),
+  home: () => { SFX.playMusic('menu'); show('scrTitle'); },
+});
+
 buildScreens({
+  onPlay: () => startPlay(),
   onStart: (sel) => {
+    party.stop();
     hideScreens();
     enterMatch('offline');
     match.start({
@@ -78,6 +91,7 @@ buildScreens({
 let online: OnlineMatch | OnlineHockey | OnlineFreeRoam | null = null;
 const onlineHooks = {
   onMatchStart: (m: MatchStartMsg) => {
+    party.stop();
     match.stop();
     online?.stop();
     // A TV-mode viewer (youSlot -1) has no quit / back handling: it just watches.
@@ -97,11 +111,14 @@ const onlineHooks = {
   },
   // Halt the 3D controller between games / when leaving a series.
   stopMatch: () => { online?.stop(); online = null; inMatch = false; },
+  // PLAY found no server: the same party against three bots.
+  startOffline: (hero: Hero, rivals: Hero[]) => party.start(hero, rivals),
+  stopOffline: () => party.stop(),
 };
 buildOnlineScreens(onlineHooks);
 document.getElementById('onlineBtn')!.addEventListener('click', () => enterOnline());
 // TV mode: this screen becomes a big-screen viewer of a party room (src/ui/tv.ts).
-document.getElementById('tvBtn')?.addEventListener('click', () => startTv(onlineHooks, true));
+document.getElementById('btnTv')?.addEventListener('click', () => startTv(onlineHooks, true));
 document.getElementById('boardBtn')!.addEventListener('click', () => showLeaderboard());
 
 // ✕ quit button (shown during matches) + the browser/phone BACK button both
@@ -135,6 +152,7 @@ addEventListener('popstate', () => {
   if (inMatch) { quitToMenu(); return; }
   // BACK on a menu (results, series countdown, queue, party…) returns to the
   // title, so the phone BACK button is never a dead key and never a trap.
+  party.stop();
   leaveOnline();
   SFX.playMusic('menu');
   show('scrTitle');
@@ -180,7 +198,7 @@ if (tvParam()) {
 }
 
 // Test/debug handle for the QA harness (scripts/qa) — only with ?debug=1.
-if (DEBUG) (globalThis as Record<string, unknown>).__ba = { engine, input, match };
+if (DEBUG) (globalThis as Record<string, unknown>).__ba = { engine, input, match, party };
 
 /**
  * A link can carry `?server=…` and it is remembered (a static host needs that

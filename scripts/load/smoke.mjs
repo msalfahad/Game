@@ -135,15 +135,17 @@ try {
     check('4.4 the log is one line per event (start + stopping + stopped)', ['server.start', 'server.stopping', 'server.stopped'].every((ev) => srv.lines.some((l) => /^\d{4}-\d\d-\d\dT[\d:.]+Z (INFO|WARN|ERROR)\s+\S+/.test(l) && l.includes(ev))));
 
     // ===== 5. scores survive a restart when DATA_DIR is a real disk ====================
-    // (Uses the shortest game so one full game finishes; ~25 s.)
+    // (Uses the shortest game, five times: about 3 minutes.)
     if (process.env.SMOKE_SKIP_PERSIST !== '1') {
-      const a = await startServer({ env: { FORCE_GAME: 'pirate-2', SHUTDOWN_GRACE_MS: '200' } });
+      // A result is recorded when a PARTY ends (5 games), so play one through: short cards,
+      // and no AFK rule (this bot sends no input).
+      const a = await startServer({ env: { FORCE_GAME: 'pirate-2', SHUTDOWN_GRACE_MS: '200', BA_CARD_SEC: '1', BA_GAME_RESULT_SEC: '1', BA_AFK_SEC: '0' } });
       const q = new Bot(a.url, 'Keeper'); bots.push(q);
       const w1 = await q.ready;
-      const ended = q.waitFor('match:end', 130000);
+      const ended = q.waitFor('series:end', 420000);
       q.s.emit('queue:join');
       const end = await ended;
-      check('5.1 a full game finishes', !!end, end ? `${q.stat.states} snapshots` : 'no match:end within 130 s');
+      check('5.1 a full party (5 games) finishes', !!end, end ? `${q.stat.states} snapshots` : 'no series:end within 420 s');
       a.child.kill('SIGTERM');
       await a.exited;
       const file = join(a.dataDir, 'accounts.json');

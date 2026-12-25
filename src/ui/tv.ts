@@ -5,8 +5,10 @@ import { characterVoice } from '../core/voice-barks';
 import { net, resolveServerUrl } from '../net/client';
 import { ConnectError } from '../net/wake';
 import type {
-  MatchStartMsg, ReactionShowMsg, RematchUpdateMsg, RoomUpdateMsg, SeriesEndMsg, SeriesNextMsg, WelcomeMsg,
+  MatchStartMsg, PartyResultMsg, ReactionShowMsg, RematchUpdateMsg, RoomUpdateMsg, SeatUpdateMsg, SeriesEndMsg, SeriesNextMsg, WelcomeMsg,
 } from '../net/protocol';
+import { rankParty } from '../net/protocol';
+import { howTo, gameName } from '../data/howto';
 import { store } from '../core/storage';
 import { hideScreens } from './screens';
 import { hideOnlineScreens } from './online';
@@ -57,7 +59,7 @@ export function tvParam(): string | null {
 
 const TEAM_NAMES = ['TEAM BLUE', 'TEAM RED'];
 const TEAM_COLS = ['#4DC3FF', '#FF4D4D'];
-const SCREENS = ['scrTv', 'scrTvSeries', 'scrTvOver'];
+const SCREENS = ['scrTv', 'scrTvSeries', 'scrTvResult', 'scrTvOver'];
 
 let hooks: TvHooks;
 let started = false;
@@ -145,6 +147,12 @@ export function startTv(h: TvHooks, fromGesture = false) {
   net.cb.onSeriesNext = onSeriesNext;
   net.cb.onMatchStart = onMatchStart;
   net.cb.onSeriesEnd = onSeriesEnd;
+  net.cb.onPartyResult = onPartyResult;
+  net.cb.onSeat = onSeat;
+  // A screen has no seat: the AFK rule and "the others moved on" never concern it.
+  net.cb.onAfkWarn = undefined;
+  net.cb.onAfkRemoved = undefined;
+  net.cb.onSeriesClosed = undefined;
   net.cb.onRematch = onRematch;
   net.cb.onReaction = onReaction;
   net.cb.onTvClosed = () => {
@@ -163,6 +171,7 @@ export function startTv(h: TvHooks, fromGesture = false) {
     showTv('scrTv');
     renderPlayers([]);
     notice = '';
+    setReady(false); // the code on screen may not be valid when the server is back
     setStatus('CONNECTION LOST', was
       ? 'Reconnecting… the match carries on, on the phones — the TV re-joins it in a moment.'
       : 'Reconnecting to the game server…');
@@ -186,18 +195,46 @@ function connect() {
   net.socket?.close();
   net.socket = null;
   net.me = null;
-  setStatus('CONNECTING…', 'Waking the game server — this can take up to a minute.');
   const server = resolveServerUrl();
   if (!server) {
-    setStatus('NO GAME SERVER SET', 'TV mode needs the online game server. Add ?tv=1&server=https://your-server to the address of this page.');
+    // No server at all: say so plainly, with a way back — never an empty code and a blank square.
+    setOff('ONLINE PLAY IS NOT SWITCHED ON YET', 'The big screen needs the online game server, and it is not running yet.');
     return;
   }
-  net.connect(server, 'TV', { tv: true, onStatus: (st) => setStatus(st.title, st.detail) }).catch((e: unknown) => {
+  if (!offShown) setStatus('CONNECTING…', 'Waking the game server — this can take up to a minute.');
+  // Still nothing after a few seconds: tell the people in front of the screen, and keep trying behind it.
+  clearTimeout(slowTimer);
+  slowTimer = setTimeout(() => { if (!net.connected && !room) setOff('THE GAME SERVER IS NOT ANSWERING', 'It may be asleep or switched off. The screen keeps trying…'); }, SLOW_MS);
+  // Live status (connecting → waking, seconds so far → signing in) until that panel takes over.
+  const onStatus = (st: { title: string; detail: string }) => { if (!offShown && !room) setStatus(st.title, st.detail); };
+  net.connect(server, 'TV', { tv: true, onStatus }).then(() => clearTimeout(slowTimer)).catch((e: unknown) => {
+    clearTimeout(slowTimer);
     // A refusal (site not allowed, server full) says so; anything else is "not answering".
-    const why = e instanceof ConnectError && e.kind !== 'no-answer' ? `${e.message} ` : '';
-    setStatus('GAME SERVER NOT ANSWERING', `${why}Trying again in a few seconds…`);
+    const why = e instanceof ConnectError && e.kind !== 'no-answer' ? e.message : 'It may be asleep or switched off.';
+    setOff('THE GAME SERVER IS NOT ANSWERING', `${why} The screen keeps trying…`);
     setTimeout(connect, 4000);
   });
+}
+
+// --- no server: a friendly panel instead of an empty lobby ------------------------
+const SLOW_MS = 6000;
+let slowTimer: ReturnType<typeof setTimeout> | undefined;
+let offShown = false;
+/** Show (or with '' hide) the "online play is not switched on" panel of the TV lobby. */
+function setOff(title: string, why = '') {
+  offShown = !!title;
+  $('tvOff').classList.toggle('hidden', !title);
+  $('scrTv').classList.toggle('off', !!title);
+  if (!title) return;
+  $('tvOffTitle').textContent = title;
+  $('tvOffWhy').textContent = why;
+  setStatus('');
+  (window as unknown as { __TV_OFF?: string }).__TV_OFF = title; // testing hook
+}
+/** The QR square, the code and the seats only show once there is a room to join. */
+function setReady(on: boolean) {
+  $('scrTv').classList.toggle('ready', on);
+  if (on) setOff('');
 }
 
 /** First press on the TV: sound on, full screen, keep the screen awake. */
@@ -256,9 +293,16 @@ function build() {
       <div class="tvJoin">
         <div class="tvJoinH">JOIN ON YOUR PHONE</div>
         <div class="tvStep"><b>1</b><span>Point your phone camera at the square code</span></div>
-        <div class="tvStep"><b>2</b><span>or open <u id="tvHost"></u> → PLAY ONLINE → JOIN PARTY and type</span></div>
-        <div id="tvCode" class="tvCode">· · · ·</div>
+        <div class="tvStep"><b>2</b><span>or open <u id="tvHost" data-noi18n></u> → PLAY WITH FRIENDS → JOIN PARTY and type</span></div>
+        <div id="tvCode" class="tvCode" data-noi18n>· · · ·</div>
       </div>
+    </div>
+    <div id="tvOff" class="tvOff hidden">
+      <div class="tvOffIc" aria-hidden="true">📡</div>
+      <div id="tvOffTitle" class="tvOffTitle"></div>
+      <div id="tvOffWhy" class="tvOffText"></div>
+      <div class="tvOffText">You can still play on a phone: tap PLAY for a party of 5 games against bots.</div>
+      <button id="tvOffBack" class="tvOffBack">◀ BACK</button>
     </div>
     <div id="tvPlayers" class="tvPlayers"></div>
     <div id="tvNotice" class="tvNotice"></div>
@@ -268,20 +312,26 @@ function build() {
   </div>
 
   <div id="scrTvSeries" class="screen tvScreen hidden">
-    <div id="tvSerTitle" class="tvSerTitle">GAME 1 / 5</div>
-    <div class="tvSerGame"><span id="tvSerIcon" class="tvSerIcon"></span><span id="tvSerName" class="tvSerName"></span></div>
-    <div id="tvSerBlurb" class="tvSerBlurb"></div>
+    <div id="tvSerTitle" class="tvSerTitle">GAME 1 OF 5</div>
+    <div class="tvSerGame"><span id="tvSerIcon" class="tvSerIcon"></span><span id="tvSerName" class="tvSerName" data-noi18n></span></div>
+    <div id="tvSerHow" class="tvSerHow" data-noi18n></div>
     <div id="tvSerScore" class="tvScoreRow"></div>
     <div id="tvSerLast" class="tvSerLast"></div>
     <div id="tvSerCount" class="tvSerCount">5</div>
   </div>
 
+  <div id="scrTvResult" class="screen tvScreen tvResult hidden">
+    <div class="tvResTop"><span id="tvResNum" class="tvSerTitle">GAME 1 OF 5</span><span id="tvResName" class="tvResName" data-noi18n></span></div>
+    <div id="tvResRows" class="tvResRows"></div>
+  </div>
+
   <div id="scrTvOver" class="screen tvScreen hidden">
-    <div id="tvOverTitle" class="tvOverTitle">SERIES OVER</div>
+    <div id="tvOverTitle" class="tvOverTitle">PARTY OVER</div>
     <div id="tvOverSub" class="tvSerBlurb"></div>
+    <div id="tvPodium" class="tvPodium"></div>
     <div id="tvOverList" class="tvOverList"></div>
     <div id="tvRematch" class="tvStatus"></div>
-    <div id="tvOverHint" class="tvHint">Tap 🔁 REMATCH on your phones — everyone still playing must accept. The TV follows along.</div>
+    <div id="tvOverHint" class="tvHint">Tap 🔁 PLAY AGAIN on your phones — everyone still playing must tap it. The TV follows along.</div>
   </div>
 
   <div id="tvGesture" class="hidden">🔊 Click or press OK once for sound and full screen</div>
@@ -289,6 +339,7 @@ function build() {
   <div id="tvPops"></div>`;
   document.getElementById('screens')!.appendChild(wrap);
   $('tvExit').addEventListener('click', exitTv);
+  $('tvOffBack').addEventListener('click', exitTv);
   $('tvMuted').classList.toggle('hidden', !SFX.muted);
   renderPlayers([]);
 }
@@ -378,7 +429,7 @@ function onRoom(m: RoomUpdateMsg) {
     // The series is over and the room is a lobby again: same code, same QR.
     stopGame();
     notice = m.players.length
-      ? 'Same room, same code — press START for another series. Friends can still join.'
+      ? 'Same room, same code — press START for another party. Friends can still join.'
       : 'Everyone left — the same code still works for the next party.';
     showTv('scrTv');
   }
@@ -386,6 +437,7 @@ function onRoom(m: RoomUpdateMsg) {
 }
 
 function renderLobby(m: RoomUpdateMsg) {
+  setReady(true);
   $('tvCode').textContent = m.code.split('').join(' ');
   const url = tvInviteUrl(m.code);
   if (url !== qrFor) {
@@ -399,7 +451,7 @@ function renderLobby(m: RoomUpdateMsg) {
   const host = m.players.find((p) => p.host);
   if (m.phase === 'series') {
     // Attached while the room's series is between two screens: the next one follows by itself.
-    setStatus('A SERIES IS BEING PLAYED', 'The TV joins in at the next screen…');
+    setStatus('A PARTY IS BEING PLAYED', 'The TV joins in at the next screen…');
   } else if (!m.players.length) {
     setStatus('WAITING FOR PLAYERS…', 'First player in is the host — press START on your phone. Empty seats are played by bots.');
   } else {
@@ -454,7 +506,7 @@ function scoreRow(target: HTMLElement, mode: string, score: number[], players: S
       const who = el('div', 'tvScoreName', TEAM_NAMES[t]);
       who.style.color = TEAM_COLS[t];
       const sub = el('div', 'tvCardHero', players.filter((p) => p.team === t).map(label).join(' + '));
-      chip.append(who, sub, el('div', 'tvScoreWins', `${score[t] ?? 0} 🏆`));
+      chip.append(who, sub, el('div', 'tvScoreWins', String(score[t] ?? 0)));
       target.appendChild(chip);
     }
     return;
@@ -468,24 +520,48 @@ function scoreRow(target: HTMLElement, mode: string, score: number[], players: S
     img.alt = '';
     const who = el('div', 'tvScoreName', label(p));
     who.style.color = h.col;
-    chip.append(img, who, el('div', 'tvScoreWins', `${score[i] ?? 0} 🏆`));
+    who.dir = 'auto';
+    chip.append(img, who, el('div', 'tvScoreWins', String(score[i] ?? 0)));
+    if (p.bot && p.forName) chip.appendChild(forLine(p.forName));
     target.appendChild(chip);
   });
 }
 
+/** "playing for SARA" under a bot that took over a human's seat. */
+function forLine(name: string): HTMLElement {
+  const d = el('div', 'tvFor');
+  const who = el('b', '', name.toUpperCase());
+  who.dir = 'auto';
+  d.append(el('span', '', 'playing for'), ' ', who);
+  return d;
+}
+
+/** The HOW TO PLAY card before each game: number, game, goal / win / tip, the standings and a countdown. */
 function onSeriesNext(m: SeriesNextMsg) {
   stopGame(); // halt the just-finished game's 3D during the countdown
   notice = '';
   seriesPlayers = m.players;
   const def = gameById(m.nextGameId);
-  $('tvSerTitle').textContent = `GAME ${m.gameNum} / ${m.ofN} · FIRST TO 3 WINS`;
+  const h = howTo(def.id);
+  $('tvSerTitle').textContent = `GAME ${m.gameNum} OF ${m.ofN}`;
+  $('tvSerTitle').classList.toggle('hidden', m.ofN <= 1);
   $('tvSerIcon').textContent = def.icon;
-  $('tvSerName').textContent = def.name.toUpperCase();
-  $('tvSerBlurb').textContent = def.blurb;
-  scoreRow($('tvSerScore'), m.mode, m.score, m.players);
-  $('tvSerLast').textContent = m.lastRanking?.length
-    ? (m.mode === '2v2' ? `${TEAM_NAMES[m.lastWinnerTeam ?? 0]} took the last game.` : `${m.lastRanking[0].name} won the last game.`)
-    : 'Get ready…';
+  $('tvSerName').textContent = gameName(def.id, def.name).toUpperCase();
+  const how = $('tvSerHow');
+  how.innerHTML = '';
+  for (const [ic, text] of [['🎯', h.goal], ['🏆', h.win], ['💡', h.tip]] as const) {
+    const line = el('div', 'tvHowLine');
+    line.append(el('span', 'tvHowIc', ic), el('span', '', text));
+    how.appendChild(line);
+  }
+  // The standings so far, best first (2 v 2: the two teams).
+  const points = m.points ?? m.score;
+  if (m.mode === '2v2' || m.gameNum <= 1) scoreRow($('tvSerScore'), m.mode, points, m.players);
+  else {
+    const order = rankParty(points, m.score, (m.lastRanking ?? []).map((r) => r.slot));
+    scoreRow($('tvSerScore'), m.mode, order.map((i) => points[i]), order.map((i) => m.players[i]));
+  }
+  $('tvSerLast').textContent = m.gameNum > 1 ? 'Points so far' : 'Get ready…';
   let n = Math.max(1, Math.round(m.inSec));
   const cnt = $('tvSerCount');
   cnt.textContent = String(n);
@@ -496,6 +572,51 @@ function onSeriesNext(m: SeriesNextMsg) {
     if (n <= 0) stopCountdown();
   }, 1000);
   showTv('scrTvSeries');
+}
+
+/** The quick result after each game, over the victory parade: who finished where and the points it paid. */
+function onPartyResult(m: PartyResultMsg) {
+  stopCountdown();
+  seriesPlayers = m.players;
+  const def = gameById(m.gameId);
+  $('tvResNum').textContent = `GAME ${m.gameNum} OF ${m.ofN}`;
+  $('tvResNum').classList.toggle('hidden', m.ofN <= 1);
+  $('tvResName').textContent = `${def.icon} ${gameName(def.id, def.name).toUpperCase()}`;
+  const rows = $('tvResRows');
+  rows.innerHTML = '';
+  m.ranking.forEach((r, i) => {
+    const h = heroOf(r.heroKey);
+    const p = m.players[r.slot];
+    const place = m.mode === '2v2' ? (r.team === m.winnerTeam ? 0 : 1) : i;
+    const row = el('div', 'tvOverRow' + (place === 0 ? ' first' : ''));
+    row.style.setProperty('--i', String(i));
+    const img = el('img');
+    img.src = heroImg(h);
+    img.alt = '';
+    const nm = el('div', 'tvOverName');
+    const who = el('span', '', label({ name: r.name, bot: p?.bot }));
+    who.dir = 'auto';
+    nm.append(`${place + 1}. `, who);
+    nm.style.color = m.mode === '2v2' ? TEAM_COLS[r.team % 2] : h.col;
+    row.append(img, nm);
+    if (p?.bot && p.forName) row.appendChild(forLine(p.forName));
+    const pts = el('div', 'tvOverWins', `+${r.pts}`);
+    pts.dir = 'ltr';
+    row.appendChild(pts);
+    rows.appendChild(row);
+  });
+  showTv('scrTvResult');
+}
+
+/** A seat changed hands while the party runs: say it once on the big screen. */
+function onSeat(m: SeatUpdateMsg) {
+  seriesPlayers = m.players;
+  const who = m.name.toUpperCase();
+  const col = heroOf(m.players[m.slot]?.heroKey ?? '').col;
+  if (m.kind === 'afk') pop(`🤖 A BOT NOW PLAYS FOR ${who}`, col);
+  else if (m.kind === 'away') pop(`📡 ${who} LOST THE CONNECTION — A BOT FILLS IN`, col);
+  else if (m.kind === 'back') pop(`👋 ${who} IS BACK`, col);
+  else if (m.kind === 'left') pop(`🚪 ${who} LEFT — A BOT PLAYS ON`, col);
 }
 
 function onMatchStart(m: MatchStartMsg) {
@@ -518,53 +639,87 @@ function onMatchStart(m: MatchStartMsg) {
   if (who) characterVoice.spawn(who.heroKey).catch(() => {});
 }
 
+/** The final podium: top 3 by total points on the steps, 4th below. */
 function onSeriesEnd(m: SeriesEndMsg) {
   stopGame();
   seriesPlayers = m.players;
-  const ranked = [...m.standings].sort((a, b) => b.wins - a.wins);
+  const teams = m.mode === '2v2';
+  // The server sends the standings best first (points, then 1st places, then the last game).
+  const ranked = m.points ? m.standings : [...m.standings].sort((a, b) => b.wins - a.wins);
+  const ptsOf = (r: (typeof ranked)[0]) => r.points ?? (teams ? m.score[r.team] : r.wins) ?? 0;
   const top = ranked[0];
   const title = $('tvOverTitle');
-  if (m.mode === '2v2') {
-    title.textContent = `🏆 ${TEAM_NAMES[m.winnerTeam] ?? 'TEAM'} WIN THE SERIES!`;
+  if (teams) {
+    title.textContent = `🏆 ${TEAM_NAMES[m.winnerTeam] ?? 'TEAM'} WIN THE PARTY!`;
     title.style.color = TEAM_COLS[m.winnerTeam] ?? '';
-    $('tvOverSub').textContent = `Final: BLUE ${m.score[0]} – ${m.score[1]} RED`;
+    const p = m.points ?? m.score;
+    $('tvOverSub').textContent = `Final: BLUE ${p[0]} – ${p[1]} RED`;
   } else {
     const bot = m.players[top?.slot ?? 0]?.bot;
-    title.textContent = top ? `🏆 ${label({ name: top.name, bot })} WINS THE SERIES!` : 'SERIES OVER';
+    title.textContent = top ? `🏆 ${label({ name: top.name, bot })} WINS THE PARTY!` : 'PARTY OVER';
     title.style.color = top ? heroOf(top.heroKey).col : '';
-    $('tvOverSub').textContent = 'Best of 5 complete.';
+    $('tvOverSub').textContent = (m.games ?? 5) > 1 ? `${m.games ?? 5} games played` : 'Game over';
+  }
+  // The steps: 2nd, 1st, 3rd — gold in the middle.
+  const pod = $('tvPodium');
+  pod.innerHTML = '';
+  pod.classList.toggle('hidden', teams);
+  if (!teams) {
+    for (const i of [1, 0, 2]) {
+      const r = ranked[i];
+      if (!r) continue;
+      const h = heroOf(r.heroKey);
+      const col = el('div', `tvPodCol tvPod${i + 1}`);
+      const img = el('img');
+      img.src = heroImg(h);
+      img.alt = '';
+      const step = el('div', 'tvPodStep');
+      const nm = el('span', 'tvPodName', label({ name: r.name, bot: m.players[r.slot]?.bot }));
+      nm.style.color = h.col;
+      nm.dir = 'auto';
+      const pts = el('em', '', `${ptsOf(r)} pts`);
+      step.append(el('b', '', ['🥇', '🥈', '🥉'][i]), nm, pts);
+      const p = m.players[r.slot];
+      if (p?.bot && p.forName) step.appendChild(forLine(p.forName));
+      col.append(img, step);
+      pod.appendChild(col);
+    }
   }
   const list = $('tvOverList');
   list.innerHTML = '';
-  ranked.forEach((r, i) => {
+  (teams ? ranked : ranked.slice(3)).forEach((r, k) => {
+    const i = teams ? k : k + 3;
     const h = heroOf(r.heroKey);
-    const row = el('div', 'tvOverRow' + (i === 0 ? ' first' : ''));
+    const row = el('div', 'tvOverRow' + (teams && r.team === m.winnerTeam ? ' first' : ''));
     const img = el('img');
     img.src = heroImg(h);
     img.alt = '';
-    const nm = el('div', 'tvOverName', `${i + 1}. ${label({ name: r.name, bot: m.players[r.slot]?.bot })}`);
+    const nm = el('div', 'tvOverName');
+    const who = el('span', '', label({ name: r.name, bot: m.players[r.slot]?.bot }));
+    who.dir = 'auto';
+    nm.append(teams ? '' : `${i + 1}. `, who);
     nm.style.color = h.col;
     row.append(img, nm);
-    if (m.mode === '2v2') {
+    if (teams) {
       const team = el('div', 'tvCardHero', TEAM_NAMES[r.team % 2]);
       team.style.color = TEAM_COLS[r.team % 2];
       row.appendChild(team);
     }
-    row.appendChild(el('div', 'tvOverWins', `${r.wins} 🏆`));
+    row.appendChild(el('div', 'tvOverWins', `${ptsOf(r)} pts`));
     list.appendChild(row);
   });
   const humans = m.players.filter((p) => !p.bot).length;
-  $('tvRematch').textContent = `REMATCH? 0 / ${Math.max(1, humans)} ACCEPTED`;
+  $('tvRematch').textContent = `PLAY AGAIN? 0 / ${Math.max(1, humans)} READY`;
   $('tvOverHint').textContent = m.room
-    ? `Tap 🔁 REMATCH on your phones — or this room (${m.room}) is back in its lobby in ${m.lobbyInSec ?? 30} s. Same code all evening.`
-    : 'Tap 🔁 REMATCH on your phones — everyone still playing must accept. The TV follows along.';
+    ? `Tap 🔁 PLAY AGAIN on your phones — or this room (${m.room}) is back in its lobby in ${m.lobbyInSec ?? 30} s. Same code all evening.`
+    : 'Tap 🔁 PLAY AGAIN on your phones — everyone still playing must tap it. The TV follows along.';
   if (top) characterVoice.victory(top.heroKey).catch(() => {});
   SFX.playMusic('menu');
   showTv('scrTvOver');
 }
 
 function onRematch(m: RematchUpdateMsg) {
-  $('tvRematch').textContent = `REMATCH? ${m.votedSlots.length} / ${Math.max(1, m.humanSlots.length)} ACCEPTED`;
+  $('tvRematch').textContent = `PLAY AGAIN? ${m.votedSlots.length} / ${Math.max(1, m.humanSlots.length)} READY`;
 }
 
 function onReaction(m: ReactionShowMsg) {

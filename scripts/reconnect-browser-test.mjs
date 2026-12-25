@@ -1,12 +1,15 @@
 // Reconnect browser test: a phone (390x780) whose connection is cut, stalled
 // ("locked") or whose page is reloaded must come back into the SAME seat of
-// the SAME series, and Quick Play must never hang on "Waiting for players…".
+// the SAME party, and PLAY must never hang on "finding players…".
 // Every recovery is timed.
 //
 //   node scripts/reconnect-browser-test.mjs [base] [outDir]
 //     base    game URL of a server that also serves the built client,
 //             default http://localhost:3001/  (FORCE_GAME=classic-1 keeps one
-//             long game on screen, which makes the timings comparable)
+//             long game on screen, which makes the timings comparable).
+//             Start it with BA_AFK_SEC=0: nobody touches the controls in this
+//             test, and an idle seat would go to a bot after 20 s (the AFK rule
+//             has its own tests: scripts/party-socket-test.mjs, scripts/qa/flow-party.mjs).
 //     outDir  screenshots, default <tmp>/bash-arena-reconnect
 //
 // The phone talks to the server through a small TCP proxy inside this script
@@ -46,14 +49,22 @@ async function goOnline(ph) {
   return waitVis(ph.p, 'scrOnlineHome', 30000);
 }
 
+/** The PLAY button of the title: matchmaking for a party (bots fill the seats). */
+async function play(ph) {
+  if (await vis(ph.p, 'scrOnlineHome')) await ph.p.click('#onlineBack');
+  await ph.p.evaluate(() => document.getElementById('titleBanner')?.remove());
+  await ph.p.click('#playBtn');
+}
+/** Is the card on screen an OFFLINE party's (it has START NOW) or the server's? */
+const offlineCard = (p) => p.evaluate(() => { const b = document.getElementById('serSkip'); return !!b && !b.classList.contains('hidden'); });
+
 try {
-  // === 1. Quick Play, alone with bots ===========================================
+  // === 1. PLAY, alone with bots ==================================================
   const a = await device(browser, 'Ana', 390, 780);
   await a.p.goto(proxy.url + '/', { waitUntil: 'load' });
   await sleep(600);
-  check('phone signs in', await goOnline(a));
-  await a.p.click('#btnQuickPlay');
-  check('Quick Play reaches a match', await waitVis(a.p, 'hudHeads', 40000));
+  await play(a);
+  check('PLAY reaches a match', await waitVis(a.p, 'hudHeads', 40000));
   await sleep(2500);
   const seat0 = (await netDebug(a.p))?.youSlot;
   const tick0 = (await netDebug(a.p))?.newestTick ?? 0;
@@ -101,31 +112,31 @@ try {
   await shot(a.p, 'after-refresh');
 
   // --- 1d. leaving on purpose gives the seat up: a refresh then stays on the title --
-  await a.p.click('#quit'); // asks "LEAVE?" first…
-  await a.p.waitForTimeout(300);
-  // …the second tap quits. force: the LEAVE? button pulses, and a plain click would wait
-  // for it to hold still, which is when its 3 s window has already closed.
-  await a.p.click('#quit', { force: true });
-  check('quit: back on the online home', await waitVis(a.p, 'scrOnlineHome', 10000));
+  // ✕ asks "LEAVE?" first: the second tap leaves. (Two real taps, not page.click: the armed button pulses,
+  // and click() would wait for it to hold still — until the question has gone away again.)
+  await a.p.evaluate(() => { for (let i = 0; i < 2; i++) document.getElementById('quit').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); });
+  check('quit: back on the title', await waitVis(a.p, 'scrTitle', 10000));
   await a.p.reload({ waitUntil: 'load' });
   await sleep(2500);
   check('after a deliberate quit a refresh does NOT pull the player back in', (await vis(a.p, 'scrTitle')) && !(await vis(a.p, 'hudHeads')));
 
-  // === 2. Quick Play never hangs ================================================
-  check('phone signs in again', await goOnline(a));
-  await a.p.click('#btnQuickPlay');
+  // === 2. PLAY never hangs ========================================================
+  await play(a);
   await sleep(300);
-  proxy.cut(); // the drop hits while "Waiting for players…" is on screen
-  await sleep(2500);
-  const stillQueue = await vis(a.p, 'scrQueue');
-  proxy.open();
+  proxy.cut(); // the drop hits while "finding players…" is on screen
   t0 = Date.now();
-  const got = (await waitVis(a.p, 'scrSeries', 25000)) || (await vis(a.p, 'hudHeads'));
-  timings.push(['drop while in the queue: link back -> next series on screen', got ? Date.now() - t0 : -1]);
-  check('queue: a drop while waiting still ends in a series (no endless "Waiting for players…")', stillQueue && got, `${Date.now() - t0} ms after the link came back`);
+  const got = await waitVis(a.p, 'scrSeries', 10000);
+  timings.push(['drop while finding players: drop -> the party against bots is on screen', got ? Date.now() - t0 : -1]);
+  check('finding players: a drop starts the same party against bots at once (no endless waiting, no message)', got && (await offlineCard(a.p)) && !(await overlay(a.p)) && !(await a.p.$('#titleBanner')), `${Date.now() - t0} ms after the drop`);
+  proxy.open();
+  await a.p.evaluate(() => document.getElementById('serLeave')?.click());
+  await sleep(400);
 
-  // --- 2b. a drop during the countdown between games -------------------------------
-  if (await vis(a.p, 'scrSeries')) {
+  // --- 2b. a drop during the countdown of an online party ----------------------------
+  await play(a);
+  const onlineAgain = (await waitVis(a.p, 'scrSeries', 25000)) && !(await offlineCard(a.p));
+  check('link back: the next PLAY is an online party again', onlineAgain);
+  if (onlineAgain) {
     proxy.cut();
     await sleep(1500);
     proxy.open();
@@ -133,7 +144,7 @@ try {
   }
   await sleep(1500);
 
-  // --- 2c. the link stays dead: give up cleanly, and PLAY ONLINE works afterwards ---
+  // --- 2c. the link stays dead: give up cleanly, and playing online works afterwards ---
   proxy.cut();
   t0 = Date.now();
   const title = await waitVis(a.p, 'scrTitle', 45000);
@@ -141,9 +152,9 @@ try {
   check('dead link: gives up after about 25 s with a clear message, match stopped', title && !(await vis(a.p, 'hudHeads')) && !(await overlay(a.p)), `${Date.now() - t0} ms`);
   await shot(a.p, 'gave-up');
   proxy.open();
-  check('dead link: PLAY ONLINE works again afterwards', await goOnline(a));
-  await a.p.click('#btnQuickPlay');
-  check('dead link: and Quick Play starts a new series', (await waitVis(a.p, 'scrSeries', 25000)) || (await vis(a.p, 'hudHeads')));
+  check('dead link: PLAY WITH FRIENDS works again afterwards', await goOnline(a));
+  await play(a);
+  check('dead link: and PLAY starts a new online party', ((await waitVis(a.p, 'scrSeries', 25000)) && !(await offlineCard(a.p))) || (await vis(a.p, 'hudHeads')));
   await a.p.evaluate(() => document.getElementById('serLeave')?.click());
   await a.c.close();
 

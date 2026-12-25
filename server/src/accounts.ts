@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync, renameSync } from '
 import { writeFile, rename, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { PARTY_XP } from './protocol.js';
 
 // Device-token accounts: sign in once with a username, get a private token
 // the client stores; every later connection with that token is the same
@@ -16,7 +17,7 @@ export interface Account {
   xp: number;
   games: number;
   wins: number;
-  /** Current consecutive series wins (resets on a loss). Older saves lack it. */
+  /** Current consecutive party wins = first places (resets on any other place). Older saves lack it. */
   streak?: number;
   bestStreak?: number;
   createdAt: string;
@@ -168,19 +169,49 @@ export function hello(tokenRaw: unknown, nameRaw: unknown): Account {
   return acc; // not written to disk until this account finishes a game
 }
 
-export function recordResult(token: string, won: boolean) {
+/**
+ * XP for one mini-game of a party (1 XP per party point scored). Only XP: games,
+ * wins and the streak are counted once per PARTY, in recordParty().
+ */
+/** Walked out of a party that was under way: a party played and lost, no XP. */
+export function recordForfeit(token: string) {
   const acc = byToken.get(token);
   if (!acc) return;
   acc.games++;
-  acc.xp += won ? 50 : 15;
-  if (won) {
-    acc.wins++;
-    acc.streak = (acc.streak ?? 0) + 1;
-    acc.bestStreak = Math.max(acc.bestStreak ?? 0, acc.streak);
-  } else {
-    acc.streak = 0;
-  }
+  acc.streak = 0;
   scheduleSave();
+}
+
+export function recordGameXp(token: string, xp: number) {
+  const acc = byToken.get(token);
+  if (!acc || !(xp > 0)) return;
+  acc.xp += Math.round(xp);
+  if (acc.games > 0) scheduleSave();
+}
+
+/**
+ * A party is over. `place` is the final place (0 = first). Everyone gets XP by
+ * place; the leaderboard "win" and the streak are for FIRST place only.
+ * `ranked` false (a single game picked by a room's host) pays XP but does not
+ * touch games / wins / streak. Returns the XP this call added.
+ */
+export function recordParty(token: string, place: number, ranked = true): number {
+  const acc = byToken.get(token);
+  if (!acc) return 0;
+  const xp = PARTY_XP[place] ?? PARTY_XP[PARTY_XP.length - 1];
+  acc.xp += xp;
+  if (ranked) {
+    acc.games++;
+    if (place === 0) {
+      acc.wins++;
+      acc.streak = (acc.streak ?? 0) + 1;
+      acc.bestStreak = Math.max(acc.bestStreak ?? 0, acc.streak);
+    } else {
+      acc.streak = 0;
+    }
+  }
+  if (acc.games > 0) scheduleSave();
+  return xp;
 }
 
 export interface BoardRow {

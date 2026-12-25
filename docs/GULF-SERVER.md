@@ -71,7 +71,7 @@ with zero setup. Accounts and XP persist in a Docker volume (`game-data`)
 across restarts and updates.
 
 Update later (do it when nobody is playing — the restart ends running matches;
-players see "the game server was updated" and tap PLAY ONLINE again):
+players see "the game server was updated" and tap PLAY WITH FRIENDS again):
 
 ```bash
 git pull && GIT_SHA=$(git rev-parse --short HEAD) sudo -E docker compose up -d --build
@@ -112,7 +112,7 @@ with an old saved server are moved over automatically).
   version, the commit, players, rooms, tick time and
   `"saved":"disk (DATA_DIR)"`. (`/healthz` is the short yes/no version.)
 - `sudo docker compose ps` should show `game` as `healthy`.
-- In-game, the PLAY ONLINE button should connect in a second or two (no
+- In-game, the PLAY WITH FRIENDS button should connect in a second or two (no
   "waking the server" wait — a VM never sleeps like Render's free tier).
 - Logs: `sudo docker compose logs -f game` — one line per event, and one
   `stats` line a minute while players are connected (players, games, tick

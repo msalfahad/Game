@@ -111,3 +111,11 @@ export async function probeUntilAwake(serverUrl: string, signal: AbortSignal): P
   }
   return false;
 }
+
+/**
+ * One request that wakes a sleeping host and is not waited for. PLAY uses it
+ * when it gives up on the server after a moment and starts the party offline.
+ */
+export function nudgeAwake(serverUrl: string) {
+  void fetch(`${serverUrl.replace(/\/$/, '')}/healthz`, { cache: 'no-store', keepalive: true }).catch(() => { /* still off */ });
+}

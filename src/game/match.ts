@@ -43,6 +43,32 @@ interface StartOpts {
   diff: keyof typeof DIFFICULTY;
   gameId: string;
   onFinish: (ranked: Player[], subtitle: string, youWon: boolean) => void;
+  /** PARTY: called with the finishing order the moment the game ends, BEFORE the victory parade (onFinish comes after it). */
+  onRanked?: (ranked: Player[]) => void;
+  /** PARTY: the same three rivals for all five games (default: three random ones). */
+  rivals?: Hero[];
+  /** PARTY: watch for a player who has walked away (see IdleWatch). Never set for a single practice game. */
+  idle?: IdleOpts;
+}
+
+/**
+ * PARTY idle watch. The clock runs only while the game is live (after GO, no
+ * coach on screen) and the local hero is still in the game; ANY touch, key,
+ * button or stick movement resets it. `warn` fires `warnSec` before the limit
+ * (the "are you still there?" prompt), `ok` when the player reacts, `away` at
+ * the limit.
+ */
+export interface IdleOpts {
+  limitSec: number;
+  warnSec: number;
+  on: (what: 'warn' | 'ok' | 'away', secLeft: number) => void;
+}
+/** What the party runner needs to know about the game that just ended. */
+export interface IdleReport {
+  /** Seconds the game was live (from GO to the end). */
+  liveSec: number;
+  /** The player touched the controls at least once. */
+  gaveInput: boolean;
 }
 
 // Orchestrates a single match: resolves the catalog entry, builds the themed
@@ -55,6 +81,7 @@ export class Match {
   private game: GameModule | null = null;
   private ctx: MatchContext | null = null;
   private onFinish: StartOpts['onFinish'] | null = null;
+  private onRanked: StartOpts['onRanked'] | null = null;
 
   // Voice-bark edge detection for the local player (players[0]): barks fire on
   // state transitions this frame (ability used, dash started, rival KO'd).
@@ -67,6 +94,17 @@ export class Match {
   private vPrevStun = 0;
   /** First-run coach: while it is up the 3-2-1 waits. */
   private coach: Coach | null = null;
+
+  // --- party idle watch (offline AFK) ---
+  private idle: IdleOpts | null = null;
+  private idleT = 0;
+  private idleActive = 0;
+  private idleAny = false;
+  private idleWarned = false;
+  private idleLast = 0;
+  private idleFresh = false; // an input event arrived since the last frame
+  private noteInput = () => { this.idleFresh = true; };
+  private static IDLE_EVENTS = ['pointerdown', 'pointermove', 'keydown', 'touchstart', 'touchmove', 'wheel'] as const;
 
   // --- intro state ---
   /** Seconds of frozen countdown left (0 = the game is live). */
@@ -131,6 +169,7 @@ export class Match {
   start(opts: StartOpts) {
     this.stop();
     this.onFinish = opts.onFinish;
+    this.onRanked = opts.onRanked ?? null;
     const game = gameById(opts.gameId);
     const family = familyById(game.familyId);
     this.game = makeGame(game);
@@ -147,12 +186,14 @@ export class Match {
     const world = buildWorld(this.engine.scene, family, game, halfSize, isClimb ? { w: CLIMB_W, l: CLIMB_L } : undefined);
     const hazards = new Hazards(this.engine.scene, game, family, halfSize, this.fx);
 
-    // Roster: local hero + three distinct random rivals (FFA).
-    const rivals = HEROES.filter((h) => h.key !== opts.hero.key);
+    // Roster: local hero + three distinct rivals (FFA) — random, or the party's own three.
+    let rivals = HEROES.filter((h) => h.key !== opts.hero.key);
     for (let i = rivals.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [rivals[i], rivals[j]] = [rivals[j], rivals[i]];
     }
+    const fixed = (opts.rivals ?? []).filter((h) => h.key !== opts.hero.key);
+    if (fixed.length >= 3) rivals = fixed;
     const roster: Hero[] = [opts.hero, rivals[0], rivals[1], rivals[2]];
     const sides = ['bottom', 'top', 'left', 'right'] as const;
     const players = roster.map((h, i) => {
@@ -256,7 +297,63 @@ export class Match {
       SFX.start();
     }
 
+    this.startIdleWatch(opts.idle ?? null);
     this.engine.start((dt, elapsed) => this.loop(dt, elapsed));
+  }
+
+  // --- party idle watch ---------------------------------------------------------
+  private startIdleWatch(opts: IdleOpts | null) {
+    this.stopIdleWatch();
+    this.idle = opts;
+    this.idleT = 0;
+    this.idleActive = 0;
+    this.idleAny = false;
+    this.idleWarned = false;
+    this.idleFresh = false;
+    this.idleLast = performance.now();
+    if (!opts) return;
+    for (const ev of Match.IDLE_EVENTS) addEventListener(ev, this.noteInput, { capture: true, passive: true });
+  }
+  private stopIdleWatch() {
+    for (const ev of Match.IDLE_EVENTS) removeEventListener(ev, this.noteInput, { capture: true });
+    this.idle = null;
+  }
+  /** Seconds of live play and whether the player touched anything, for the game that is running / just ended. */
+  idleReport(): IdleReport {
+    return { liveSec: this.idleActive, gaveInput: this.idleAny };
+  }
+  /** One live frame of the idle watch (real time, not the slow-motion game clock). */
+  private tickIdle(you: Player) {
+    const w = this.idle;
+    if (!w) return;
+    const now = performance.now();
+    const dt = Math.min(Math.max(now - this.idleLast, 0) / 1000, 0.25); // a frozen tab is not idle time
+    this.idleLast = now;
+    // A held stick, a gamepad or a hockey drag also count (they raise no new events).
+    const active = this.idleFresh || this.input.ax !== 0 || this.input.ay !== 0 || this.input.hockeyDX !== 0;
+    this.idleFresh = false;
+    if (active) {
+      this.idleAny = true;
+      this.idleT = 0;
+      if (this.idleWarned) { this.idleWarned = false; w.on('ok', 0); }
+    }
+    this.idleActive += dt;
+    // Knocked out and watching, or frozen by the coach: not expected to play.
+    if (you.dead || this.coach) {
+      if (this.idleWarned) { this.idleWarned = false; w.on('ok', 0); }
+      return;
+    }
+    if (active) return;
+    this.idleT += dt;
+    if (!this.idleWarned && this.idleT >= w.limitSec - w.warnSec) {
+      this.idleWarned = true;
+      w.on('warn', Math.max(1, Math.round(w.limitSec - this.idleT)));
+    }
+    if (this.idleT >= w.limitSec) {
+      const cb = w.on;
+      this.stopIdleWatch();
+      cb('away', 0);
+    }
   }
 
   /** Capture-phase guard: game buttons do nothing until GO (✕ / 🔊 still work). */
@@ -333,7 +430,9 @@ export class Match {
     if (!this.running || !this.game || !this.ctx) return;
     this.input.pollGamepad();
     this.tickIntro(dt);
-    if (this.countT > 0) return this.tickCountdown(dt, elapsed);
+    if (this.countT > 0) { this.idleLast = performance.now(); this.idleFresh = false; return this.tickCountdown(dt, elapsed); }
+    this.tickIdle(this.ctx.players[0]);
+    if (!this.running) return; // the idle watch ended the party
 
     if (this.input.takeAbility()) this.game.ability();
     if (this.input.takeJump() && this.game.jump) this.game.jump();
@@ -399,6 +498,7 @@ export class Match {
     this.engine.stop();
     this.input.setEnabled(false);
     this.endIntro();
+    this.stopIdleWatch(); // the report (idleReport) keeps its numbers for the party runner
     HUD.showHud(false);
     SFX.playMusic('menu');
     const you = ranked.find((p) => p.you)!;
@@ -416,6 +516,7 @@ export class Match {
     const isClimb = this.ctx?.game.mechanic === 'climb';
     const isKart = this.ctx?.game.mechanic === 'kart';
     const labels = ranked.map((p) => String((p as any)._res ?? ''));
+    this.onRanked?.(ranked);
     victoryWalk(
       this.engine, ranked, labels,
       { z: Math.min(this.ctx?.halfSize ?? 30, 30) * 0.24, follow: isClimb, kart: isKart, laneZ: (this.ctx?.halfSize ?? 30) * 0.62 },
@@ -440,6 +541,7 @@ export class Match {
     this.engine.stop();
     this.input.setEnabled(false);
     this.endIntro();
+    this.stopIdleWatch();
     HUD.showHud(false);
     this.game?.dispose?.();
     // Sweep any per-game button overlay so a match quit mid-play (or a new

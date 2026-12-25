@@ -57,6 +57,9 @@ const ui = (P) => P.page.evaluate(() => {
     fail: fail ? fail.innerText.replace(/\s+/g, ' ') : null, retry: vis(document.getElementById('connRetry')),
     home: document.getElementById('scrOnlineHome')?.classList.contains('hidden') === false,
     title: document.getElementById('scrTitle')?.classList.contains('hidden') === false,
+    // the friendly "online play is not switched on" screen (nothing answered at all)
+    off: document.getElementById('scrNoServer')?.classList.contains('hidden') === false,
+    offWhy: t('noSrvWhy'), offRetry: vis(document.getElementById('noSrvRetry')),
   };
 });
 /** Advance the page's clock by `sec`, one second at a time, letting real network I/O land in between. */
@@ -120,25 +123,25 @@ async function run(P, sec, until) {
   await run(P, 62);
   let s = await ui(P);
   c.ok(s.overlay && /Still starting/.test(s.sub ?? '') && s.bar <= 95, 'past one minute: still says it is trying, bar never claims 100%', `${s.sub} / ${s.bar}%`);
-  const failed = await run(P, 35, async () => !!(await ui(P)).fail);
+  const failed = await run(P, 35, async () => (await ui(P)).off);
   s = await ui(P);
-  c.ok(failed && /did not answer/.test(s.fail ?? '') && s.retry && s.title && !s.overlay, 'at the 90 s deadline: back on the title with a clear error and a TRY AGAIN button', s.fail);
+  c.ok(failed && /did not answer/.test(s.offWhy ?? '') && s.offRetry && !s.overlay && !s.fail, 'at the 90 s deadline: the friendly "not switched on" screen says the server did not answer, with TRY AGAIN', s.offWhy);
   await P.page.screenshot({ path: `${OUT}/connect-failed.png` });
-  await P.page.click('#connRetry');
+  await P.page.click('#noSrvRetry');
   await run(P, 2);
   s = await ui(P);
-  c.ok(s.overlay && !s.fail && /CONNECTING|WAKING/.test(s.msg ?? ''), 'TRY AGAIN starts a new attempt (same server, no address prompt)', s.msg);
+  c.ok(s.overlay && /CONNECTING|WAKING/.test(s.msg ?? ''), 'TRY AGAIN starts a new attempt (same server, no address prompt)', s.msg);
   await P.page.click('#connCancel');
   await run(P, 1);
   s = await ui(P);
-  c.ok(!s.overlay && s.title && !s.fail, 'CANCEL returns to the title at once, without an error card');
-  // The failure card must never trap the player.
+  c.ok(!s.overlay && s.title && !s.fail && !s.off, 'CANCEL returns to the title at once, without an error');
+  // The screen must never trap the player.
   await P.page.click('#onlineBtn');
-  await run(P, 95, async () => !!(await ui(P)).fail);
-  await P.page.mouse.click(195, 700);
+  await run(P, 95, async () => (await ui(P)).off);
+  await P.page.click('#noSrvBack');
   await run(P, 1);
   s = await ui(P);
-  c.ok(!s.fail, 'tapping anywhere else closes the error card');
+  c.ok(s.title && !s.off, 'BACK on that screen returns to the title');
   c.ok(P.log.pageerrors.length === 0, 'no uncaught error in the page', P.log.pageerrors.join(' | '));
   await P.ctx.close();
 }
