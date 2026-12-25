@@ -55,7 +55,16 @@ export function isMarkedLive(): boolean {
 const HOME_KEY = 'ba-home'; // origin of the server that issued TOKEN_KEY
 
 const originOf = (u: string) => { try { return new URL(u).origin; } catch { return ''; } };
-const BAKED = originOf(import.meta.env.VITE_SERVER_URL ?? '');
+// The game server of the public site. A build may be given another one
+// (VITE_SERVER_URL); when it is not, the site itself still knows where to go,
+// so PLAY WITH FRIENDS works for everybody who opens the normal link. Only on
+// the public site: a copy served by the Node server, a local build or
+// somebody else's copy keep the usual rules below.
+const SITE_HOST = 'msalfahad.github.io';
+const SITE_SERVER = 'https://bash-arena.onrender.com';
+const BAKED_URL = import.meta.env.VITE_SERVER_URL
+  || (typeof location !== 'undefined' && location.hostname === SITE_HOST ? SITE_SERVER : '');
+const BAKED = originOf(BAKED_URL);
 
 /**
  * The "home" server: the one this device's account lives on. Fixed the first
@@ -110,8 +119,7 @@ export function resolveServerUrl(): string | null {
   }
   // A server baked into the build wins over a remembered one, so players with
   // a stale saved URL (e.g. a retired host) move over automatically.
-  const baked = import.meta.env.VITE_SERVER_URL;
-  if (baked) return baked.replace(/\/$/, '');
+  if (BAKED_URL) return BAKED_URL.replace(/\/$/, '');
   const saved = store.get(SERVER_KEY);
   if (saved) return saved;
   if (location.protocol === 'file:' || location.hostname.endsWith('github.io')) return null;
