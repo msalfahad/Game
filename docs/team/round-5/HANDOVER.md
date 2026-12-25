@@ -105,13 +105,15 @@ are so not clear". On the leader branch (not live):
   before or after. A bot guard may be too strong against a human runner; needs
   a smarter runner script, or the owner's own impression, to judge.
 
-## The Great Escape: old stone fort (owner's pick)
+## The Great Escape: red-rock fort (owner's pick)
 
 The owner rejected the teal walls ("no green") and then the brick look, and
 picked the **fort** layout out of three shown. What is in `chase.ts` now:
 
-- Walls are a dark core packed with rough, uneven stones in weathered sand and
-  grey tones (one instanced mesh), like an old heritage rubble wall.
+- Walls: each corner is one clean L-shaped red rock, built like the mesas
+  around the yard (sloping slab plus a smaller darker tier, the mesas' two
+  colours). The owner turned down, in order: teal, bricks, a pile of small
+  stones. The corner boulders use the mesas' darker rock.
 - One big boulder is wedged into each inside corner, flush with both walls. The
   four small loose rocks left a pocket behind them where a hero could hide or
   get stuck. Pushing into every corner from three angles and pulling back: free

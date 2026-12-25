@@ -45,10 +45,8 @@ const rot4 = (pts: number[][]): number[][] => {
 const MAZES: Maze[] = [
   { // The fort: a walled middle room with a door in each side, a loop around it.
     name: 'fort',
-    walls: [
-      [-10.25, -15, 4.75, 1.5], [10.25, -15, 4.75, 1.5], [-10.25, 15, 4.75, 1.5], [10.25, 15, 4.75, 1.5],
-      [-15, -10.25, 1.5, 4.75], [-15, 10.25, 1.5, 4.75], [15, -10.25, 1.5, 4.75], [15, 10.25, 1.5, 4.75],
-    ],
+    // Each corner is one L: two walls that both run right into the corner.
+    walls: rot4([[11, -15, 5.5, 1.5], [15, -11, 1.5, 5.5]]),
     // One big boulder wedged into each inside corner, flush with both walls:
     // the small loose rocks left a pocket behind them, too narrow to run
     // through, where a hero could hide or get stuck.
@@ -223,45 +221,33 @@ export class ChaseGame implements GameModule {
   // is a solid barrier you can't cross.
   private buildCrates() {
     const maze = this.maze;
-    // OLD STONE WALLS: every wall is a dark core (the exact shape you bump
-    // into) packed with rough, uneven stones in weathered sand and grey tones,
-    // like the rubble walls of an old desert fort. Not bricks, not one flat
-    // colour: the walls were orange like the floor, then teal, then brick-red.
-    const coreMat = new THREE.MeshStandardMaterial({ color: 0x3d332b, roughness: 1, flatShading: true });
-    const stoneGeo = new THREE.IcosahedronGeometry(1, 0); // 20 triangles a stone
-    const stoneMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true });
-    const tones = [0x9c8a70, 0x877661, 0xab9878, 0x75675a, 0xb7a383, 0x8f7c64, 0x6b5f54];
-    let seed = 23; // own little generator: the same stones every match
-    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    const stones: { x: number; y: number; z: number; r: number; h: number; tone: number; a: number; b: number }[] = [];
-    const WALL_H = 3.4, STEP = 1.55;
-    for (const [cx, cz, hw, hd] of maze.walls) {
-      const core = new THREE.Mesh(new THREE.BoxGeometry(hw * 2, WALL_H, hd * 2), coreMat);
-      core.position.set(cx, WALL_H / 2, cz); core.castShadow = true; core.receiveShadow = true;
-      this.ctx.scene.add(core);
-      // A cap of stones over the whole top, jittered so no two courses line
-      // up, and a second, lower course bulging out of the sides.
-      const nx = Math.max(2, Math.round(hw * 2 / STEP)), nz = Math.max(2, Math.round(hd * 2 / STEP));
-      for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
-        const x = cx - hw + (i + 0.5) * (hw * 2 / nx) + (rnd() - 0.5) * 0.5;
-        const z = cz - hd + (j + 0.5) * (hd * 2 / nz) + (rnd() - 0.5) * 0.5;
-        const r = 0.95 + rnd() * 0.4;
-        stones.push({ x, z, y: WALL_H - 0.15 + rnd() * 0.35, r, h: 0.6 + rnd() * 0.25, tone: tones[Math.floor(rnd() * tones.length)], a: rnd() * 6, b: rnd() * 6 });
-        const edge = i === 0 || j === 0 || i === nx - 1 || j === nz - 1;
-        if (edge) stones.push({ x: x + (x - cx) * 0.03, z: z + (z - cz) * 0.03, y: 1.2 + rnd() * 0.5, r: r * 1.02, h: 0.9, tone: tones[Math.floor(rnd() * tones.length)], a: rnd() * 6, b: rnd() * 6 });
+    // CLEAN RED ROCK, the same rock as the mesas around the yard: each wall is
+    // one smooth slab with sloping sides and a smaller, darker tier on top,
+    // exactly how the buttes are built, in their two colours. (The walls were
+    // orange like the floor, then teal, then bricks, then a pile of small
+    // stones; the owner asked for one clean L-shaped rock per corner.)
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0xb5651d, roughness: 1, flatShading: true });
+    const tierMat = new THREE.MeshStandardMaterial({ color: 0x9c4f1a, roughness: 1, flatShading: true });
+    /** A block whose top is `slope` narrower than its base on every side. */
+    const slab = (cx: number, cz: number, hw: number, hd: number, y0: number, h: number, slope: number, mat: THREE.Material) => {
+      const geo = new THREE.BoxGeometry(hw * 2, h, hd * 2);
+      const pos = geo.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < pos.count; i++) if (pos.getY(i) > 0) {
+        pos.setX(i, pos.getX(i) - Math.sign(pos.getX(i)) * slope);
+        pos.setZ(i, pos.getZ(i) - Math.sign(pos.getZ(i)) * slope);
       }
+      geo.computeVertexNormals();
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(cx, y0 + h / 2, cz); m.castShadow = true; m.receiveShadow = true;
+      this.ctx.scene.add(m);
+    };
+    const BODY_H = 3.4, TIER_H = 1.2;
+    for (const [cx, cz, hw, hd] of maze.walls) {
+      // Two walls that meet share their corner, so their slabs join into one L.
+      slab(cx, cz, hw, hd, 0, BODY_H, 0.3, bodyMat);
+      slab(cx, cz, hw - 0.6, hd - 0.6, BODY_H, TIER_H, 0.3, tierMat);
       this.crates.push({ x: cx, z: cz, hw, hd });
     }
-    const inst = new THREE.InstancedMesh(stoneGeo, stoneMat, stones.length);
-    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), col = new THREE.Color();
-    stones.forEach((st, i) => {
-      q.setFromEuler(e.set(st.a, st.b, st.a * 0.7));
-      m4.compose(new THREE.Vector3(st.x, st.y, st.z), q, new THREE.Vector3(st.r, st.r * st.h, st.r));
-      inst.setMatrixAt(i, m4);
-      inst.setColorAt(i, col.setHex(st.tone));
-    });
-    inst.receiveShadow = true; // the dark core under the stones casts the wall's shadow
-    this.ctx.scene.add(inst);
     for (const [x, z, s] of maze.rocks) { this.ctx.scene.add(this.makeRock(x, z, s)); this.crates.push({ x, z, hw: s, hd: s }); }
     this.buildYardFloor();
     this.buildDesert();
@@ -308,7 +294,7 @@ export class ChaseGame implements GameModule {
     const g = new THREE.Group();
     const rock = new THREE.Mesh(
       new THREE.DodecahedronGeometry(s * 1.15, 0),
-      new THREE.MeshStandardMaterial({ color: 0x8a7862, roughness: 1, flatShading: true, emissive: 0x0d0a08 }),
+      new THREE.MeshStandardMaterial({ color: 0x9c4f1a, roughness: 1, flatShading: true }), // the mesas' darker rock
     );
     rock.position.y = s * 0.7;
     rock.scale.y = 0.9;
