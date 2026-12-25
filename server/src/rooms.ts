@@ -717,7 +717,7 @@ export class Lobby {
     for (const slot of [...state.afkAsk]) if (!state.seats[slot]?.socketId) state.afkAsk.delete(slot);
     state.deadline = Date.now() + inSec * 1000;
     state.next = {
-      gameNum: state.index + 1, ofN: state.gameIds.length, nextGameId: state.gameIds[state.index],
+      gameNum: state.index + 1, ofN: state.gameIds.length, nextGameId: process.env.FORCE_GAME ?? state.gameIds[state.index], // (FORCE_GAME: the card shows the game that will really be played)
       mode: state.mode, score: [...state.score], points: [...state.points], players: this.playersInfo(state), inSec,
       lastRanking: last?.ranking, lastWinnerTeam: last?.winnerTeam,
       tv: this.screens(state).length, room: state.room?.code, afk: [...state.afkAsk],

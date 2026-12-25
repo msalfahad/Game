@@ -621,6 +621,7 @@ export function buildOnlineScreens(h: OnlineHooks) {
     const same = lastStart && lastStart.gameId === m.gameId && lastStart.youSlot === m.youSlot && lastStart.gameNum === m.gameNum;
     if (m.resume && liveMatch && same && net.cb.onResync) { net.cb.onResync(); return; }
     lastStart = m;
+    if (m.resume && !roomCode) flow = 'play'; // reloaded into a running PLAY party: leaving it goes to the title
     hideOnlineScreens();
     hideScreens();
     liveMatch = true;
@@ -1259,6 +1260,7 @@ function renderIntermission(m: SeriesNextMsg) {
   markLive(true);
   setTv(m.tv);
   if (m.room) { roomCode = m.room; flow = 'friends'; }
+  else if (!roomCode) flow = 'play'; // a party without a room came from PLAY (also after a page reload)
   if (typeof m.youSlot === 'number') mySlot = m.youSlot; // back after a drop / reload
   else if (m.gameNum === 1) {
     // A fresh party: find our seat by name + hero (match:start confirms it).
