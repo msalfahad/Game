@@ -140,7 +140,10 @@ async function session(browser, id, seed) {
   const cleanMenu = async (tag, want) => {
     await releaseAll();
     await adv(600);
-    const d = await domState(page);
+    let d = await domState(page);
+    const strays = (d) => d.kids.filter((k) => k.vis && !rec.baseKids.includes(k.tag + '#' + k.id));
+    // CSS fade-outs run in real time, not on the virtual clock: give them a real half second.
+    if (strays(d).length) { await new Promise((r) => setTimeout(r, 500)); d = await domState(page); }
     if (d.screen.join() !== want) bad(`${tag}: expected only ${want}, visible screens = [${d.screen.join()}]`);
     const left = d.kids.filter((k) => k.vis && !rec.baseKids.includes(k.tag + '#' + k.id)).map((k) => k.tag + '#' + k.id);
     if (left.length) bad(`${tag}: left on screen: ${left.join(', ')}`);
