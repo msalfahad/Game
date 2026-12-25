@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { bakeStatic } from '../art/geo';
+import { setText, setCss } from '../../ui/domcache';
 import type { GameModule, MatchContext } from '../context';
 import type { Player } from '../player';
 import { setupRoster, tickRoster, rankBy } from '../freeroam';
@@ -73,12 +75,13 @@ export class HotPotatoGame implements GameModule {
   /** A grassy patch feel: a few whole watermelons resting on the ground + tufts. */
   private buildScenery() {
     const H = this.ctx.halfSize;
+    const props: THREE.Object3D[] = [];
     // 3 whole watermelons lying on the floor around the ring.
     for (const [x, z] of [[-15, 12], [17, -9], [-4, -18]] as const) {
       const w = this.makeGroundMelon();
       w.position.set(x, 1.4, z);
       w.rotation.set(Math.random(), Math.random() * 6, Math.PI / 2 + (Math.random() - 0.5) * 0.4);
-      this.ctx.scene.add(w);
+      props.push(w);
     }
     // Grass tufts scattered on the field.
     const grassMat = new THREE.MeshStandardMaterial({ color: 0x5aa83a, roughness: 1 });
@@ -92,8 +95,10 @@ export class HotPotatoGame implements GameModule {
         tuft.add(blade);
       }
       tuft.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
-      this.ctx.scene.add(tuft);
+      props.push(tuft);
     }
+    // 3 melons of 7 parts and 26 tufts of 4 blades never move: 3 draw calls instead of 125.
+    bakeStatic(this.ctx.scene, props);
   }
 
   private makeGroundMelon(): THREE.Group {
@@ -304,12 +309,12 @@ export class HotPotatoGame implements GameModule {
 
   private updateCount() {
     if (!this.countEl) return;
-    this.countEl.textContent = String(Math.floor(this.armT));
+    setText(this.countEl, String(Math.floor(this.armT))); // every frame: only written when it changes
     // Neutral until the danger zone (>=8s), then flash red and jitter.
     const danger = this.armT >= 8;
-    this.countEl.style.color = danger ? '#ff4d4d' : '#ffffff';
+    setCss(this.countEl, 'color', danger ? '#ff4d4d' : '#ffffff');
     const j = danger ? (Math.random() - 0.5) * 6 : 0;
-    this.countEl.style.transform = `translateX(-50%) translate(${j}px,${j}px) scale(${danger ? 1.25 : 1})`;
+    setCss(this.countEl, 'transform', `translateX(-50%) translate(${j}px,${j}px) scale(${danger ? 1.25 : 1})`);
   }
 
   /**

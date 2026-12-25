@@ -318,7 +318,7 @@ export class RaftGame implements GameModule {
       const tile = new THREE.Mesh(new THREE.BoxGeometry(cw, 0.1, cw),
         new THREE.MeshStandardMaterial({ color: white ? 0xffffff : 0x111111, roughness: 0.7 }));
       tile.position.set(c.x + px * off + Math.sin(h) * along, 0.36, c.z + pz * off + Math.cos(h) * along);
-      tile.rotation.y = h; scene.add(tile);
+      tile.rotation.y = h; this.staticProps.push(tile);
     }
     const poleMat = new THREE.MeshStandardMaterial({ color: 0xdedede, roughness: 0.6, metalness: 0.3 });
     for (const side of [-1, 1]) {
@@ -333,7 +333,7 @@ export class RaftGame implements GameModule {
         new THREE.MeshStandardMaterial({ color: white ? 0xffffff : 0x111111, roughness: 0.8, side: THREE.DoubleSide }));
       tile.position.set((col - (bcols - 1) / 2) * bcw, (brows - 1) / 2 * bch - r * bch, 0); banner.add(tile);
     }
-    banner.position.set(c.x, 11, c.z); banner.rotation.y = h + Math.PI / 2; scene.add(banner);
+    banner.position.set(c.x, 11, c.z); banner.rotation.y = h + Math.PI / 2; this.staticProps.push(banner);
     const spr = this.textSprite('🏁 FINISH 🏁'); spr.position.set(c.x, 13.6, c.z); scene.add(spr);
   }
 

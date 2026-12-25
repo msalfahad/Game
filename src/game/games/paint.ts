@@ -24,6 +24,13 @@ export class PaintGame implements GameModule {
 
   private ctx!: MatchContext;
   private tiles: PTile[] = [];
+  private paintMats: THREE.MeshStandardMaterial[] = [];
+  private spareMats: THREE.MeshStandardMaterial[] = [];
+
+  /** A material no tile wears any more is not found by the scene sweep. */
+  dispose() {
+    for (const m of [...this.paintMats, ...this.spareMats]) m?.dispose();
+  }
   private timeLeft = 60;
   private finished = false;
 
@@ -36,14 +43,18 @@ export class PaintGame implements GameModule {
     const half = ctx.halfSize;
     const step = (half * 2) / PN;
     ctx.world.floorMesh.visible = false;
+    // One geometry and six materials for the whole board (two blank shades and
+    // one per painter) instead of a geometry and a material per tile: tiles of
+    // one colour are drawn back to back without re-sending any uniform.
+    const geo = tileGeo(step * 0.94, 0.6, step * 0.94);
+    const blank = [0x2a3152, 0x333a5c].map((color) => new THREE.MeshStandardMaterial({ color, roughness: 0.7, vertexColors: true }));
+    this.paintMats = [];
+    this.spareMats = blank;
     for (let gy = 0; gy < PN; gy++) {
       for (let gx = 0; gx < PN; gx++) {
         // Bevelled glass tile (same footprint and height as the old box); the
         // vertex shading multiplies whatever colour a player paints it.
-        const m = new THREE.Mesh(
-          tileGeo(step * 0.94, 0.6, step * 0.94),
-          new THREE.MeshStandardMaterial({ color: (gx + gy) % 2 ? 0x333a5c : 0x2a3152, roughness: 0.7, vertexColors: true }),
-        );
+        const m = new THREE.Mesh(geo, blank[(gx + gy) % 2]);
         m.position.set(-half + step * (gx + 0.5), 0.3, -half + step * (gy + 0.5));
         m.receiveShadow = true;
         ctx.scene.add(m);
@@ -64,10 +75,14 @@ export class PaintGame implements GameModule {
   private claim(idx: number, pi: number): boolean {
     if (idx < 0 || this.tiles[idx].owner === pi) return false;
     this.tiles[idx].owner = pi;
-    const mat = this.tiles[idx].m.material as THREE.MeshStandardMaterial;
-    mat.color.setStyle(this.ctx.players[pi].hero.col);
-    mat.emissive.setStyle(this.ctx.players[pi].hero.col);
-    mat.emissiveIntensity = 0.25;
+    // One shared material per painter (made the first time they claim a tile).
+    let mat = this.paintMats[pi];
+    if (!mat) {
+      mat = this.paintMats[pi] = new THREE.MeshStandardMaterial({ roughness: 0.7, vertexColors: true, emissiveIntensity: 0.25 });
+      mat.color.setStyle(this.ctx.players[pi].hero.col);
+      mat.emissive.setStyle(this.ctx.players[pi].hero.col);
+    }
+    this.tiles[idx].m.material = mat;
     return true;
   }
 

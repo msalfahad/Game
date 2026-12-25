@@ -530,7 +530,7 @@ export class BoatGame implements GameModule {
       const tile = new THREE.Mesh(new THREE.BoxGeometry(cw, 0.1, cw),
         new THREE.MeshStandardMaterial({ color: white ? 0xffffff : 0x111111, roughness: 0.7 }));
       tile.position.set(c.x + px * off + Math.sin(h) * along, 0.36, c.z + pz * off + Math.cos(h) * along);
-      tile.rotation.y = h; scene.add(tile);
+      tile.rotation.y = h; this.staticProps.push(tile);
     }
 
     // Stone castle straddling the river behind the line — the big landmark.
@@ -548,7 +548,7 @@ export class BoatGame implements GameModule {
       }
       const cone = new THREE.Mesh(new THREE.ConeGeometry(rad * 1.3, hgt * 0.5, 10), roof);
       cone.position.y = hgt + hgt * 0.25; g.add(cone);
-      g.position.set(tx, 0, tz); scene.add(g);
+      g.position.set(tx, 0, tz); this.staticProps.push(g);
     };
     // Two flanking gate towers + two taller keep towers behind, plus a wall with
     // a gate arch the boats pass under (the checkered banner hangs on it).
@@ -581,7 +581,7 @@ export class BoatGame implements GameModule {
         new THREE.MeshStandardMaterial({ color: white ? 0xffffff : 0x111111, roughness: 0.8, side: THREE.DoubleSide }));
       tile.position.set((col - (bcols - 1) / 2) * bcw, (brows - 1) / 2 * bch - r * bch, 0); banner.add(tile);
     }
-    banner.position.set(c.x, 14, c.z); banner.rotation.y = h + Math.PI / 2; scene.add(banner);
+    banner.position.set(c.x, 14, c.z); banner.rotation.y = h + Math.PI / 2; this.staticProps.push(banner);
     const spr = this.textSprite('🏁 FINISH 🏁');
     spr.position.set(c.x, 17, c.z); scene.add(spr);
   }
