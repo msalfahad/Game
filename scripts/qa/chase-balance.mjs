@@ -1,14 +1,14 @@
 // The Great Escape balance probe: a scripted player as guard (runs at the
 // nearest runner) or as runner (runs away from the guard), whichever role the
 // seed gives. Prints who won, how long it took and how many were caught.
-//   QA_BASE=… node scripts/qa/chase-balance.mjs [matches=12] [firstSeed=1]
+//   QA_BASE=… node scripts/qa/chase-balance.mjs [matches=12] [firstSeed=1] [maze=1]
 import { launch, newPage, gotoTitle, startGame, turbo } from './lib.mjs';
-const N = Number(process.argv[2] ?? 12), S0 = Number(process.argv[3] ?? 1);
+const N = Number(process.argv[2] ?? 12), S0 = Number(process.argv[3] ?? 1), MAZE = Number(process.argv[4] ?? 1);
 const browser = await launch();
 const rows = [];
 for (let m = 0; m < N; m++) {
   const { ctx, page } = await newPage(browser, { seed: S0 + m });
-  await gotoTitle(page, '?debug=1'); await startGame(page, 'dune-3');
+  await gotoTitle(page, `?debug=1&maze=${MAZE}`); await startGame(page, 'dune-3');
   await turbo(page, 4200);
   let last = null;
   for (let t = 0; t < 70000; t += 150) {

@@ -104,3 +104,29 @@ are so not clear". On the leader branch (not live):
 - Open: the script's runner (runs straight away from the guard) never escapes,
   before or after. A bot guard may be too strong against a human runner; needs
   a smarter runner script, or the owner's own impression, to judge.
+
+## The Great Escape: old stone fort (owner's pick)
+
+The owner rejected the teal walls ("no green") and then the brick look, and
+picked the **fort** layout out of three shown. What is in `chase.ts` now:
+
+- Walls are a dark core packed with rough, uneven stones in weathered sand and
+  grey tones (one instanced mesh), like an old heritage rubble wall.
+- One big boulder is wedged into each inside corner, flush with both walls. The
+  four small loose rocks left a pocket behind them where a hero could hide or
+  get stuck. Pushing into every corner from three angles and pulling back: free
+  every time.
+- Layouts are data (`MAZES`): walls, rocks, bot waypoints, spawn distance. Bot
+  links come from line of sight, so a new layout needs no hand-written graph.
+  `?maze=2` (pinwheel) and `?maze=3` (four rocks) still exist for a look; the
+  game uses the fort.
+- Wall sliding for the player: with the thumb at 45 degrees into a wall the hero
+  keeps 91 % of full pace (was about 71 %).
+- Runner bots route around the guard. Bot guard eased (`GUARD_BOT` 0.93 to 0.87).
+- Scenery (dunes, cacti, rocks) can no longer lie on the yard.
+
+Checks on this build: frame budget and HUD pass for dune-3, gpu-leak 19/19,
+sweep dune-3 1/1, flow-input 122/122 (run on the build before the stone look;
+movement code unchanged since). Balance, 10 scripted matches: the bot guard
+still catches all three in 8 of 9 (about 30 s of 60). Still lopsided towards
+the guard, as it was before this work. Not on the live branch.

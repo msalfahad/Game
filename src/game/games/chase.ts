@@ -24,11 +24,67 @@ interface Box { x: number; z: number; kind: 'shoes' | 'freeze' | 'sling'; group:
 interface Bolt { x: number; z: number; vx: number; vz: number; group: THREE.Group; life: number; target: Player; }
 interface NavNode { x: number; z: number; }
 
+// Yard layouts. The yard is 60 x 60 and a hero is 6 wide; every lane and
+// doorway is at least 10 wide, so a thumb never has to thread a needle.
+//   walls / rocks  [x, z, half width, half depth] — solid
+//   nodes          [x, z, 1 = a spot runners may wait on] — the bots'
+//                  waypoints; the links between them come from line of sight
+//   room           half size of the tinted middle room (0 = none)
+//   spawn          how far out the runners start, on the diagonals
+interface Maze { name: string; walls: number[][]; rocks: number[][]; nodes: number[][]; room: number; spawn: number; }
+/** The same points turned through the four quarter turns. */
+const rot4 = (pts: number[][]): number[][] => {
+  const out: number[][] = [];
+  for (let k = 0; k < 4; k++) for (const q of pts) {
+    let [x, z, hw, hd] = q;
+    for (let i = 0; i < k; i++) { [x, z] = [-z, x]; [hw, hd] = [hd, hw]; }
+    out.push(q.length > 3 ? [x, z, hw, hd] : [x, z, q[2] ?? 0]);
+  }
+  return out;
+};
+const MAZES: Maze[] = [
+  { // The fort: a walled middle room with a door in each side, a loop around it.
+    name: 'fort',
+    walls: [
+      [-10.25, -15, 4.75, 1.5], [10.25, -15, 4.75, 1.5], [-10.25, 15, 4.75, 1.5], [10.25, 15, 4.75, 1.5],
+      [-15, -10.25, 1.5, 4.75], [-15, 10.25, 1.5, 4.75], [15, -10.25, 1.5, 4.75], [15, 10.25, 1.5, 4.75],
+    ],
+    // One big boulder wedged into each inside corner, flush with both walls:
+    // the small loose rocks left a pocket behind them, too narrow to run
+    // through, where a hero could hide or get stuck.
+    rocks: rot4([[10.4, -10.4, 3.1, 3.1]]),
+    nodes: [[0, 0, 0], ...rot4([[0, -15, 0], [0, -22.5, 1], [22.5, -22.5, 1]])],
+    room: 15, spawn: 20.4,
+  },
+  { // The pinwheel: four long walls spin off a middle room; each door faces a different bay.
+    name: 'pinwheel',
+    walls: rot4([[11.5, -9, 8.5, 1.3]]),
+    rocks: rot4([[17, -20, 1.8, 1.8]]),
+    nodes: [[0, 0, 0], ...rot4([[-2.3, -9, 0], [-3, -17, 1], [5, -24.5, 1], [-9, -25.5, 0], [24.5, -24.5, 1]])],
+    room: 9, spawn: 24,
+  },
+  { // Four blocks: a crossroads between four big rocks, a ring road around them. No dead ends.
+    name: 'blocks',
+    walls: rot4([[12.5, -12.5, 6, 6]]),
+    rocks: [],
+    nodes: [[0, 0, 0], ...rot4([[0, -12.5, 0], [0, -24.5, 1], [24.5, -24.5, 1]])],
+    room: 0, spawn: 24.5,
+  },
+];
+/** Which yard to build. `?maze=1|2|3` picks one for a look; otherwise the first. */
+function pickMaze(): Maze {
+  let n = 1;
+  try { n = Number(new URLSearchParams(location.search).get('maze') ?? 1); } catch { /* no page address (tests) */ }
+  return MAZES[n - 1] ?? MAZES[0];
+}
+
 // Everybody's pace, guard and runners alike (their ratios are unchanged). At
 // 1.0 the yard took four seconds to cross and the chase read as slow motion.
 // The yard is paved stone, not loose sand: full grip and no sand wobble.
 const PACE = 1.3;
 const YARD: SurfaceKind = 'metal';
+// Along a wall the sideways part of the push counts this much (never more than the whole push).
+const WALL_SLIDE = 1.35;
 const GUARD_SPEED = 1.3; // guard's flat speed advantage — reels runners in
 // The guard sprints to close a big gap (more than 20 / 12 units to the nearest
 // runner), then eases off for the tag.
@@ -42,7 +98,7 @@ const GUARD_YOU = 0.67;
 // A bot guard's share of guard speed. At the faster PACE its lead over the
 // runners (in units per second) grew with everything else while the head
 // starts stayed the same length, and it caught all three 5 s sooner.
-const GUARD_BOT = 0.93;
+const GUARD_BOT = 0.87;
 // Head start after GO, and the pause after each tag, before the guard can tag (s).
 const START_GRACE = 3.5;
 const TAG_GRACE = 2.5;
@@ -50,6 +106,7 @@ const RUNNER_PACE = 0.6;
 const RUNNER_PACE_CAP = 0.4;
 const SHOES_SPEED = 1.62; // escaper speed while shod (still beats the guard)
 const CATCH_R = HITBOX_RADIUS * 2 + 3.2; // stick reach
+const GUARD_BERTH = 18; // a runner's route keeps this far from the guard where it can
 const HIDE_SAFE = 20; // a bot runner stays on its hideout while the guard is farther than this
 
 // --- pickup item models: each looks like the power it grants ----------------
@@ -107,6 +164,8 @@ export class ChaseGame implements GameModule {
   private startGrace = START_GRACE;
   private nav: NavNode[] = [];
   private navEdges: number[][] = [];
+  private maze: Maze = MAZES[0];
+  private hideNodes: number[] = []; // nav nodes runners may run to and wait on
   private fleeGoalIdx: number[] = []; // per-escaper hideout nav node they're running to
   private hiding: boolean[] = []; // per-escaper: standing on their hideout, guard far away
 
@@ -129,6 +188,7 @@ export class ChaseGame implements GameModule {
 
     setupRoster(ctx, '', 0.7);
     this.guardIdx = Math.floor(Math.random() * ctx.players.length);
+    this.maze = pickMaze();
     this.buildCrates();
     this.buildNav();
 
@@ -136,7 +196,8 @@ export class ChaseGame implements GameModule {
     // corners, so the guard has to break out through a gap to chase.
     const H = ctx.halfSize;
     // Open corridor corners (no rocks there now) so escapers never spawn stuck.
-    const corners = [[H * 0.68, H * 0.68], [-H * 0.68, H * 0.68], [-H * 0.68, -H * 0.68], [H * 0.68, -H * 0.68]];
+    const sp = Math.min(this.maze.spawn, H - 4);
+    const corners = [[sp, sp], [-sp, sp], [-sp, -sp], [sp, -sp]];
     let ci = 0;
     ctx.players.forEach((p, i) => {
       p.invulnT = 0;
@@ -158,47 +219,50 @@ export class ChaseGame implements GameModule {
   private aliveEscapers(): Player[] { return this.escapers().filter((p) => !p.dead); }
 
   // --- build -----------------------------------------------------------------
-  // A simple, readable layout instead of random crates: an inner sandstone wall
-  // makes a square with an ENTRANCE in the middle of each side. You can run the
-  // outer loop, cut through any of the 4 gaps, or roam the middle room. A couple
-  // of boulders add cover. Everything here is a solid barrier you can't cross.
-  private inner = 0;
+  // The yard: walls and rocks from the chosen layout (MAZES). Everything here
+  // is a solid barrier you can't cross.
   private buildCrates() {
-    const H = this.ctx.halfSize;
-    const inner = H * 0.5;
-    this.inner = inner;
-    const gap = 5.5; // half-width of each entrance
-    const thick = 1.5; // wall half-thickness
-    const height = 4.4;
-    // Walls in glazed teal, top included (the camera looks straight down on them): they used to be the same sandstone
-    // orange as the floor, the rocks and the desert, and nobody could tell a
-    // wall from the ground.
-    const wallMat = new THREE.MeshStandardMaterial({ color: 0x14656b, roughness: 0.85, flatShading: true, emissive: 0x041c1e });
-    const capMat = new THREE.MeshStandardMaterial({ color: 0x23a3a6, roughness: 0.8, flatShading: true, emissive: 0x06292b });
-    const wall = (cx: number, cz: number, hw: number, hd: number) => {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(hw * 2, height, hd * 2), wallMat);
-      m.position.set(cx, height / 2, cz); m.castShadow = true; m.receiveShadow = true;
-      this.ctx.scene.add(m);
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(hw * 2 + 0.6, 0.7, hd * 2 + 0.6), capMat);
-      cap.position.set(cx, height + 0.05, cz); this.ctx.scene.add(cap);
+    const maze = this.maze;
+    // OLD STONE WALLS: every wall is a dark core (the exact shape you bump
+    // into) packed with rough, uneven stones in weathered sand and grey tones,
+    // like the rubble walls of an old desert fort. Not bricks, not one flat
+    // colour: the walls were orange like the floor, then teal, then brick-red.
+    const coreMat = new THREE.MeshStandardMaterial({ color: 0x3d332b, roughness: 1, flatShading: true });
+    const stoneGeo = new THREE.IcosahedronGeometry(1, 0); // 20 triangles a stone
+    const stoneMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true });
+    const tones = [0x9c8a70, 0x877661, 0xab9878, 0x75675a, 0xb7a383, 0x8f7c64, 0x6b5f54];
+    let seed = 23; // own little generator: the same stones every match
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const stones: { x: number; y: number; z: number; r: number; h: number; tone: number; a: number; b: number }[] = [];
+    const WALL_H = 3.4, STEP = 1.55;
+    for (const [cx, cz, hw, hd] of maze.walls) {
+      const core = new THREE.Mesh(new THREE.BoxGeometry(hw * 2, WALL_H, hd * 2), coreMat);
+      core.position.set(cx, WALL_H / 2, cz); core.castShadow = true; core.receiveShadow = true;
+      this.ctx.scene.add(core);
+      // A cap of stones over the whole top, jittered so no two courses line
+      // up, and a second, lower course bulging out of the sides.
+      const nx = Math.max(2, Math.round(hw * 2 / STEP)), nz = Math.max(2, Math.round(hd * 2 / STEP));
+      for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+        const x = cx - hw + (i + 0.5) * (hw * 2 / nx) + (rnd() - 0.5) * 0.5;
+        const z = cz - hd + (j + 0.5) * (hd * 2 / nz) + (rnd() - 0.5) * 0.5;
+        const r = 0.95 + rnd() * 0.4;
+        stones.push({ x, z, y: WALL_H - 0.15 + rnd() * 0.35, r, h: 0.6 + rnd() * 0.25, tone: tones[Math.floor(rnd() * tones.length)], a: rnd() * 6, b: rnd() * 6 });
+        const edge = i === 0 || j === 0 || i === nx - 1 || j === nz - 1;
+        if (edge) stones.push({ x: x + (x - cx) * 0.03, z: z + (z - cz) * 0.03, y: 1.2 + rnd() * 0.5, r: r * 1.02, h: 0.9, tone: tones[Math.floor(rnd() * tones.length)], a: rnd() * 6, b: rnd() * 6 });
+      }
       this.crates.push({ x: cx, z: cz, hw, hd });
-    };
-    const seg = (inner - gap) / 2; // half-length of each wall segment
-    for (const sz of [-inner, inner]) { // north + south walls (gap centred)
-      wall(-(gap + seg), sz, seg, thick);
-      wall(gap + seg, sz, seg, thick);
     }
-    for (const sx of [-inner, inner]) { // east + west walls
-      wall(sx, -(gap + seg), thick, seg);
-      wall(sx, gap + seg, thick, seg);
-    }
-    // Small boulders for LIGHT cover, all in the OPEN middle room (diagonals,
-    // clear of the centre and the four entrance lanes). The corridors and
-    // corners stay clear so nobody gets trapped.
-    const rocks: [number, number, number][] = [
-      [8, 8, 1.9], [-8, -8, 1.9], [9, -7, 1.8], [-7, 9, 1.8],
-    ];
-    for (const [x, z, s] of rocks) { this.ctx.scene.add(this.makeRock(x, z, s)); this.crates.push({ x, z, hw: s, hd: s }); }
+    const inst = new THREE.InstancedMesh(stoneGeo, stoneMat, stones.length);
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), col = new THREE.Color();
+    stones.forEach((st, i) => {
+      q.setFromEuler(e.set(st.a, st.b, st.a * 0.7));
+      m4.compose(new THREE.Vector3(st.x, st.y, st.z), q, new THREE.Vector3(st.r, st.r * st.h, st.r));
+      inst.setMatrixAt(i, m4);
+      inst.setColorAt(i, col.setHex(st.tone));
+    });
+    inst.receiveShadow = true; // the dark core under the stones casts the wall's shadow
+    this.ctx.scene.add(inst);
+    for (const [x, z, s] of maze.rocks) { this.ctx.scene.add(this.makeRock(x, z, s)); this.crates.push({ x, z, hw: s, hd: s }); }
     this.buildYardFloor();
     this.buildDesert();
   }
@@ -215,16 +279,18 @@ export class ChaseGame implements GameModule {
       g.fillRect(i * px, j * px, px + 1, px + 1);
     }
     // The middle room (inside the four walls) is tinted, so the layout reads at a glance.
-    const a = ((1 - this.inner / H) / 2) * S;
-    g.fillStyle = 'rgba(70, 120, 190, .2)';
-    g.fillRect(a, a, S - 2 * a, S - 2 * a);
+    if (this.maze.room > 0) {
+      const a = ((1 - this.maze.room / H) / 2) * S;
+      g.fillStyle = 'rgba(196, 112, 62, .2)';
+      g.fillRect(a, a, S - 2 * a, S - 2 * a);
+    }
     g.strokeStyle = 'rgba(90, 80, 70, .28)';
     g.lineWidth = 3;
     for (let i = 1; i < N; i++) {
       g.beginPath(); g.moveTo(i * px, 0); g.lineTo(i * px, S); g.stroke();
       g.beginPath(); g.moveTo(0, i * px); g.lineTo(S, i * px); g.stroke();
     }
-    g.strokeStyle = '#17696D';
+    g.strokeStyle = '#8A4A2C';
     g.lineWidth = 18;
     g.strokeRect(9, 9, S - 18, S - 18);
     const tex = new THREE.CanvasTexture(c);
@@ -242,7 +308,7 @@ export class ChaseGame implements GameModule {
     const g = new THREE.Group();
     const rock = new THREE.Mesh(
       new THREE.DodecahedronGeometry(s * 1.15, 0),
-      new THREE.MeshStandardMaterial({ color: 0x6d4a3a, roughness: 1, flatShading: true, emissive: 0x160c08 }),
+      new THREE.MeshStandardMaterial({ color: 0x8a7862, roughness: 1, flatShading: true, emissive: 0x0d0a08 }),
     );
     rock.position.y = s * 0.7;
     rock.scale.y = 0.9;
@@ -294,6 +360,14 @@ export class ChaseGame implements GameModule {
       butte(Math.cos(a) * H * 1.65, Math.sin(a) * H * 1.65, 7 + Math.random() * 5, 10 + Math.random() * 8);
     }
 
+    // Nothing of the scenery may lie on the yard itself: dunes used to spill
+    // over its corners and bury the paving (and a hero standing there). A
+    // piece that would reach the square is slid outwards along its bearing.
+    const outside = (x: number, z: number, rad: number): [number, number] => {
+      const cheb = Math.max(Math.abs(x), Math.abs(z)), need = H + 2 + rad;
+      return cheb >= need ? [x, z] : [x * need / cheb, z * need / cheb];
+    };
+
     // Saguaro cacti (trunk + upswept arms) — a whole crowd around the yard.
     const saguaro = (x: number, z: number, sc: number) => {
       const g = new THREE.Group();
@@ -312,22 +386,28 @@ export class ChaseGame implements GameModule {
     for (let i = 0; i < 16; i++) {
       const a = (i / 16) * Math.PI * 2 + 0.1;
       const r = H * (1.14 + Math.random() * 0.55);
-      saguaro(Math.cos(a) * r, Math.sin(a) * r, 0.7 + Math.random() * 0.6);
+      const sc = 0.7 + Math.random() * 0.6;
+      const [cx, cz] = outside(Math.cos(a) * r, Math.sin(a) * r, 3.4 * sc);
+      saguaro(cx, cz, sc);
     }
 
     // Low dunes + scattered rocks over the sand.
     for (let i = 0; i < 14; i++) {
       const a = Math.random() * Math.PI * 2, r = H * (1.25 + Math.random() * 1.1);
-      const dune = new THREE.Mesh(new THREE.SphereGeometry(9 + Math.random() * 10, 12, 6), duneMat);
+      const rad = 9 + Math.random() * 10;
+      const dune = new THREE.Mesh(new THREE.SphereGeometry(rad, 12, 6), duneMat);
       dune.scale.set(1, 0.14, 1);
-      dune.position.set(Math.cos(a) * r, -0.5, Math.sin(a) * r);
+      const [dx, dz] = outside(Math.cos(a) * r, Math.sin(a) * r, rad);
+      dune.position.set(dx, -0.5, dz);
       scene.add(dune);
     }
     const rockMat = new THREE.MeshStandardMaterial({ color: 0xa8794c, roughness: 1, flatShading: true });
     for (let i = 0; i < 14; i++) {
       const a = Math.random() * Math.PI * 2, r = H * (1.1 + Math.random() * 0.9);
-      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(1.2 + Math.random() * 2, 0), rockMat);
-      rock.position.set(Math.cos(a) * r, 0.4, Math.sin(a) * r);
+      const rad = 1.2 + Math.random() * 2;
+      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(rad, 0), rockMat);
+      const [rx, rz] = outside(Math.cos(a) * r, Math.sin(a) * r, rad);
+      rock.position.set(rx, 0.4, rz);
       scene.add(rock);
     }
   }
@@ -410,7 +490,42 @@ export class ChaseGame implements GameModule {
 
   private moveLocal(p: Player, dt: number) {
     if (p.freezeT > 0) return;
+    // SLIDE ALONG WALLS. A thumb is never square to a wall: pushing half into
+    // one used to throw away the half that pointed at it, so running along a
+    // wall felt like wading (71 % pace at 45 degrees). The part of the push
+    // that points into the wall is turned along it instead. Pushing almost
+    // straight at a wall still stops you.
+    const inp = this.ctx.input, ax = inp.ax, ay = inp.ay, m = Math.hypot(ax, ay);
+    const n = m > 0.2 ? this.wallNormal(p) : null;
+    const into = n ? ax * n.x + ay * n.z : 0;
+    if (n && into < 0) {
+      const tx = ax - into * n.x, tz = ay - into * n.z, tm = Math.hypot(tx, tz);
+      if (tm > m * 0.25) {
+        const k = Math.min(m, tm * WALL_SLIDE) / tm;
+        inp.ax = tx * k; inp.ay = tz * k;
+      }
+    }
     localMove(this.ctx, dt, { noClamp: true, speedMul: this.speedMul(p), surfaceOverride: YARD });
+    inp.ax = ax; inp.ay = ay;
+  }
+
+  /** Unit vector pointing away from the wall, rock or yard edge the hero is touching, if any. */
+  private wallNormal(p: Player): { x: number; z: number } | null {
+    const reach = HITBOX_RADIUS + 0.3;
+    let best: { x: number; z: number } | null = null, bd = reach;
+    for (const c of this.crates) {
+      const qx = c.x + Math.max(-c.hw, Math.min(c.hw, p.x - c.x));
+      const qz = c.z + Math.max(-c.hd, Math.min(c.hd, p.z - c.z));
+      const ox = p.x - qx, oz = p.z - qz, d = Math.hypot(ox, oz);
+      if (d > 0.001 && d < bd) { bd = d; best = { x: ox / d, z: oz / d }; }
+    }
+    if (best) return best;
+    const H = this.ctx.halfSize - HITBOX_RADIUS - 0.3;
+    if (p.x < -H) return { x: 1, z: 0 };
+    if (p.x > H) return { x: -1, z: 0 };
+    if (p.z < -H) return { x: 0, z: 1 };
+    if (p.z > H) return { x: 0, z: -1 };
+    return null;
   }
 
   // --- guard bot: hunts the nearest escaper through the maze ------------------
@@ -473,7 +588,7 @@ export class ChaseGame implements GameModule {
         const g = this.pickHideout(p, guard);
         tx = this.nav[g].x; tz = this.nav[g].z;
       }
-      const [nx, nz] = this.navTo(p, tx, tz);
+      const [nx, nz] = this.navTo(p, tx, tz, guard);
       p.tx = nx; p.tz = nz;
       // HIDING: standing on a hideout with the guard far away. Runners used to
       // leave a hideout the moment they reached it, so against a guard who
@@ -507,7 +622,7 @@ export class ChaseGame implements GameModule {
    *  until they nearly reach it or the guard gets close to it, so they don't
    *  dither at junctions. */
   private pickHideout(p: Player, guard: Player): number {
-    const cand = [5, 6, 7, 8, 9, 10, 11, 12];
+    const cand = this.hideNodes;
     const cur = this.fleeGoalIdx[p.index];
     if (cur != null && cur >= 0) {
       const w = this.nav[cur];
@@ -531,47 +646,15 @@ export class ChaseGame implements GameModule {
   }
 
   // --- waypoint navigation ----------------------------------------------------
-  // A tiny graph the bots steer along so they route through the entrance gaps
-  // instead of grinding on the inner walls. Nodes: middle, the 4 gaps, and the
-  // 4 corridor corners; edges connect neighbours with clear line-of-sight.
+  // A tiny graph the bots steer along so they route through the doorways
+  // instead of grinding on the walls. The waypoints come from the layout.
   private buildNav() {
-    const H = this.ctx.halfSize;
-    const inner = this.inner;
-    const cr = (inner + H) / 2; // radius of the outer corridor ring
-    // Every edge below is a straight, axis-aligned line that stays clear of the
-    // inner walls: centre↔gaps run along an axis through the room; gaps↔corridor
-    // mids run straight out through the opening; corridor mids↔corners run along
-    // the outer ring. No edge cuts a wall corner, so the guard never snags.
-    this.nav = [
-      { x: 0, z: 0 },          // 0  centre
-      { x: 0, z: -inner },     // 1  N gap
-      { x: 0, z: inner },      // 2  S gap
-      { x: inner, z: 0 },      // 3  E gap
-      { x: -inner, z: 0 },     // 4  W gap
-      { x: 0, z: -cr },        // 5  N corridor mid
-      { x: 0, z: cr },         // 6  S corridor mid
-      { x: cr, z: 0 },         // 7  E corridor mid
-      { x: -cr, z: 0 },        // 8  W corridor mid
-      { x: cr, z: -cr },       // 9  NE corner
-      { x: -cr, z: -cr },      // 10 NW corner
-      { x: cr, z: cr },        // 11 SE corner
-      { x: -cr, z: cr },       // 12 SW corner
-    ];
-    this.navEdges = [
-      [1, 2, 3, 4],     // 0  centre → gaps
-      [0, 5],           // 1  N gap ↔ centre, N mid
-      [0, 6],           // 2  S gap ↔ centre, S mid
-      [0, 7],           // 3  E gap ↔ centre, E mid
-      [0, 8],           // 4  W gap ↔ centre, W mid
-      [1, 9, 10],       // 5  N mid ↔ N gap, NE, NW
-      [2, 11, 12],      // 6  S mid ↔ S gap, SE, SW
-      [3, 9, 11],       // 7  E mid ↔ E gap, NE, SE
-      [4, 10, 12],      // 8  W mid ↔ W gap, NW, SW
-      [5, 7],           // 9  NE ↔ N mid, E mid
-      [5, 8],           // 10 NW ↔ N mid, W mid
-      [6, 7],           // 11 SE ↔ S mid, E mid
-      [6, 8],           // 12 SW ↔ S mid, W mid
-    ];
+    this.nav = this.maze.nodes.map(([x, z]) => ({ x, z }));
+    this.hideNodes = this.maze.nodes.map((n, i) => (n[2] ? i : -1)).filter((i) => i >= 0);
+    // Two waypoints are linked when a hero can walk the straight line between
+    // them without touching a wall or rock.
+    this.navEdges = this.nav.map((a, i) => this.nav.map((_, j) => j)
+      .filter((j) => j !== i && this.segClear(a.x, a.z, this.nav[j].x, this.nav[j].z)));
   }
 
   /** True if a straight line from (x0,z0) to (x1,z1) clears every wall/rock. */
@@ -604,30 +687,41 @@ export class ChaseGame implements GameModule {
     return best;
   }
 
-  private bfs(a: number, b: number): number[] | null {
-    const prev = new Array(this.nav.length).fill(-1);
-    const seen = new Array(this.nav.length).fill(false);
-    const q = [a]; seen[a] = true;
-    while (q.length) {
-      const n = q.shift()!;
-      if (n === b) break;
-      for (const m of this.navEdges[n]) if (!seen[m]) { seen[m] = true; prev[m] = n; q.push(m); }
+  /** Shortest walk from waypoint a to waypoint b. With `avoid` (the guard, for
+   *  a runner) a waypoint near that hero costs extra, so runners go round the
+   *  guard instead of straight through the room it is standing in. */
+  private route(a: number, b: number, avoid?: Player): number[] | null {
+    const N = this.nav.length;
+    const dist = new Array(N).fill(Infinity), prev = new Array(N).fill(-1), done = new Array(N).fill(false);
+    dist[a] = 0;
+    for (let k = 0; k < N; k++) {
+      let n = -1;
+      for (let i = 0; i < N; i++) if (!done[i] && (n < 0 || dist[i] < dist[n])) n = i;
+      if (n < 0 || dist[n] === Infinity || n === b) break;
+      done[n] = true;
+      const w = this.nav[n];
+      for (const m of this.navEdges[n]) {
+        const v = this.nav[m];
+        let cost = Math.hypot(v.x - w.x, v.z - w.z);
+        if (avoid) cost += Math.max(0, GUARD_BERTH - Math.hypot(avoid.x - v.x, avoid.z - v.z)) * 4;
+        if (dist[n] + cost < dist[m]) { dist[m] = dist[n] + cost; prev[m] = n; }
+      }
     }
-    if (!seen[b]) return null;
-    const path: number[] = []; let cur = b;
-    while (cur !== -1) { path.unshift(cur); cur = prev[cur]; }
+    if (dist[b] === Infinity) return null;
+    const path: number[] = [];
+    for (let cur = b; cur !== -1; cur = prev[cur]) path.unshift(cur);
     return path;
   }
 
   /** Immediate steering target toward (tx,tz), routed around walls. Uses
    *  string-pulling: aim at the farthest path waypoint still in clear sight. */
-  private navTo(p: Player, tx: number, tz: number): [number, number] {
+  private navTo(p: Player, tx: number, tz: number, avoid?: Player): [number, number] {
     if (this.segClear(p.x, p.z, tx, tz)) return [tx, tz];
     const start = this.nearestVisibleNode(p.x, p.z);
     const goal = this.nearestVisibleNode(tx, tz);
     if (start < 0 || goal < 0) return [tx, tz];
     if (start === goal) return [this.nav[start].x, this.nav[start].z];
-    const path = this.bfs(start, goal);
+    const path = this.route(start, goal, avoid);
     if (!path) return [this.nav[start].x, this.nav[start].z];
     // Farthest path node still in clear sight (string-pulling for smoothness)…
     let aim = path[0];
