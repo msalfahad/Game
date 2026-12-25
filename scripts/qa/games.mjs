@@ -112,7 +112,7 @@ const heroesReady = (page) => page.evaluate(() => {
   return ps.length > 0 && ps.every((p) => p.use3d || p.dead);
 });
 const quit = async (page) => {
-  if ((await screens(page)).length === 0) await page.evaluate(() => document.getElementById('quit').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+  if ((await screens(page)).length === 0) await page.evaluate(() => { const q = document.getElementById('quit'); for (let i = 0; i < 2; i++) q.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); }); // ✕ asks first, the second tap leaves
   else await page.evaluate(() => { if (history.state?.inMatch) history.back(); });
   await page.waitForTimeout(150);
 };
@@ -158,7 +158,7 @@ if (PERF) {
     await P.page.click('#startBtn', { force: true });
     await P.page.waitForTimeout(250);
     await turbo(P.page, 9000);
-    await P.page.evaluate(() => document.getElementById('quit').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+    await P.page.evaluate(() => { const q = document.getElementById('quit'); for (let i = 0; i < 2; i++) q.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); });
     await P.page.waitForTimeout(150);
     await turbo(P.page, 300);
   } catch { /* the real run reports problems */ }
