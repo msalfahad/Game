@@ -30,6 +30,7 @@ fs.mkdirSync(outDir, { recursive: true });
 const shot = (p, name) => p.screenshot({ path: path.join(outDir, name + '.png') });
 const browser = await launch();
 
+let keepAwake = null;
 try {
   const tv = await device(browser, 'TV', 1280, 720);
   await tv.p.goto(base + '?tv=1', { waitUntil: 'load' });
@@ -70,6 +71,14 @@ try {
   check('TV enters the match', await waitVis(tv.p, 'hudHeads', 20000));
   check('phones enter the match', (await waitVis(a.p, 'hudHeads', 10000)) && (await waitVis(b.p, 'hudHeads', 10000)));
   check('the room code is still on the phones for late joiners (room kept open)', (await a.p.textContent('#partyCode')) === code);
+  // The two phones would otherwise sit untouched for the whole test, and the
+  // server's idle rule hands an idle player's seat to a bot after a while. Keep
+  // them "playing": a short key tap on each, every 3 s.
+  let wig = 0;
+  keepAwake = setInterval(() => {
+    const k = wig++ % 2 ? 'ArrowLeft' : 'ArrowRight';
+    for (const d of [a, b]) d.p.keyboard.press(k, { delay: 120 }).catch(() => {});
+  }, 3000);
   await sleep(5000);
   const heads = await tv.p.evaluate(() => [...document.querySelectorAll('#hudHeads .head')].map((h) => h.innerText.replace(/\s+/g, ' ')));
   check('TV score cards carry player names', heads.length === 4 && /SARA/.test(heads[0]) && /DAD/.test(heads[1]) && /🤖/.test(heads[2]), JSON.stringify(heads));
@@ -96,8 +105,7 @@ try {
   const rejoin = await tv.p.evaluate(() => window.__TV_REJOINED ?? null);
   check('TV reloaded mid-match re-attaches to the running series (not a new lobby)', back && rejoin?.live === true, `match back on screen ${took} ms after the reload began`);
   const heads2 = await tv.p.evaluate(() => [...document.querySelectorAll('#hudHeads .head')].map((h) => h.innerText.replace(/\s+/g, ' ')));
-  // (the two test phones never move, so by now the server's idle rule may have handed Dad's seat to a bot)
-  check('same room on the re-attached TV: four seats, Sara first', heads2.length === 4 && /SARA/.test(heads2[0] ?? '') && (/DAD/.test(heads2[1] ?? '') || /🤖/.test(heads2[1] ?? '')), JSON.stringify(heads2));
+  check('same players on the re-attached TV', heads2.length === 4 && /SARA/.test(heads2[0] ?? '') && /DAD/.test(heads2[1] ?? ''), JSON.stringify(heads2));
   const tt = await tv.p.evaluate(() => window.__TV_TIMES);
   log(`info: reloaded TV page, ms after its navigation started: page script running ${tt.boot}, signed in ${tt.ready}, match:start received ${tt.start} (the rest is building the 3D scene in this software-rendered browser)`);
   check('the server puts the reloaded TV back into the match within 1.5 s of its sign-in', tt.start - tt.ready < 1500, `${tt.start - tt.ready} ms`);
@@ -156,6 +164,7 @@ try {
 } catch (e) {
   check('run completed', false, String(e?.stack ?? e).slice(0, 600));
 } finally {
+  clearInterval(keepAwake);
   await browser.close();
 }
 finish();
