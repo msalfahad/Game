@@ -1303,3 +1303,55 @@ html[dir=rtl] :is(.tvScoreWins, .tvOverWins, .tvPodStep em, .tvSerCount) { direc
   #scrTvOver .tvOverList { width: 92vw; } #scrTvOver .tvOverTitle { font-size: 7vw; }
 }
 /* --- PARTY (round 4) on the TV — END */
+
+/* === WINNER DANCES + LOCKER (round 5) — START ======================================
+   Hero screen: the DANCE button stands beside the name and the bars of the hero card. */
+#selInfo { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: calc(10px * var(--ui)); box-sizing: border-box; }
+#selInfo .selName, #selInfo .stats { grid-column: 1; }
+#selInfo .selUlt { grid-column: 1 / -1; }
+#danceBtn { grid-column: 2; grid-row: 1 / 3; }
+.screen.tighter #danceBtn { grid-row: 1 / 4; } /* no bars on a very small screen: beside the name and the power */
+.screen.tighter #selInfo .selUlt { grid-column: 1; }
+.screen button#danceBtn { flex: none; width: calc(56px * var(--ui)); min-width: 48px; height: 44px; padding: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; border-radius: 13px; box-shadow: inset 0 2px 0 rgba(255, 255, 255, .55), 0 3px 0 var(--bsh); }
+#danceBtn i { font-style: normal; font-size: 20px; line-height: 1; }
+#danceBtn span { font: 10px/1 'Bungee', system-ui, sans-serif; letter-spacing: .3px; }
+html[lang=ar] #danceBtn span { font: 900 12px/1 'Nunito', sans-serif; font-synthesis: none; }
+/* The picker: the hero dances on the left / on top, the list of dances next to it. */
+#danceSheet { position: fixed; inset: 0; z-index: 6; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  padding: calc(var(--sat, 0px) + 12px) calc(var(--sar, 0px) + 14px) calc(var(--sab, 0px) + 12px) calc(var(--sal, 0px) + 14px);
+  background: radial-gradient(120% 70% at 50% 0%, #2C3676 0%, #171D45 42%, #0D1026 82%); }
+#danceSheet.hidden { display: none; }
+#danceSheet h3 { margin: 0; flex: none; text-align: center; font: calc(20px * var(--ui, 1))/1.1 'Bungee', system-ui, sans-serif; color: var(--gold); text-shadow: 0 3px 0 rgba(0, 0, 0, .4); }
+.dsStage { position: relative; flex: 1 1 0; min-height: 96px; max-height: 440px; width: min(100%, 420px); border-radius: 18px; background: radial-gradient(60% 46% at 50% 92%, rgba(255, 210, 63, .3), rgba(255, 210, 63, 0) 70%), linear-gradient(180deg, rgba(39, 46, 85, .7), rgba(20, 24, 55, .7)); border: 2px solid rgba(255, 255, 255, .08); }
+/* The hero is drawn into this box and a dancer a good way past it: it stays inside the stage. */
+.dsStage i { position: absolute; left: 30%; right: 30%; top: 27%; bottom: 5%; }
+.dsSide { flex: none; width: min(100%, 420px); display: flex; flex-direction: column; align-items: center; gap: 8px; }
+#dsList { width: 100%; display: flex; flex-direction: column; gap: 7px; }
+.screen button.dsRow { width: 100%; min-height: 46px; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; padding: 5px 14px; border-radius: 13px; text-align: start; color: #F4F7FF; background: linear-gradient(180deg, #3A4488, #232A63); border: 2px solid rgba(255, 255, 255, .1); --bsh: #121638; box-shadow: 0 4px 0 var(--bsh); }
+.dsRow b { font: 15px/1.15 'Bungee', system-ui, sans-serif; }
+.dsRow small { font: 800 12px/1.2 'Nunito', sans-serif; color: #cfe0ff; }
+.screen button.dsRow.show { border-color: #fff; }
+.screen button.dsRow.on { border-color: var(--gold); background: linear-gradient(180deg, #5A4A1E, #3A3016); }
+.dsRow.on small { color: var(--gold); }
+.dsRow.locked b { opacity: .6; }
+@media (orientation: landscape) and (max-height: 560px) {
+  #danceSheet { display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 460px); grid-template-rows: auto minmax(0, 1fr); justify-content: center; align-items: stretch; gap: 6px 14px; }
+  #danceSheet h3 { grid-column: 1 / -1; font-size: 16px; }
+  .dsStage { width: auto; min-height: 0; }
+  .dsSide { width: auto; min-height: 0; justify-content: center; gap: 6px; }
+  #dsList { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .screen button.dsRow { min-height: 44px; padding: 3px 10px; }
+  .dsRow b { font-size: 13px; } .dsRow small { font-size: 11px; }
+  #dsDone { min-height: 44px; padding-top: 6px; padding-bottom: 6px; }
+}
+html[lang=ar] :is(#danceSheet h3, .dsRow b, #unlockToast b) { font-weight: 900; font-synthesis: none; }
+
+/* "NEW DANCE UNLOCKED": slides in over the results, leaves by itself. */
+#unlockToast { position: fixed; z-index: 45; left: 50%; top: calc(var(--sat, 0px) + 10px); transform: translate(-50%, -160%); opacity: 0; pointer-events: none;
+  width: max-content; max-width: min(92vw, 380px); display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 9px 18px 10px; border-radius: 16px; color: #0D1026;
+  background: linear-gradient(180deg, #FFF3B0, var(--gold) 60%, #FFB81F); border: 3px solid #fff; box-shadow: 0 6px 0 #C99400, 0 14px 26px rgba(0, 0, 0, .5); transition: transform .35s cubic-bezier(.2, 1.4, .4, 1), opacity .2s; }
+#unlockToast.on { transform: translate(-50%, 0); opacity: 1; pointer-events: auto; }
+#unlockToast b { font: 15px/1.2 'Bungee', system-ui, sans-serif; }
+#unlockToast span { font: 20px/1.15 'Bungee', system-ui, sans-serif; color: #6B1D8A; }
+#unlockToast small { font: 800 12px/1.25 'Nunito', sans-serif; }
+/* === WINNER DANCES + LOCKER (round 5) — END */

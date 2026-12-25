@@ -1,10 +1,12 @@
 import { HEROES, type Hero } from '../data/characters';
 import { SFX } from '../core/audio';
 import { portraitImg, attachPortraitFallback, faceIcon, attachFaces } from './portrait';
-import { initCharSelect3d, startCharSelect3d, stopCharSelect3d, setCharSelectSelected, startPodium3d } from './charselect3d';
+import { initCharSelect3d, startCharSelect3d, stopCharSelect3d, setCharSelectSelected, startPodium3d, previewDance } from './charselect3d';
 import { logoHtml, titleBackdropHtml, titleCastHtml, mountTitleParallax, confetti } from './menuart';
 import { FAMILIES, familyGames, gameById, type GameDef } from '../data/maps';
 import { dailyChallenge } from '../data/daily';
+import { dancesFor, equippedDance, equipDance, owns, earnText, recordResult, type Cosmetic } from '../data/cosmetics';
+import { isTeamGame } from '../game/victorywalk';
 import { howTo, howToCardHtml } from '../data/howto';
 import type { Player } from '../game/player';
 import { TUNING, saveTuning, resetTuning } from '../core/tuning';
@@ -87,6 +89,7 @@ function hideAll() {
 export function show(id: string) {
   hideAll();
   document.getElementById(id)?.classList.remove('hidden');
+  document.getElementById('danceSheet')?.classList.add('hidden');
   // Only run the live hero animations while the select screen is on view.
   if (id === 'scrChar') startCharSelect3d();
   else stopCharSelect3d();
@@ -188,6 +191,14 @@ export function buildScreens(hooks: Hooks) {
     </div>
     <button class="big" id="charNext">NEXT ▶</button>
     <button class="alt" data-go="scrTitle">◀ BACK</button>
+    <div id="danceSheet" class="hidden">
+      <h3>💃 WINNER DANCE</h3>
+      <div class="dsStage"><i id="dsHero"></i></div>
+      <div class="dsSide">
+        <div id="dsList"></div>
+        <button class="big" id="dsDone">DONE</button>
+      </div>
+    </div>
   </div>
 
   <div id="scrFamilies" class="screen hidden">
@@ -222,6 +233,8 @@ export function buildScreens(hooks: Hooks) {
     <button class="big" id="rematchBtn">REMATCH</button>
     <button class="alt" id="overGames">OTHER GAMES</button>
   </div>
+
+  <button id="unlockToast"><b>🎉 NEW DANCE UNLOCKED!</b><span></span><small>Tap 💃 on the hero screen to use it.</small></button>
 
   <div id="tuneDrawer" class="hidden">
     <h3>⚙️ LIVE TUNING</h3>
@@ -298,6 +311,12 @@ export function buildScreens(hooks: Hooks) {
   });
   attachPortraitFallback(grid);
   updInfo();
+  document.getElementById('dsDone')!.onclick = () => {
+    document.getElementById('danceSheet')!.classList.add('hidden');
+    previewDance(null);
+  };
+  const toast = document.getElementById('unlockToast')!;
+  toast.onclick = () => toast.classList.remove('on');
   // Live animated 3D heroes overlaid on the tiles (falls back to the static
   // portraits if a model or WebGL is unavailable).
   initCharSelect3d(tile3d);
@@ -464,10 +483,13 @@ function updInfo() {
     `<span class="sl">${label}</span>` +
     `<span class="sbar"><span class="sfill" style="width:${Math.max(0, Math.min(10, v)) * 10}%;background:${sel.col}"></span></span>`;
   el.style.setProperty('--hc', sel.col);
+  // The DANCE button stands beside the name and the bars, so it costs the screen no height.
   el.innerHTML =
     `<div class="selName" style="color:${sel.col}">${sel.name.toUpperCase()} <span class="selRole">${sel.role}</span></div>` +
     `<div class="stats">${bar('SPEED', sel.spd)}${bar('PUSH', sel.str)}${bar('AIM', sel.acc)}${bar('TOUGH', sel.def)}</div>` +
-    `<div class="selUlt">⚡ POWER: ${sel.ultName}</div>`;
+    `<div class="selUlt">⚡ POWER: ${sel.ultName}</div>` +
+    `<button id="danceBtn"><i>💃</i><span>DANCE</span></button>`;
+  document.getElementById('danceBtn')!.onclick = openDances;
   // Replay the card's flip-in for the newly picked hero.
   el.classList.remove('swap');
   void el.offsetWidth;
@@ -529,13 +551,49 @@ function toVersus() {
   document.getElementById('scrVs')!.scrollTop = 0;
 }
 
+// --- the DANCE picker of the hero screen -----------------------------------------
+/** Open the picker for the chosen hero: the hero dances the highlighted dance; owned ones can be chosen. */
+function openDances() {
+  const list = document.getElementById('dsList')!;
+  const paint = (shown: string) => {
+    const worn = equippedDance(sel.key);
+    list.innerHTML = '';
+    for (const c of dancesFor(sel.key)) {
+      const b = document.createElement('button');
+      const mine = owns(c);
+      b.className = 'dsRow' + (c.id === worn ? ' on' : '') + (mine ? '' : ' locked') + (c.id === shown ? ' show' : '');
+      b.innerHTML = `<b>${c.name}</b><small>${c.id === worn ? '✔ CHOSEN' : mine ? 'TAP TO CHOOSE' : '🔒 ' + earnText(c)}</small>`;
+      b.onclick = () => {
+        if (mine) equipDance(sel.key, c.id);
+        paint(c.id);
+      };
+      list.appendChild(b);
+    }
+    previewDance(document.getElementById('dsHero'), sel.key, shown);
+  };
+  document.getElementById('danceSheet')!.classList.remove('hidden');
+  paint(equippedDance(sel.key));
+}
+
+/** "NEW DANCE UNLOCKED": a banner over the results for a few seconds (a tap closes it). */
+let unlockTimer = 0;
+export function showUnlocks(got: Cosmetic[]) {
+  const el = document.getElementById('unlockToast');
+  if (!el || !got.length) return;
+  el.querySelector('span')!.textContent = got.map((c) => tr(c.name)).join(' · ');
+  el.classList.add('on');
+  SFX.gem();
+  clearTimeout(unlockTimer);
+  unlockTimer = window.setTimeout(() => el.classList.remove('on'), 6500);
+}
+
 /**
  * The podium art (steps, rays, live posed 3D heroes) for any top-3: the results
  * of one game and the final podium of a party use the same picture. `total` =
- * how many took part (the last of them slumps instead of clapping). Call it
- * AFTER the screen is shown.
+ * how many took part (the last of them slumps instead of clapping); the first
+ * `winners` (2 in a team game) dance their `dance`. Call it AFTER the screen is shown.
  */
-export function mountPodium(podium: HTMLElement, top: { hero: Hero; name: string; you: boolean; sub?: string }[], total: number) {
+export function mountPodium(podium: HTMLElement, top: { hero: Hero; name: string; you: boolean; sub?: string; dance?: string }[], total: number, winners = 1) {
   const steps = [1, 0, 2].filter((i) => i < top.length);
   podium.innerHTML = steps.map((i) => {
     const p = top[i];
@@ -557,8 +615,9 @@ export function mountPodium(podium: HTMLElement, top: { hero: Hero; name: string
   startPodium3d(steps.map((i) => ({
     key: top[i].hero.key,
     el: podium.querySelector(`.pod${i + 1} .podHero img`) as HTMLElement,
-    pose: i === 0 ? 'cheer' as const : i === total - 1 ? 'defeat' as const : 'clap' as const,
+    pose: i < winners ? 'cheer' as const : i === total - 1 ? 'defeat' as const : 'clap' as const,
     pad: i === 0 ? 1.28 : 1.14,
+    dance: i < winners ? top[i].dance : undefined,
   })));
 }
 
@@ -579,20 +638,6 @@ export function showResults(ranked: Player[], subtitle: string, youWon: boolean)
   tip.innerHTML = '<span class="htIc">💡</span><div></div>';
   tip.lastElementChild!.textContent = howTo(chosenGameId).tip;
 
-  // Podium: the winner in the middle on the tall step, 2nd left, 3rd right.
-  // Still portraits first; live posed 3D heroes take over once their models
-  // are ready (startPodium3d below).
-  const podium = document.getElementById('overPodium')!;
-  const steps = [1, 0, 2].filter((i) => i < ranked.length);
-  podium.innerHTML = steps.map((i) => {
-    const p = ranked[i];
-    return `<div class="podCol pod${i + 1}${p.you ? ' you' : ''}" style="--pc:${p.hero.col}">` +
-      (i === 0 ? '<div class="podRays"></div>' : '') +
-      `<div class="podHero">${portraitImg(p.hero)}</div>` +
-      `<div class="podStep"><b>${i + 1}</b><span style="color:${p.hero.col}">${p.hero.name.toUpperCase()}</span></div></div>`;
-  }).join('');
-  attachPortraitFallback(podium);
-
   const list = document.getElementById('resList')!;
   list.innerHTML = '';
   ranked.forEach((p, i) => {
@@ -607,13 +652,14 @@ export function showResults(ranked: Player[], subtitle: string, youWon: boolean)
   attachFaces(list);
   show('scrOver');
   document.getElementById('scrOver')!.scrollTop = 0;
+  // Podium: the winner in the middle on the tall step, 2nd left, 3rd right — live posed 3D heroes
+  // (still portraits until their models are ready). The winner dances the dance of the parade;
+  // in a 2 v 2 game the two winners stand on steps 1 and 2 and both dance.
   // After show(): it stops the hero-select renderer, the podium restarts it.
-  startPodium3d(steps.map((i) => ({
-    key: ranked[i].hero.key,
-    el: podium.querySelector(`.pod${i + 1} .podHero img`) as HTMLElement,
-    pose: i === 0 ? 'cheer' as const : i === ranked.length - 1 ? 'defeat' as const : 'clap' as const,
-    pad: i === 0 ? 1.28 : 1.14,
-  })));
+  mountPodium(document.getElementById('overPodium')!, ranked.slice(0, 3).map((p) => ({ hero: p.hero, name: p.hero.name, you: p.you, dance: p.dance })),
+    ranked.length, isTeamGame(gameById(chosenGameId).mechanic) ? 2 : 1);
+  // A win counts toward the locker; whatever it (or today's streak) unlocked is announced here.
+  showUnlocks(recordResult({ win: youWon }));
   // Confetti in the winner's colour (plus gold and white), a bigger shower when it is you.
   confetti(document.getElementById('overConfetti')!, [ranked[0].hero.col, '#FFD23F', '#FFFFFF', ranked[0].hero.col], youWon ? 60 : 30);
 }

@@ -87,7 +87,10 @@ export function setCharSelectSelected(key: string) {
 }
 
 function onResize() {
-  if (renderer) renderer.setSize(innerWidth, innerHeight, false);
+  if (!renderer) return;
+  // A 4K TV shows the podium too: its drawing buffer stays at most 2560 px wide.
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2, 2560 / Math.max(1, innerWidth)));
+  renderer.setSize(innerWidth, innerHeight, false);
 }
 
 /** Register the hero tiles. Cheap: the renderer and the models wait until the screen is first shown. */
@@ -202,6 +205,16 @@ export function startPodium3d(views: HeroView[]) {
   startCharSelect3d();
 }
 if (DEBUG) Object.assign(globalThis, { __podium3d: startPodium3d, __dances: DANCES });
+
+/**
+ * Hero select, DANCE picker: show one hero dancing in `el` instead of the tiles
+ * (null = back to the tiles). The screen's renderer keeps running.
+ */
+export function previewDance(el: HTMLElement | null, key = '', dance = '') {
+  const tile = el && tiles.find((t) => t.key === key);
+  podium = tile ? [{ tile, el: el!, pose: 'cheer', pad: 1.14, shown: true, dance: reducedMotion() ? '' : dance, t0: -1, turn: 0 }] : null;
+  loadNextModel();
+}
 
 export function startCharSelect3d() {
   if (!renderer && pendingEntries) {

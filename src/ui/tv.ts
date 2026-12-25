@@ -12,6 +12,8 @@ import { howTo, gameName } from '../data/howto';
 import { store } from '../core/storage';
 import { refreshViewport } from '../core/viewport';
 import { hideScreens } from './screens';
+import { startPodium3d, type HeroView } from './charselect3d';
+import { danceOf } from '../data/cosmetics';
 import { hideOnlineScreens } from './online';
 import { drawQr } from './qr';
 
@@ -668,6 +670,7 @@ function onSeriesEnd(m: SeriesEndMsg) {
   const pod = $('tvPodium');
   pod.innerHTML = '';
   pod.classList.toggle('hidden', teams);
+  const live: HeroView[] = [];
   if (!teams) {
     for (const i of [1, 0, 2]) {
       const r = ranked[i];
@@ -687,6 +690,8 @@ function onSeriesEnd(m: SeriesEndMsg) {
       if (p?.bot && p.forName) step.appendChild(forLine(p.forName));
       col.append(img, step);
       pod.appendChild(col);
+      // The winner dances the same dance as on every phone; the others clap (the last of three slumps).
+      live.push({ key: h.key, el: img, pose: i === 0 ? 'cheer' : i === ranked.length - 1 ? 'defeat' : 'clap', pad: i === 0 ? 1.28 : 1.14, dance: i === 0 ? danceOf(h.key, p?.dance) : undefined });
     }
   }
   const list = $('tvOverList');
@@ -720,6 +725,8 @@ function onSeriesEnd(m: SeriesEndMsg) {
   if (top) characterVoice.victory(top.heroKey).catch(() => {});
   SFX.playMusic('menu');
   showTv('scrTvOver');
+  // After showTv(): live posed 3D heroes take over from the still pictures once their models are ready.
+  if (live.length) startPodium3d(live);
 }
 
 function onRematch(m: RematchUpdateMsg) {

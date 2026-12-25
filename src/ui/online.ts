@@ -11,7 +11,8 @@ import type {
   AfkWarnMsg, MatchPlayerInfo, MatchStartMsg, PartyResultMsg, ReactionShowMsg, RematchUpdateMsg, SeatUpdateMsg,
   SeriesEndMsg, SeriesNextMsg,
 } from '../net/protocol';
-import { show, hideScreens, partyHero, setPartyHero, mountPodium } from './screens';
+import { show, hideScreens, partyHero, setPartyHero, mountPodium, showUnlocks } from './screens';
+import { danceOf, equippedDance, recordResult } from '../data/cosmetics';
 import { confetti } from './menuart';
 import { SFX } from '../core/audio';
 import { ONLINE_TRY_MS, pickRivals, rankParty } from '../data/party';
@@ -59,6 +60,8 @@ export interface PartySeat {
   /** A bot playing for a human who was idle (or is away): that human's name. */
   forName?: string;
   team?: number;
+  /** Online: the winner dance the server passed on for this seat (nothing = the hero's own). */
+  dance?: string;
 }
 export interface PartyCardView {
   gameNum: number;
@@ -1114,7 +1117,7 @@ function forHtml(s: PartySeat): string {
   return s.bot && s.forName ? `<small class="pFor"><span>playing for</span> <b dir="auto" data-noi18n>${esc(s.forName)}</b></small>` : '';
 }
 function seatsOf(players: MatchPlayerInfo[]): PartySeat[] {
-  return players.map((p) => ({ name: p.name, heroKey: p.heroKey, bot: p.bot, you: p.slot === mySlot, forName: p.forName, team: p.team }));
+  return players.map((p) => ({ name: p.name, heroKey: p.heroKey, bot: p.bot, you: p.slot === mySlot, forName: p.forName, team: p.team, dance: p.dance }));
 }
 
 /** The standings strip of the card: four seats, best first, with their points. */
@@ -1149,6 +1152,7 @@ let lastCard: PartyCardView | null = null;
 export function showPartyCard(v: PartyCardView, on: PartyHandlers | null = null) {
   local = on;
   lastCard = v;
+  counted = false;
   const def = gameById(v.gameId);
   $('serTitle').textContent = `GAME ${v.gameNum} OF ${v.ofN}`;
   $('serTitle').classList.toggle('hidden', v.ofN <= 1);
@@ -1168,6 +1172,12 @@ export function showPartyResult(v: PartyResultView, on: PartyHandlers | null = n
   local = on;
   stopCountdown();
   hideAfkPrompt();
+  // The locker counts a game won (once, even if this screen is painted again after a re-connect).
+  const me = v.seats.findIndex((s) => s.you);
+  if (me >= 0 && !counted) {
+    counted = true;
+    showUnlocks(recordResult({ win: v.mode === '2v2' ? v.seats[me].team === v.winnerTeam : v.rows[0]?.seat === me }));
+  }
   const def = gameById(v.gameId);
   $('resGameNum').textContent = `GAME ${v.gameNum} OF ${v.ofN}`;
   $('resGameNum').classList.toggle('hidden', v.ofN <= 1);
@@ -1195,6 +1205,9 @@ export function showPartyResult(v: PartyResultView, on: PartyHandlers | null = n
   hideScreens();
   $('scrResult').classList.remove('hidden');
 }
+
+/** The locker has already counted the result on screen (showPartyCard starts the next one). */
+let counted = false;
 
 /** The final podium: top 3 on the steps (gold / silver / bronze), 4th below, then PLAY AGAIN and HOME. */
 export function showPartyPodium(v: PartyPodiumView, on: PartyHandlers | null = null) {
@@ -1255,8 +1268,16 @@ export function showPartyPodium(v: PartyPodiumView, on: PartyHandlers | null = n
   if (!teams) {
     mountPodium(pod, v.order.slice(0, 3).map((seat) => {
       const s = v.seats[seat];
-      return { hero: heroOf(s.heroKey), name: plainName(s) + (s.bot ? ' 🤖' : ''), you: s.you, sub: `${ptsOf(seat)} pts` };
+      // The winner dances: online the dance the server passed on (the same on every phone and the TV),
+      // offline the one chosen in the locker; a bot dances its hero's own.
+      const dance = on ? (s.you ? equippedDance(s.heroKey) : s.heroKey) : danceOf(s.heroKey, s.dance);
+      return { hero: heroOf(s.heroKey), name: plainName(s) + (s.bot ? ' 🤖' : ''), you: s.you, sub: `${ptsOf(seat)} pts`, dance };
     }), v.order.length);
+  }
+  // A party won (five games, not a single picked one) can unlock a dance.
+  if (mine >= 0 && v.games > 1 && !counted) {
+    counted = true;
+    showUnlocks(recordResult({ partyWin: youWon }));
   }
   const first = v.seats[v.order[0]];
   const col = first ? heroOf(first.heroKey).col : '#FFD23F';
