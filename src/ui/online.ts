@@ -1,16 +1,19 @@
 import { HEROES, heroImg, type Hero } from '../data/characters';
-import { portraitImg, attachPortraitFallback } from './portrait';
+import { portraitImg, attachPortraitFallback, faceIcon, attachFaces } from './portrait';
 import { characterVoice } from '../core/voice-barks';
 import { GAMES, FAMILIES, gameById } from '../data/maps';
-import { howToCardHtml } from '../data/howto';
-import { net, resolveServerUrl, rememberServerUrl, savedName, markLive, isMarkedLive } from '../net/client';
+import { howToCardHtml, gameName } from '../data/howto';
+import { net, resolveServerUrl, savedName, markLive, isMarkedLive } from '../net/client';
 import { showNetChip } from '../net/netchip';
 import type {
-  MatchStartMsg, ReactionShowMsg, RematchUpdateMsg, SeriesEndMsg, SeriesNextMsg,
+  AfkWarnMsg, MatchPlayerInfo, MatchStartMsg, PartyResultMsg, ReactionShowMsg, RematchUpdateMsg, SeatUpdateMsg,
+  SeriesEndMsg, SeriesNextMsg,
 } from '../net/protocol';
-import { show, hideScreens } from './screens';
-import { store } from '../core/storage';
+import { show, hideScreens, partyHero, setPartyHero, mountPodium } from './screens';
+import { confetti } from './menuart';
 import { SFX } from '../core/audio';
+import { ONLINE_TRY_MS, pickRivals, rankParty } from '../data/party';
+import { t } from '../data/i18n';
 
 // Clickable between-game reactions.
 const REACTIONS = ['GG', 'EZ', '😂', '😢', '👍'];
@@ -25,12 +28,84 @@ function onlinePool(mode: 'ffa' | '2v2') {
   return GAMES.filter((g) => ONLINE_MECHANICS.has(g.mechanic) && (mode === 'ffa' || TEAM_MECHANICS.has(g.mechanic)));
 }
 
-// Online screens: sign-in (once), quick-play queue, and party rooms with
-// 4-letter codes. Kept separate from the local-play flow in screens.ts.
+// The PARTY screens — finding players, the HOW TO PLAY card with the standings,
+// the quick result, the podium — plus PLAY WITH FRIENDS (party rooms with
+// 4-letter codes). One set of screens serves both the online party (driven by
+// the server's messages) and the offline party against bots (driven by
+// src/game/party.ts), so the two look and behave the same.
+//
+//   PLAY            startPlay(): try the server for a moment; reachable → the
+//                   matchmaking queue, else the same party offline. No error.
+//   PLAY WITH FRIENDS  enterOnline(): rooms, invite codes, the TV. Needs the
+//                   server; without one a friendly "not switched on yet" screen.
 
 interface OnlineHooks {
   onMatchStart: (m: MatchStartMsg) => void;
   stopMatch?: () => void; // halt the 3D controller (series intermission / leave)
+  /** PLAY found no server: run the same party against these three bots. */
+  startOffline?: (hero: Hero, rivals: Hero[]) => void;
+  /** Stop an offline party that is running (the player left it from one of the party screens). */
+  stopOffline?: () => void;
+}
+
+// --- what the party screens show (online and offline alike) -----------------------
+export interface PartySeat {
+  name: string;
+  heroKey: string;
+  bot: boolean;
+  you: boolean;
+  /** A bot playing for a human who was idle (or is away): that human's name. */
+  forName?: string;
+  team?: number;
+}
+export interface PartyCardView {
+  gameNum: number;
+  ofN: number;
+  gameId: string;
+  mode: 'ffa' | '2v2';
+  seats: PartySeat[];
+  /** Party points per seat (2 v 2: per team). */
+  points: number[];
+  /** Games won per seat (2 v 2: per team) and the last game's order: they sort the standings. */
+  firsts: number[];
+  lastOrder: number[];
+  inSec: number;
+  /** The local player was idle for a whole game: ask "are you still there?". */
+  askStay: boolean;
+}
+export interface PartyResultView {
+  gameNum: number;
+  ofN: number;
+  gameId: string;
+  mode: 'ffa' | '2v2';
+  seats: PartySeat[];
+  /** Finishing order of the game. */
+  rows: { seat: number; pts: number; label: string }[];
+  winnerTeam: number;
+  inSec: number;
+  last: boolean;
+}
+export interface PartyPodiumView {
+  mode: 'ffa' | '2v2';
+  seats: PartySeat[];
+  /** Seats, best first. */
+  order: number[];
+  points: number[];
+  games: number;
+  winnerTeam: number;
+  /** XP the local player earned (online only). */
+  xp?: number;
+  room?: string;
+  lobbyInSec?: number;
+}
+export interface PartyHandlers {
+  /** Offline only: start the game now instead of waiting for the countdown. */
+  skip?: () => void;
+  leave?: () => void;
+  stay?: () => void;
+  next?: () => void;
+  again?: () => void;
+  home?: () => void;
 }
 
 let hooks: OnlineHooks;
@@ -42,16 +117,24 @@ let countdownTimer: ReturnType<typeof setInterval> | null = null;
 let roomCode = '';
 /** The game this device was last put into (to recognise "the same game" after a short drop). */
 let lastStart: MatchStartMsg | null = null;
+/** How the player got here: the PLAY button (matchmaking) or PLAY WITH FRIENDS (rooms). */
+let flow: 'play' | 'friends' = 'friends';
+/** Handlers of the party screen that is showing when an OFFLINE party drives it (null = online). */
+let local: PartyHandlers | null = null;
 
-const ids = ['scrOnlineHome', 'scrQueue', 'scrParty', 'scrSeries', 'scrOnlineOver', 'scrBoard'];
+const ids = ['scrOnlineHome', 'scrQueue', 'scrParty', 'scrSeries', 'scrResult', 'scrOnlineOver', 'scrBoard', 'scrNoServer', 'scrAway'];
+/** Screens that mean "this device is in the online flow" (a seat, a queue, a room). */
+const FLOW_SCREENS = ['scrOnlineHome', 'scrQueue', 'scrParty', 'scrSeries', 'scrResult', 'scrOnlineOver'];
 /** True from match:start until the player is back on an online menu screen. */
 let liveMatch = false;
 const visible = (id: string) => document.getElementById(id)?.classList.contains('hidden') === false;
+const $ = (id: string) => document.getElementById(id)!;
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 function showOnline(id: string) {
   liveMatch = false;
   showNetChip(false);
   // Only the series screens mean "this device holds a seat" (see markLive).
-  if (id !== 'scrSeries' && id !== 'scrOnlineOver') markLive(false);
+  if (id !== 'scrSeries' && id !== 'scrOnlineOver' && id !== 'scrResult') markLive(false);
   if (id === 'scrOnlineHome') { setTv(0); roomCode = ''; }
   hideScreens(); // hides every screen, the online ones included
   document.getElementById(id)?.classList.remove('hidden');
@@ -101,7 +184,7 @@ function showReconnect() {
     waited += Math.min(now - last, 1000);
     last = now;
     const sub = document.getElementById('netLostSub');
-    const seat = liveMatch || visible('scrSeries') || visible('scrOnlineOver');
+    const seat = liveMatch || visible('scrSeries') || visible('scrResult') || visible('scrOnlineOver');
     if (sub) sub.textContent = `Reconnecting… ${Math.round(waited / 1000)}s${seat ? ' — your seat is being held' : ''}`;
     if (waited > GIVE_UP_MS) { markLive(false); giveUp(true); }
   };
@@ -115,6 +198,7 @@ function hideReconnect() {
 }
 function giveUp(say: boolean) {
   hideReconnect();
+  hideAfkPrompt();
   net.close();
   stopCountdown();
   haltMatch(); // stop the 3D match + HUD instead of leaving a zombie running
@@ -123,41 +207,17 @@ function giveUp(say: boolean) {
   hideOnlineScreens();
   SFX.playMusic('menu');
   show('scrTitle');
-  if (say) notice('📡 Connection lost — the online game was stopped. Tap PLAY ONLINE to reconnect.');
+  if (say) notice('📡 Connection lost — the online game was stopped. Tap PLAY to start a new party.');
 }
 
-// --- quick play must never hang on "Waiting for players…" --------------------------
-// The server puts a lone player into a bot-filled series within 5 s. If nothing
-// has started 9 s after asking, the request was lost (a drop at the wrong
-// moment): ask again, and after three tries say so instead of waiting forever.
-let queueWatch: ReturnType<typeof setInterval> | null = null;
-let queueSince = 0;
-function watchQueue() {
-  queueSince = Date.now();
-  let tries = 0;
-  if (queueWatch) clearInterval(queueWatch);
-  queueWatch = setInterval(() => {
-    if (!visible('scrQueue')) { clearInterval(queueWatch!); queueWatch = null; return; }
-    if (!net.connected) { queueSince = Date.now(); return; } // re-connecting: onReady queues again
-    if (Date.now() - queueSince < 9000) return;
-    if (++tries > 2) {
-      clearInterval(queueWatch!); queueWatch = null;
-      net.leaveQueue();
-      showOnline('scrOnlineHome');
-      setErr('No game started — the server did not answer. Please try again.');
-      return;
-    }
-    queueSince = Date.now();
-    net.joinQueue();
-  }, 1000);
-}
 export function hideOnlineScreens() {
   for (const s of ids) document.getElementById(s)?.classList.add('hidden');
 }
 /** Is the player currently inside the online flow (lobby screens or a live match)? */
 function onlineFlowActive(): boolean {
   if (liveMatch) return true;
-  return ids.some((s) => s !== 'scrBoard' && document.getElementById(s)?.classList.contains('hidden') === false);
+  if (local) return false; // an offline party is using the party screens
+  return FLOW_SCREENS.some((s) => document.getElementById(s)?.classList.contains('hidden') === false);
 }
 /**
  * Back out of whatever online state we are in (queue, party room, series) —
@@ -166,12 +226,15 @@ function onlineFlowActive(): boolean {
 export function leaveOnline() {
   stopCountdown();
   hideReconnect();
+  hideAfkPrompt();
+  cancelPlay();
   if (onlineFlowActive()) {
     net.leaveQueue();
     net.leaveRoom();
     net.leaveSeries();
     haltMatch();
   }
+  local = null;
   liveMatch = false;
   markLive(false); // left on purpose: the seat is not wanted back
   setTv(0);
@@ -179,22 +242,48 @@ export function leaveOnline() {
   hideOnlineScreens();
 }
 
+/** Out of a party: PLAY players go back to the title, room players to PLAY WITH FRIENDS. */
+function afterLeave() {
+  hideAfkPrompt();
+  if (flow === 'friends' && net.connected) {
+    showOnline('scrOnlineHome');
+    refreshWho();
+    return;
+  }
+  liveMatch = false;
+  showNetChip(false);
+  markLive(false);
+  setTv(0);
+  roomCode = '';
+  hideOnlineScreens();
+  SFX.playMusic('menu');
+  show('scrTitle');
+}
+
+/** The ✕ / BACK button during an online game: give the seat up and go back to the menu. */
+export function quitOnline() {
+  net.leaveSeries();
+  stopCountdown();
+  afterLeave();
+}
+
 export function buildOnlineScreens(h: OnlineHooks) {
   hooks = h;
+  hero = partyHero();
   const root = document.getElementById('screens')!;
   const wrap = document.createElement('div');
   wrap.innerHTML = `
   <div id="scrOnlineHome" class="screen hidden">
-    <h2>🌐 PLAY ONLINE</h2>
+    <h2>👥 PLAY WITH FRIENDS</h2>
     <p class="tag" id="onlineWho"></p>
     <div class="charGrid" id="onlineCharGrid"></div>
     <div class="gameRow">
-      <div class="gameBtn" id="btnQuickPlay"><div class="ico">⚡</div>
-        <div><div class="nm">QUICK PLAY</div><div class="ds">Match with random players · random map · bots fill empty seats.</div></div></div>
       <div class="gameBtn" id="btnCreateParty"><div class="ico">🎉</div>
         <div><div class="nm">CREATE PARTY</div><div class="ds">Get a 4-letter code, friends join you.</div></div></div>
       <div class="gameBtn" id="btnJoinParty"><div class="ico">🔑</div>
         <div><div class="nm">JOIN PARTY</div><div class="ds">Enter a friend's room code.</div></div></div>
+      <div class="gameBtn" id="btnTv"><div class="ico">📺</div>
+        <div><div class="nm">WATCH ON TV</div><div class="ds">Use this screen as the big screen. Phones scan a code to join.</div></div></div>
     </div>
     <p class="tag" id="onlineErr" style="color:var(--red)"></p>
     <button class="alt" id="onlineBack">◀ BACK</button>
@@ -202,7 +291,10 @@ export function buildOnlineScreens(h: OnlineHooks) {
 
   <div id="scrQueue" class="screen hidden">
     <h2>FINDING PLAYERS…</h2>
-    <p class="tag" id="queueStatus">Waiting…</p>
+    <div class="findSeats" id="findSeats"></div>
+    <div class="charGrid hidden" id="findHeroGrid"></div>
+    <p class="tag" id="queueStatus">Looking for players…</p>
+    <button class="alt" id="findHero">🔁 CHANGE HERO</button>
     <button class="alt" id="queueCancel">CANCEL</button>
   </div>
 
@@ -217,36 +309,71 @@ export function buildOnlineScreens(h: OnlineHooks) {
       <div class="diff sel" data-mode="ffa">⚔️ FREE-FOR-ALL</div>
       <div class="diff" data-mode="2v2">🤝 2 VS 2</div>
     </div>
-    <div class="settingRow" id="mapRow"><span>MAP</span><select id="partyGameSel"></select></div>
+    <div class="settingRow" id="mapRow"><span>GAMES</span><select id="partyGameSel"></select></div>
     <div id="teamCols" class="teamCols hidden">
       <div class="teamCol" id="teamCol0"><div class="teamName" style="color:#4DC3FF">TEAM BLUE</div></div>
       <div class="teamCol" id="teamCol1"><div class="teamName" style="color:#FF4D4D">TEAM RED</div></div>
     </div>
     <div class="vsRow" id="partyList"></div>
     <button class="alt" id="teamSwitch" style="display:none">🔁 SWITCH TEAM</button>
-    <button class="big" id="partyStart">START MATCH ▶</button>
+    <button class="big" id="partyStart">START PARTY ▶</button>
     <button class="alt" id="partyLeave">LEAVE</button>
   </div>
 
   <div id="scrSeries" class="screen hidden">
+    <h2 id="serTitle">GAME 1 OF 5</h2>
     <div id="serScore" class="serScore"></div>
-    <h2 id="serTitle">GAME 1 / 5</h2>
     <div id="serGame" class="serGame"></div>
-    <p class="tag" id="serLast"></p>
+    <p class="tag hidden" id="serLast"></p>
     <div id="serCount" class="serCount">5</div>
     <p class="tinyTag">Get ready…</p>
+    <button class="big hidden" id="serSkip">START NOW ▶</button>
     ${reactBarHtml('serReact')}
+    <button class="alt" id="serLeave">✕ LEAVE PARTY</button>
+  </div>
+
+  <div id="scrResult" class="screen hidden">
+    <div class="pResTop">
+      <h2 id="resGameNum">GAME 1 OF 5</h2>
+      <div id="resTitle" class="pResTitle"></div>
+    </div>
+    <div class="pResBottom">
+      <div id="resRows"></div>
+      <p class="tinyTag" id="resNextLine"></p>
+      <button class="alt hidden" id="resNext">NEXT ▶</button>
+    </div>
   </div>
 
   <div id="scrOnlineOver" class="screen hidden">
-    <h2 id="onlineOverTitle">SERIES OVER</h2>
-    <p class="tag" id="onlineOverSub">Best of 5 complete.</p>
+    <div class="confetti" id="partyConfetti" aria-hidden="true"></div>
+    <h2 id="onlineOverTitle">PARTY OVER</h2>
+    <p class="tag" id="onlineOverSub"></p>
+    <div id="partyPodium" class="partyPodium"></div>
     <div id="onlineResList"></div>
     ${reactBarHtml('endReact')}
-    <button class="big" id="onlineRematch">🔁 REMATCH</button>
+    <button class="big" id="onlineRematch">🔁 PLAY AGAIN</button>
     <p class="tinyTag" id="rematchStatus"></p>
     <button class="alt hidden" id="onlineToParty">🎉 BACK TO PARTY ROOM</button>
-    <button class="alt" id="onlineFindNew">🔎 FIND NEW GAME</button>
+    <button class="alt" id="onlineFindNew">🏠 HOME</button>
+  </div>
+
+  <div id="scrNoServer" class="screen hidden">
+    <div class="noSrvIc" aria-hidden="true">📡</div>
+    <h2>ONLINE PLAY IS NOT SWITCHED ON YET</h2>
+    <p class="tag" id="noSrvWhy">Playing with friends needs the online game server, and it is not running yet.</p>
+    <p class="tag">You can still play: tap PLAY for a party of 5 games against bots.</p>
+    <button class="big" id="noSrvPlay">▶ PLAY</button>
+    <button class="alt hidden" id="noSrvRetry">🔄 TRY AGAIN</button>
+    <button class="alt" id="noSrvBack">◀ BACK</button>
+  </div>
+
+  <div id="scrAway" class="screen hidden">
+    <div class="noSrvIc" aria-hidden="true">😴</div>
+    <h2>YOU WERE AWAY</h2>
+    <p class="tag" id="awayWhy">Nobody touched the controls, so the party was stopped.</p>
+    <p class="tag">No problem — tap PLAY to start a new party.</p>
+    <button class="big" id="awayPlay">▶ PLAY</button>
+    <button class="alt" id="awayHome">🏠 HOME</button>
   </div>`;
   root.appendChild(wrap);
 
@@ -255,26 +382,13 @@ export function buildOnlineScreens(h: OnlineHooks) {
   board.className = 'screen hidden';
   board.innerHTML = `
     <h2>🏆 LEADERBOARD</h2>
-    <p class="tag">Top players by online series wins</p>
+    <p class="tag" id="boardTag">Top players by party wins</p>
     <div id="boardList" style="width:min(92vw,420px);display:flex;flex-direction:column;gap:6px"></div>
+    <button class="big hidden" id="boardPlay">▶ PLAY</button>
     <button class="alt" id="boardBack">◀ BACK</button>`;
   root.appendChild(board);
-  document.getElementById('boardBack')!.addEventListener('click', () => show('scrTitle'));
-
-  // The between-games countdown must never be a trap: give it its own exit
-  // (appended here so the screen's markup above stays untouched).
-  const serLeave = document.createElement('button');
-  serLeave.className = 'alt';
-  serLeave.id = 'serLeave';
-  serLeave.textContent = '✕ LEAVE SERIES';
-  serLeave.addEventListener('click', () => {
-    net.leaveSeries();
-    haltMatch();
-    stopCountdown();
-    showOnline('scrOnlineHome');
-    refreshWho();
-  });
-  document.getElementById('scrSeries')!.appendChild(serLeave);
+  $('boardBack').addEventListener('click', () => show('scrTitle'));
+  $('boardPlay').addEventListener('click', () => startPlay());
 
   // Floating reaction pop-ups layer (over everything).
   if (!document.getElementById('reactPops')) {
@@ -284,122 +398,144 @@ export function buildOnlineScreens(h: OnlineHooks) {
     document.body.appendChild(pops);
   }
 
-  // Hero picker for online play.
-  const grid = document.getElementById('onlineCharGrid')!;
-  HEROES.forEach((hh, i) => {
-    const d = document.createElement('div');
-    d.className = 'cc' + (i === 0 ? ' sel' : '');
-    d.innerHTML = `${portraitImg(hh)}<div class="n" style="color:${hh.col}">${hh.name.toUpperCase()}</div>`;
-    d.onclick = () => {
-      hero = hh;
-      grid.querySelectorAll('.cc').forEach((e) => e.classList.remove('sel'));
-      d.classList.add('sel');
-      net.setHero(hh.key);
-    };
-    grid.appendChild(d);
-  });
-  attachPortraitFallback(grid);
+  // Hero pickers: the PLAY WITH FRIENDS screen and the "change hero" strip of PLAY.
+  for (const gridId of ['onlineCharGrid', 'findHeroGrid']) {
+    const grid = $(gridId);
+    HEROES.forEach((hh) => {
+      const d = document.createElement('div');
+      d.className = 'cc';
+      d.dataset.hero = hh.key;
+      d.innerHTML = `${portraitImg(hh)}<div class="n" style="color:${hh.col}">${hh.name.toUpperCase()}</div>`;
+      d.onclick = () => {
+        pickHero(hh);
+        if (gridId === 'findHeroGrid') startPlay(); // picked: look for players again with the new hero
+      };
+      grid.appendChild(d);
+    });
+    attachPortraitFallback(grid);
+  }
+  markHero();
 
-  document.getElementById('onlineBack')!.addEventListener('click', () => show('scrTitle'));
-  document.getElementById('btnQuickPlay')!.addEventListener('click', () => {
-    net.setHero(hero.key);
-    net.joinQueue();
-    document.getElementById('queueStatus')!.textContent = 'Waiting for players…';
-    showOnline('scrQueue');
-    watchQueue();
-  });
-  document.getElementById('queueCancel')!.addEventListener('click', () => {
+  $('onlineBack').addEventListener('click', () => show('scrTitle'));
+  // --- PLAY: finding players ---
+  $('queueCancel').addEventListener('click', () => {
+    cancelPlay();
     net.leaveQueue();
-    showOnline('scrOnlineHome');
+    showOnline('scrTitle');
+    show('scrTitle');
   });
-  document.getElementById('btnCreateParty')!.addEventListener('click', async () => {
+  $('findHero').addEventListener('click', () => {
+    // Choosing a hero pauses the search; picking one starts it again.
+    cancelPlay();
+    net.leaveQueue();
+    $('findSeats').classList.add('hidden');
+    $('findHero').classList.add('hidden');
+    $('findHeroGrid').classList.remove('hidden');
+    $('queueStatus').textContent = 'Pick your hero';
+  });
+  // --- PLAY WITH FRIENDS ---
+  $('btnCreateParty').addEventListener('click', async () => {
     net.setHero(hero.key);
     const code = await net.createRoom();
     if (code) {
-      document.getElementById('partyCode')!.textContent = code;
+      $('partyCode').textContent = code;
       showOnline('scrParty');
-    }
+    } else setErr('Could not open a room. Please try again.');
   });
-  document.getElementById('btnJoinParty')!.addEventListener('click', async () => {
-    const code = prompt('Enter the 4-letter party code:');
+  $('btnJoinParty').addEventListener('click', async () => {
+    const code = prompt(t('Enter the 4-letter party code:'));
     if (code) await joinPartyCode(code);
   });
-  document.getElementById('partyInvite')!.addEventListener('click', () => {
-    const code = document.getElementById('partyCode')!.textContent ?? '';
+  $('partyInvite').addEventListener('click', () => {
+    const code = $('partyCode').textContent ?? '';
     if (code) shareInvite(code);
   });
-  document.getElementById('partyStart')!.addEventListener('click', () => net.startRoom());
-  document.getElementById('teamSwitch')!.addEventListener('click', () => net.toggleTeam());
+  $('partyStart').addEventListener('click', () => net.startRoom());
+  $('teamSwitch').addEventListener('click', () => net.toggleTeam());
   document.querySelectorAll('#modeRow .diff').forEach((d) =>
     d.addEventListener('click', () => net.setRoomMode((d as HTMLElement).dataset.mode as 'ffa' | '2v2')),
   );
-  document.getElementById('partyGameSel')!.addEventListener('change', (e) =>
+  $('partyGameSel').addEventListener('change', (e) =>
     net.setRoomGame((e.target as HTMLSelectElement).value),
   );
-  document.getElementById('partyLeave')!.addEventListener('click', () => {
+  $('partyLeave').addEventListener('click', () => {
     net.leaveRoom();
     showOnline('scrOnlineHome');
   });
-  // Series end: REMATCH needs everyone to click; FIND NEW GAME leaves.
-  document.getElementById('onlineRematch')!.addEventListener('click', () => {
-    net.voteRematch();
-    (document.getElementById('onlineRematch') as HTMLButtonElement).disabled = true;
-    document.getElementById('rematchStatus')!.textContent = 'Waiting for the others to accept…';
-  });
-  document.getElementById('onlineFindNew')!.addEventListener('click', () => {
+  // --- the card: never a trap ---
+  $('serLeave').addEventListener('click', () => {
+    if (local) { const l = local.leave; local = null; stopCountdown(); hideAfkPrompt(); l?.(); return; }
     net.leaveSeries();
     haltMatch();
     stopCountdown();
-    showOnline('scrOnlineHome');
-    refreshWho();
+    afterLeave();
+  });
+  $('serSkip').addEventListener('click', () => local?.skip?.());
+  $('resNext').addEventListener('click', () => local?.next?.());
+  // --- the podium: PLAY AGAIN needs everyone online; HOME leaves ---
+  $('onlineRematch').addEventListener('click', () => {
+    if (local) { const again = local.again; local = null; again?.(); return; }
+    net.voteRematch();
+    ($('onlineRematch') as HTMLButtonElement).disabled = true;
+    $('rematchStatus').textContent = 'Waiting for the others…';
+  });
+  $('onlineFindNew').addEventListener('click', () => {
+    if (local) { const home = local.home; local = null; home?.(); return; }
+    net.leaveSeries();
+    haltMatch();
+    stopCountdown();
+    afterLeave();
   });
   // Party-room series: the room is still there. This takes everyone back to it
   // (the server answers with a room:update in its lobby phase).
-  document.getElementById('onlineToParty')!.addEventListener('click', () => net.backToLobby());
+  $('onlineToParty').addEventListener('click', () => net.backToLobby());
+  // --- no server / away ---
+  $('noSrvPlay').addEventListener('click', () => startPlay());
+  $('noSrvBack').addEventListener('click', () => show('scrTitle'));
+  $('noSrvRetry').addEventListener('click', () => enterOnline());
+  $('awayPlay').addEventListener('click', () => startPlay());
+  $('awayHome').addEventListener('click', () => show('scrTitle'));
   // Clickable reactions (delegated) — sent to everyone, shown between games.
-  document.getElementById('screens')!.addEventListener('click', (e) => {
+  root.addEventListener('click', (e) => {
     const btn = (e.target as HTMLElement).closest('.reactBtn') as HTMLElement | null;
     if (btn?.dataset.emoji) net.sendReaction(btn.dataset.emoji);
   });
 
-  // Series flow.
+  // Party flow.
   net.cb.onSeriesNext = (m) => renderIntermission(m);
+  net.cb.onPartyResult = (m) => renderGameResult(m);
   net.cb.onSeriesEnd = (m) => renderSeriesEnd(m);
   net.cb.onReaction = (m) => popReaction(m);
   net.cb.onRematch = (m) => updateRematch(m);
+  net.cb.onSeat = (m) => onSeat(m);
+  net.cb.onAfkWarn = (m) => onAfkWarn(m);
+  net.cb.onAfkRemoved = () => onAfkRemoved();
+  net.cb.onSeriesClosed = () => {
+    // The others tapped PLAY AGAIN and went on; this device did not answer in time.
+    haltMatch();
+    stopCountdown();
+    afterLeave();
+    notice('👋 The others started a new party. Tap PLAY to join one!', 'ok', true);
+  };
 
   // Lobby events.
-  // The server only pushes a queue update when someone joins/leaves, so the
-  // bot-fill countdown ticks locally between updates.
-  let queueTick: ReturnType<typeof setInterval> | null = null;
   net.cb.onQueue = (m) => {
-    const el = document.getElementById('queueStatus');
-    if (!el) return;
-    if (queueTick) { clearInterval(queueTick); queueTick = null; }
-    const render = (sec: number) => {
-      const botNote = sec >= 0 ? ` Bots join in ${sec}s…` : '';
-      el.textContent = `${m.count}/${m.needed} players in queue.${botNote}`;
-    };
-    render(m.botFillInSec);
-    if (m.botFillInSec > 0) {
-      const t0 = Date.now();
-      queueTick = setInterval(() => {
-        const left = Math.max(0, m.botFillInSec - Math.floor((Date.now() - t0) / 1000));
-        render(left);
-        if (left === 0 && queueTick) { clearInterval(queueTick); queueTick = null; }
-      }, 500);
-    }
+    if (!visible('scrQueue') || !finding) return;
+    // Seats: you, then one silhouette per other player already waiting.
+    paintSeats([youSeat(), ...Array.from({ length: Math.max(0, m.count - 1) }, () => ({ name: 'PLAYER', heroKey: '', bot: false, you: false }))]);
+    $('queueStatus').textContent = m.count > 1 ? `${m.count} of ${m.needed} players found…` : 'Looking for players…';
   };
   net.cb.onRoom = (m) => {
-    document.getElementById('partyCode')!.textContent = m.code;
+    $('partyCode').textContent = m.code;
     roomCode = m.code;
+    flow = 'friends';
     setTv(m.tv);
     const is2v2 = m.mode === '2v2';
     // While the room's series runs, the lobby controls are parked: a late
     // joiner just waits here for the next game.
     const inSeries = m.phase === 'series';
     const meHost = m.players.some((p) => p.you && p.host) && !inSeries;
-    document.getElementById('partyWait')!.classList.toggle('hidden', !inSeries);
+    $('partyWait').classList.toggle('hidden', !inSeries);
 
     // Mode toggle: reflect server state; only the host can click it.
     document.querySelectorAll('#modeRow .diff').forEach((d) => {
@@ -409,10 +545,14 @@ export function buildOnlineScreens(h: OnlineHooks) {
       el.style.opacity = meHost || el.dataset.mode === m.mode ? '1' : '.4';
     });
 
-    // Map picker: host chooses RANDOM or a specific game, grouped by world.
-    const sel2 = document.getElementById('partyGameSel') as HTMLSelectElement;
+    // What to play: the PARTY (5 random games) or one specific game, grouped by world.
+    const sel2 = $('partyGameSel') as HTMLSelectElement;
     sel2.disabled = !meHost;
-    sel2.innerHTML = '<option value="random">🎲 RANDOM</option>';
+    sel2.innerHTML = '';
+    const party = document.createElement('option');
+    party.value = 'random';
+    party.textContent = '🎉 PARTY · 5 GAMES';
+    sel2.appendChild(party);
     for (const f of FAMILIES) {
       const games = onlinePool(m.mode).filter((g) => g.familyId === f.id);
       if (!games.length) continue;
@@ -433,20 +573,20 @@ export function buildOnlineScreens(h: OnlineHooks) {
       const hh = HEROES.find((x) => x.key === p.heroKey) ?? HEROES[0];
       const d = document.createElement('div');
       d.className = 'vsCard' + (p.you ? ' you' : '');
-      d.innerHTML = `<img src="${heroImg(hh)}"><div class="n" style="color:${hh.col}">${p.name}${p.host ? ' 👑' : ''}${p.you ? '<br>(YOU)' : ''}</div>`;
+      d.innerHTML = `<img src="${heroImg(hh)}"><div class="n" style="color:${hh.col}">${esc(p.name)}${p.host ? ' 👑' : ''}${p.you ? '<br>(YOU)' : ''}</div>`;
       return d;
     };
 
-    const flat = document.getElementById('partyList')!;
-    const cols = document.getElementById('teamCols')!;
+    const flat = $('partyList');
+    const cols = $('teamCols');
     flat.innerHTML = '';
     cols.classList.toggle('hidden', !is2v2);
     flat.classList.toggle('hidden', is2v2);
-    (document.getElementById('teamSwitch') as HTMLElement).style.display = is2v2 ? '' : 'none';
+    ($('teamSwitch') as HTMLElement).style.display = is2v2 ? '' : 'none';
 
     if (is2v2) {
       for (const t of [0, 1]) {
-        const col = document.getElementById('teamCol' + t)!;
+        const col = $('teamCol' + t);
         col.querySelectorAll('.vsCard').forEach((e) => e.remove());
         for (const p of m.players.filter((q) => q.team === t)) col.appendChild(makeCard(p));
       }
@@ -454,22 +594,28 @@ export function buildOnlineScreens(h: OnlineHooks) {
       for (const p of m.players) flat.appendChild(makeCard(p));
     }
 
-    const start = document.getElementById('partyStart') as HTMLButtonElement;
+    const start = $('partyStart') as HTMLButtonElement;
     start.style.display = meHost ? '' : 'none';
+    start.textContent = m.gameId && m.gameId !== 'random' ? 'START GAME ▶' : 'START PARTY ▶';
     // The room is a lobby again (the results time ran out, or someone tapped
     // BACK TO PARTY ROOM): everyone lands in the party room, same code.
-    if (m.phase === 'lobby' && (visible('scrOnlineOver') || visible('scrSeries'))) {
+    if (m.phase === 'lobby' && (visible('scrOnlineOver') || visible('scrSeries') || visible('scrResult'))) {
       haltMatch();
       stopCountdown();
+      hideAfkPrompt();
       showOnline('scrParty');
     }
   };
   net.cb.onMatchStart = (m) => {
     mySlot = m.youSlot;
+    cancelPlay();
     stopCountdown();
     hideReconnect();
+    hideAfkPrompt();
     setTv(m.tv);
     markLive(true);
+    local = null;
+    seriesPlayers = m.players;
     // Back in the SAME running game after a short drop: keep the scene on
     // screen, the controller only clears its snapshot buffer and prediction.
     const same = lastStart && lastStart.gameId === m.gameId && lastStart.youSlot === m.youSlot && lastStart.gameNum === m.gameNum;
@@ -484,23 +630,25 @@ export function buildOnlineScreens(h: OnlineHooks) {
   net.cb.onDisconnect = () => {
     // Closed on purpose, or a first connect attempt (which retries by itself).
     if (!net.socket || !net.me) return;
-    if (queueTick) { clearInterval(queueTick); queueTick = null; }
+    // PLAY was still looking for players: no waiting, no message — the same party starts against bots.
+    if (finding && visible('scrQueue')) { net.close(); goOffline(finding); return; }
     // On the title or playing offline there is nothing to hold on to: drop the
-    // connection quietly; the next PLAY ONLINE signs in again.
+    // connection quietly; the next PLAY signs in again.
     if (!onlineFlowActive()) { net.close(); return; }
     // In the online flow: keep everything on screen and wait for the re-connect.
     // The server holds the seat (a bot plays it) and hands it back in onReady.
+    hideAfkPrompt();
     showReconnect();
   };
   net.cb.onReady = (w, again) => {
-    if (!again) return; // the first sign-in is handled by enterOnline()
+    if (!again) return; // the first sign-in is handled by startPlay() / enterOnline()
     hideReconnect();
     if (w.resumed) return; // the series messages that follow repaint the right screen
     net.setHero(hero.key);
     // Not in a series (or the server no longer has it): put the player back
     // where they were — the queue and a party lobby are simply re-entered.
-    if (visible('scrQueue')) { queueSince = Date.now(); net.joinQueue(); return; }
-    const wasInSeries = liveMatch || visible('scrSeries') || visible('scrOnlineOver');
+    if (visible('scrQueue')) { net.joinQueue(); return; }
+    const wasInSeries = liveMatch || visible('scrSeries') || visible('scrResult') || visible('scrOnlineOver');
     if (visible('scrParty') || (wasInSeries && roomCode)) { rejoinParty(wasInSeries); return; }
     if (wasInSeries) seriesLost();
   };
@@ -512,18 +660,28 @@ export function buildOnlineScreens(h: OnlineHooks) {
   setTimeout(resumeOnBoot, 0);
 }
 
-/** The series this device was in is gone (away too long, or an old server): say so, back to the online home. */
+function pickHero(h: Hero) {
+  hero = h;
+  setPartyHero(h); // remembered: PLAY uses it next time without asking
+  markHero();
+  net.setHero(h.key);
+}
+function markHero() {
+  hero = partyHero();
+  document.querySelectorAll<HTMLElement>('#onlineCharGrid .cc, #findHeroGrid .cc').forEach((e) => e.classList.toggle('sel', e.dataset.hero === hero.key));
+}
+
+/** The series this device was in is gone (away too long, or an old server): say so. */
 function seriesLost() {
   haltMatch();
   stopCountdown();
-  showOnline('scrOnlineHome');
-  refreshWho();
-  notice('📡 You were away too long — that series ended without you. Start a new one!');
+  afterLeave();
+  notice('📡 You were away too long — that party ended without you. Start a new one!');
 }
 
 /** After a re-connect: walk back into the party room we were in (it keeps its code). */
 async function rejoinParty(wasInSeries: boolean) {
-  const code = roomCode || (document.getElementById('partyCode')!.textContent ?? '');
+  const code = roomCode || ($('partyCode').textContent ?? '');
   const ok = code ? await net.joinRoom(code) : null;
   if (ok) {
     if (wasInSeries) { haltMatch(); stopCountdown(); }
@@ -568,11 +726,11 @@ async function joinPartyCode(code: string) {
   net.setHero(hero.key);
   const ok = await net.joinRoom(code.trim().toUpperCase());
   if (ok) {
-    document.getElementById('partyCode')!.textContent = ok;
+    $('partyCode').textContent = ok;
     showOnline('scrParty');
   } else {
     showOnline('scrOnlineHome');
-    setErr('Room not found (or already started / full).');
+    setErr('Room not found (or it is full).');
   }
 }
 
@@ -615,81 +773,193 @@ export function offerInviteJoin() {
   d.style.cssText = 'background:#FF5C8A;box-shadow:0 5px 0 #B3335A;animation:pulse 1.2s infinite alternate';
   d.textContent = `🎉 JOIN FRIEND'S PARTY (${code})`;
   d.onclick = () => { d.remove(); enterOnline(code); };
-  const title = document.getElementById('scrTitle')!;
+  const title = $('scrTitle');
   title.insertBefore(d, title.querySelector('button'));
   // Read (and remember) a ?server= from the link BEFORE the query is stripped,
-  // otherwise the invited friend is asked to type a server URL.
+  // otherwise the invited friend has no server to join on.
   resolveServerUrl();
   history.replaceState(null, '', location.pathname); // don't re-offer after reload
 }
 
-/** Entry point from the title screen: connect (asking name/server once), then show the online home. */
+// --- no server: a clear, friendly message instead of a dead end ---------------------
+/**
+ * "Online play is not switched on yet": shown when PLAY WITH FRIENDS (or the TV)
+ * cannot reach a game server. `configured` = a server address exists but did not
+ * answer, so TRY AGAIN makes sense (a sleeping free server wakes in a minute).
+ */
+export function showNoServer(configured: boolean) {
+  hideOnlineScreens();
+  hideScreens();
+  $('noSrvWhy').textContent = configured
+    ? 'The online game server did not answer. It may be asleep or switched off.'
+    : 'Playing with friends needs the online game server, and it is not running yet.';
+  $('noSrvRetry').classList.toggle('hidden', !configured);
+  $('scrNoServer').classList.remove('hidden');
+}
+
+/** PLAY WITH FRIENDS waits this long for the server before it says so (PLAY itself waits ONLINE_TRY_MS). */
+const FRIENDS_TRY_MS = 12000;
+
+/** Entry point of PLAY WITH FRIENDS: connect, then show the rooms screen (or the friendly no-server message). */
 export async function enterOnline(joinCode?: string) {
   setErr('');
-  if (net.connected) {
+  flow = 'friends';
+  cancelPlay();
+  markHero();
+  // PLAY signs in without asking for a name (the server makes one up: "Basher1234").
+  // Friends should see a real name, so ask once here.
+  const madeUp = /^Basher\d{4}$/.test(savedName() ?? '');
+  if (net.connected && !madeUp) {
     showOnline('scrOnlineHome');
     refreshWho();
     if (joinCode) await joinPartyCode(joinCode);
     return;
   }
-  let server = resolveServerUrl();
-  if (!server) {
-    const url = prompt(
-      'Server URL for online play\n(e.g. https://your-app.onrender.com — see README to deploy yours):',
-    );
-    if (!url) return;
-    rememberServerUrl(url);
-    server = resolveServerUrl();
-    if (!server) return;
-  }
-  const name = savedName() ?? prompt('Pick a player name:') ?? '';
-  const loading = document.getElementById('loading')!;
-  // Connecting overlay with a live countdown + CANCEL — a sleeping free
-  // server takes ~1 min to wake, and a dead one must never trap the player.
+  const server = resolveServerUrl();
+  if (!server) { showNoServer(false); return; }
+  const name = (!madeUp && savedName()) || prompt(t('Pick a player name:')) || savedName() || '';
+  if (net.connected) net.close(); // sign in again under the chosen name
+  const loading = $('loading');
+  // Connecting overlay with a live count + CANCEL: a dead server must never trap the player.
   loading.innerHTML =
     `<div style="display:flex;flex-direction:column;align-items:center;gap:16px;padding:0 20px;text-align:center">
       <span id="connMsg">CONNECTING…</span>
-      <span id="connSub" style="font-size:12px;opacity:.75">a sleeping free server can take up to a minute to wake</span>
+      <span id="connSub" style="font-size:12px;opacity:.75">this takes a few seconds</span>
       <button id="connCancel" style="pointer-events:auto">✕ CANCEL</button>
     </div>`;
   loading.style.display = 'flex';
-  const t0 = Date.now();
-  const tick = setInterval(() => {
-    const el = document.getElementById('connSub');
-    if (el) el.textContent = `waking the server… ${Math.round((Date.now() - t0) / 1000)}s (up to 75s)`;
-  }, 1000);
-  document.getElementById('connCancel')!.addEventListener('click', () => net.cancelConnect?.());
+  let cancelled = false;
+  $('connCancel').addEventListener('click', () => { cancelled = true; net.cancelConnect?.(); });
+  const giveUpT = setTimeout(() => net.cancelConnect?.(), FRIENDS_TRY_MS);
   try {
     const w = await net.connect(server, name);
     // This device still held a seat in a running series (it gave up waiting, or
     // the page was re-opened): the series messages that follow take over.
     if (w.resumed && !joinCode) { notice('⚡ Back in your game — your seat was held for you.', 'ok'); return; }
     if (w.resumed) net.leaveSeries();
+    net.setHero(hero.key);
     showOnline('scrOnlineHome');
     refreshWho();
     if (joinCode) await joinPartyCode(joinCode);
-  } catch (e) {
-    show('scrTitle');
-    if ((e as Error).message !== 'cancelled') {
-      store.remove('ba-server');
-      notice(
-        '🌐 Online is unavailable right now (the game server did not answer). ' +
-        'PLAY OFFLINE works — or try online again in a minute.',
-      );
-    }
+  } catch {
+    if (cancelled) show('scrTitle');
+    else showNoServer(true);
   } finally {
-    clearInterval(tick);
+    clearTimeout(giveUpT);
     loading.style.display = 'none';
     loading.textContent = 'LOADING ARENA…';
   }
 }
 
+// --- PLAY: find players, or start the same party against bots ------------------------
+/** The search that is running (null = none). A new search or CANCEL replaces it, so a late answer is ignored. */
+let finding: { hero: Hero; rivals: Hero[] } | null = null;
+let findTimers: ReturnType<typeof setTimeout>[] = [];
+/** The server did not answer a moment ago: skip the wait for the next minute. */
+let offlineUntil = 0;
+/** No game started this long after joining the queue (the server fills with bots after 5 s): play offline. */
+const QUEUE_GIVE_UP_MS = 11000;
+
+function later(fn: () => void, ms: number) {
+  findTimers.push(setTimeout(fn, ms));
+}
+function cancelPlay() {
+  for (const t of findTimers) clearTimeout(t);
+  findTimers = [];
+  finding = null;
+}
+const youSeat = (): PartySeat => ({ name: hero.name, heroKey: hero.key, bot: false, you: true });
+
+/** The four seats of the finding-players screen (missing ones are shown as "searching"). */
+function paintSeats(seats: PartySeat[]) {
+  const box = $('findSeats');
+  let html = '';
+  for (let i = 0; i < 4; i++) {
+    const s = seats[i];
+    const h = s ? HEROES.find((x) => x.key === s.heroKey) : undefined;
+    if (!s) html += `<div class="findSeat empty"><span class="pFace anon">?</span><div class="n" data-noi18n>…</div></div>`;
+    else html += `<div class="findSeat${s.you ? ' you' : ''}" style="--pc:${h?.col ?? '#8C95C4'}">` +
+      (h ? faceIcon(h, 'pFace') : '<span class="pFace anon">🙂</span>') +
+      `<div class="n">${seatNameHtml(s)}</div></div>`;
+  }
+  box.innerHTML = html;
+  attachFaces(box);
+}
+
+/**
+ * The PLAY button. Shows "finding players" with the four seats, tries the game
+ * server for a moment and — if it is not there — starts the SAME party against
+ * three bots. The player never sees an error and never has to choose.
+ */
+export async function startPlay() {
+  cancelPlay();
+  hideAfkPrompt();
+  if (local || onlineFlowActive()) { hooks.stopOffline?.(); net.leaveQueue(); net.leaveSeries(); haltMatch(); }
+  local = null;
+  flow = 'play';
+  markHero();
+  const me = { hero, rivals: pickRivals(hero) };
+  finding = me;
+  $('findSeats').classList.remove('hidden');
+  $('findHero').classList.remove('hidden');
+  $('findHeroGrid').classList.add('hidden');
+  $('queueStatus').textContent = 'Looking for players…';
+  paintSeats([youSeat()]);
+  showOnline('scrQueue');
+
+  const server = Date.now() < offlineUntil ? null : resolveServerUrl();
+  if (!server) {
+    // No server set up for this site: the bots simply take their seats.
+    later(() => { if (finding === me) goOffline(me); }, 500);
+    return;
+  }
+  if (!net.connected) {
+    const guard = setTimeout(() => net.cancelConnect?.(), ONLINE_TRY_MS);
+    let w = null;
+    try { w = await net.connect(server, savedName() ?? ''); } catch { /* not reachable: play offline */ }
+    clearTimeout(guard);
+    if (finding !== me) { if (w && !w.resumed && !onlineFlowActive()) net.close(); return; } // cancelled meanwhile
+    if (!w) { offlineUntil = Date.now() + 60000; goOffline(me); return; }
+    if (w.resumed) { finding = null; notice('⚡ Back in your game — your seat was held for you.', 'ok'); return; }
+  }
+  net.setHero(hero.key);
+  net.joinQueue();
+  // The server starts a bot-filled party within seconds. If nothing comes, do not wait for ever.
+  later(() => {
+    if (finding !== me || !visible('scrQueue')) return;
+    net.leaveQueue();
+    goOffline(me);
+  }, QUEUE_GIVE_UP_MS);
+}
+
+/** Seat the three bots one after the other, then hand over to the offline party. */
+function goOffline(me: { hero: Hero; rivals: Hero[] }) {
+  if (finding !== me) return;
+  for (const t of findTimers) clearTimeout(t);
+  findTimers = [];
+  const seats: PartySeat[] = [youSeat()];
+  const STEP = 220;
+  me.rivals.forEach((r, i) => later(() => {
+    if (finding !== me) return;
+    seats.push({ name: r.name, heroKey: r.key, bot: true, you: false });
+    paintSeats(seats);
+    $('queueStatus').textContent = `${seats.length} of 4 players found…`;
+    SFX.gem();
+  }, STEP * (i + 1)));
+  later(() => {
+    if (finding !== me) return;
+    finding = null;
+    $('queueStatus').textContent = 'Party ready!';
+    hooks.startOffline?.(me.hero, me.rivals);
+  }, STEP * 3 + 300);
+}
+
 /**
  * Dismissable notice (replaces blocking alert()s). It floats above whichever
- * screen is showing — it used to be inserted into the title screen, so a
- * notice raised on the party screen ("invite link copied") was never seen.
+ * screen is showing. `sticky` = it stays until tapped (for a player who is not
+ * looking at the phone right now).
  */
-function notice(text: string, kind: 'warn' | 'ok' = 'warn') {
+function notice(text: string, kind: 'warn' | 'ok' = 'warn', sticky = false) {
   document.getElementById('titleBanner')?.remove();
   const d = document.createElement('div');
   d.id = 'titleBanner';
@@ -703,7 +973,7 @@ function notice(text: string, kind: 'warn' | 'ok' = 'warn') {
   d.textContent = text;
   d.onclick = () => d.remove();
   document.body.appendChild(d);
-  setTimeout(() => d.remove(), kind === 'ok' ? 5000 : 12000);
+  if (!sticky) setTimeout(() => d.remove(), kind === 'ok' ? 5000 : 12000);
 }
 
 function refreshWho() {
@@ -714,105 +984,346 @@ function refreshWho() {
 const TEAM_NAMES = ['TEAM BLUE', 'TEAM RED'];
 const TEAM_COLS = ['#4DC3FF', '#FF4D4D'];
 
-// --- Best-of-5 series screens -------------------------------------------------
+// --- AFK: "are you still there?" ---------------------------------------------------
+let afkTimer: ReturnType<typeof setInterval> | null = null;
+/**
+ * The prompt over a game (idle for a while) or over a card (idle for a whole
+ * game). One tap anywhere on it answers; `onStay` tells whoever is counting.
+ */
+export function showAfkPrompt(sec: number, onStay: () => void) {
+  hideAfkPrompt();
+  const el = document.createElement('div');
+  el.id = 'afkAsk';
+  el.setAttribute('role', 'alertdialog');
+  el.innerHTML = '<div class="box"><div class="afkIc" aria-hidden="true">👋</div><b>ARE YOU STILL THERE?</b>' +
+    '<span>Tap to stay in the party.</span><button id="afkStay">TAP TO STAY</button><em id="afkSec" dir="ltr"></em></div>';
+  document.body.appendChild(el);
+  let left = Math.max(1, Math.round(sec));
+  const paint = () => { const e = document.getElementById('afkSec'); if (e) e.textContent = String(left); };
+  paint();
+  afkTimer = setInterval(() => { left = Math.max(0, left - 1); paint(); }, 1000);
+  // The answer counts on the first touch; the prompt itself stays up until the tap is over, so the
+  // tap cannot fall through to a button under it (START NOW, LEAVE PARTY on the card).
+  let answered = false;
+  const gone = () => { if (document.getElementById('afkAsk') === el) hideAfkPrompt(); };
+  const stay = (e: Event) => {
+    e.stopPropagation();
+    if (!answered) { answered = true; el.classList.add('done'); onStay(); setTimeout(gone, 400); }
+    if (e.type === 'click') gone();
+  };
+  el.addEventListener('pointerdown', stay);
+  el.addEventListener('click', stay);
+  SFX.countdown();
+}
+export function hideAfkPrompt() {
+  if (afkTimer) { clearInterval(afkTimer); afkTimer = null; }
+  document.getElementById('afkAsk')?.remove();
+}
+function onAfkWarn(m: AfkWarnMsg) {
+  if (m.sec <= 0) { hideAfkPrompt(); return; }
+  if (!liveMatch) return;
+  showAfkPrompt(m.sec, () => net.afkHere());
+  // Any real input answers it too (the server sees the input): take the prompt away then.
+  const off = () => { removeEventListener('keydown', off, true); removeEventListener('pointerdown', off, true); hideAfkPrompt(); net.afkHere(); };
+  addEventListener('keydown', off, true);
+  addEventListener('pointerdown', off, true);
+}
+/** The server gave this seat to a bot: back to the title with a message that waits for the player. */
+function onAfkRemoved() {
+  haltMatch();
+  stopCountdown();
+  hideAfkPrompt();
+  hideReconnect();
+  net.leaveQueue();
+  liveMatch = false;
+  local = null;
+  markLive(false);
+  setTv(0);
+  roomCode = '';
+  hideOnlineScreens();
+  SFX.playMusic('menu');
+  show('scrTitle');
+  notice('😴 You were away, so a bot took your seat. Tap PLAY to jump back in!', 'ok', true);
+}
+/** Offline: nobody touched the controls — the party stops here instead of the bots playing alone. */
+export function showAway() {
+  local = null;
+  stopCountdown();
+  hideAfkPrompt();
+  hideOnlineScreens();
+  hideScreens();
+  SFX.playMusic('menu');
+  $('scrAway').classList.remove('hidden');
+}
+
+/** A seat changed hands while the party runs: keep the names current and say it once. */
+function onSeat(m: SeatUpdateMsg) {
+  seriesPlayers = m.players;
+  if (m.slot === mySlot) return;
+  const who = m.name;
+  if (m.kind === 'afk') toast(`🤖 A bot is now playing for ${who}`);
+  else if (m.kind === 'away') toast(`📡 ${who} lost the connection — a bot is filling in`);
+  else if (m.kind === 'back') toast(`👋 ${who} is back`);
+  else if (m.kind === 'left') toast(`🚪 ${who} left — a bot plays on`);
+  // The card on screen shows the seats: repaint its standings with the new names.
+  if (visible('scrSeries') && lastCard) { lastCard.seats = seatsOf(m.players); paintStandings(lastCard); }
+}
+/** A short line at the top of the screen that goes away by itself (does not block the game). */
+function toast(text: string) {
+  document.getElementById('partyToast')?.remove();
+  const d = document.createElement('div');
+  d.id = 'partyToast';
+  d.setAttribute('role', 'status');
+  d.textContent = text;
+  document.body.appendChild(d);
+  setTimeout(() => d.remove(), 3500);
+}
+
+// --- the party screens ---------------------------------------------------------------
 
 function reactBarHtml(id: string): string {
   const btns = REACTIONS.map((e) =>
     `<button class="reactBtn" data-emoji="${e}" style="pointer-events:auto;background:rgba(20,28,54,.85);border:1px solid rgba(255,255,255,.28);color:#fff;font-family:Bungee,system-ui,sans-serif;font-size:16px;border-radius:12px;padding:8px 13px;cursor:pointer;">${e}</button>`,
   ).join('');
-  return `<div id="${id}" class="reactBar" style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:12px;">${btns}</div>`;
+  return `<div id="${id}" class="reactBar" data-noi18n style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:12px;">${btns}</div>`;
 }
 
-function seriesScoreHtml(mode: string, score: number[], players: SeriesNextMsg['players']): string {
-  if (mode === '2v2') {
-    return `<div style="display:flex;gap:14px;justify-content:center;align-items:center;font-family:Bungee,system-ui,sans-serif;font-size:22px;">
-      <span style="color:${TEAM_COLS[0]}">BLUE ${score[0] ?? 0}</span><span style="opacity:.55">–</span>
-      <span style="color:${TEAM_COLS[1]}">${score[1] ?? 0} RED</span></div>`;
-  }
-  return `<div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">` +
-    players.map((p, i) => {
-      const hh = HEROES.find((x) => x.key === p.heroKey) ?? HEROES[0];
-      return `<span style="background:rgba(20,28,54,.7);border-radius:10px;padding:4px 9px;color:${hh.col};font-size:12px;">${p.name.split(' ')[0]} ${score[i] ?? 0}🏆</span>`;
-    }).join('') + `</div>`;
+const heroOf = (key: string) => HEROES.find((x) => x.key === key) ?? HEROES[0];
+/** "Zap (bot)" → "Zap": the 🤖 mark says it is a bot. */
+const plainName = (s: PartySeat) => (s.bot ? s.name.replace(/\s*\(bot\)$/i, '') : s.name);
+/** Name as shown on the party screens: 🤖 for a bot, a YOU tag for the local player. */
+function seatNameHtml(s: PartySeat): string {
+  return `<span dir="auto" data-noi18n>${esc(plainName(s))}</span>${s.bot ? ' 🤖' : ''}${s.you ? ' <i class="youTag">YOU</i>' : ''}`;
 }
+/** "playing for Sara" under a bot that took over a human's seat. */
+function forHtml(s: PartySeat): string {
+  return s.bot && s.forName ? `<small class="pFor"><span>playing for</span> <b dir="auto" data-noi18n>${esc(s.forName)}</b></small>` : '';
+}
+function seatsOf(players: MatchPlayerInfo[]): PartySeat[] {
+  return players.map((p) => ({ name: p.name, heroKey: p.heroKey, bot: p.bot, you: p.slot === mySlot, forName: p.forName, team: p.team }));
+}
+
+/** The standings strip of the card: four seats, best first, with their points. */
+function paintStandings(v: PartyCardView) {
+  const box = $('serScore');
+  if (v.mode === '2v2') {
+    box.className = 'serScore';
+    box.innerHTML = `<div class="pTeams">` + [0, 1].map((t) =>
+      `<div class="pTeam" style="--pc:${TEAM_COLS[t]}"><b>${TEAM_NAMES[t]}</b>` +
+      `<span>${v.seats.filter((s) => s.team === t).map((s) => seatNameHtml(s)).join(' + ')}</span><em dir="ltr">${v.points[t] ?? 0}</em></div>`).join('') + `</div>`;
+    return;
+  }
+  const order = v.gameNum > 1 ? rankParty(v.points, v.firsts, v.lastOrder) : v.seats.map((_, i) => i);
+  const top = v.gameNum > 1 ? Math.max(...v.points) : -1;
+  box.className = 'serScore pStand';
+  box.innerHTML = order.map((i) => {
+    const s = v.seats[i];
+    const h = heroOf(s.heroKey);
+    const lead = (v.points[i] ?? 0) === top && top > 0;
+    return `<div class="pSeat${s.you ? ' you' : ''}${lead ? ' lead' : ''}" style="--pc:${h.col}">${faceIcon(h, 'pFace')}` +
+      `<div class="n">${seatNameHtml(s)}</div>${forHtml(s)}<em dir="ltr">${v.points[i] ?? 0}</em></div>`;
+  }).join('');
+  attachFaces(box);
+}
+
+let lastCard: PartyCardView | null = null;
+/**
+ * The HOW TO PLAY card before each game: "GAME 2 OF 5", the standings so far,
+ * the existing move / goal / win / tip card and a countdown. `on` is given by an
+ * offline party (which also may skip the wait); online the server decides.
+ */
+export function showPartyCard(v: PartyCardView, on: PartyHandlers | null = null) {
+  local = on;
+  lastCard = v;
+  const def = gameById(v.gameId);
+  $('serTitle').textContent = `GAME ${v.gameNum} OF ${v.ofN}`;
+  $('serTitle').classList.toggle('hidden', v.ofN <= 1);
+  paintStandings(v);
+  $('serGame').innerHTML = howToCardHtml(def.id, def.icon, def.name);
+  $('serSkip').classList.toggle('hidden', !on?.skip);
+  $('serReact').style.display = on ? 'none' : 'flex';
+  startCountdown(v.inSec);
+  showOnline('scrSeries');
+  $('scrSeries').scrollTop = 0;
+  if (v.askStay) showAfkPrompt(v.inSec, () => (on?.stay ? on.stay() : net.afkHere()));
+  else hideAfkPrompt();
+}
+
+/** The quick result after each game: who finished where and the points it paid. Drawn over the victory parade. */
+export function showPartyResult(v: PartyResultView, on: PartyHandlers | null = null) {
+  local = on;
+  stopCountdown();
+  hideAfkPrompt();
+  const def = gameById(v.gameId);
+  $('resGameNum').textContent = `GAME ${v.gameNum} OF ${v.ofN}`;
+  $('resGameNum').classList.toggle('hidden', v.ofN <= 1);
+  $('resTitle').innerHTML = `<span>${def.icon}</span> <b>${esc(gameName(def.id, def.name)).toUpperCase()}</b>`;
+  const list = $('resRows');
+  list.innerHTML = v.rows.map((r, i) => {
+    const s = v.seats[r.seat];
+    const h = heroOf(s.heroKey);
+    // 2 v 2: both players of a team share the place.
+    const place = v.mode === '2v2' ? (s.team === v.winnerTeam ? 0 : 1) : i;
+    const team = v.mode === '2v2' ? ` <i class="pTeamDot" style="background:${TEAM_COLS[(s.team ?? 0) % 2]}"></i>` : '';
+    return `<div class="resRow${place === 0 ? ' first' : ''}${s.you ? ' you' : ''}" style="--i:${i};--pc:${h.col}">` +
+      `<b class="rk rk${place + 1}">${place + 1}</b>${faceIcon(h)}` +
+      `<div class="rn" style="color:${h.col}">${seatNameHtml(s)}${team}${forHtml(s)}<small class="pLabel">${esc(r.label)}</small></div>` +
+      `<div class="rs" dir="ltr">+${r.pts}</div></div>`;
+  }).join('');
+  attachFaces(list);
+  const line = $('resNextLine');
+  let left = Math.max(1, Math.round(v.inSec));
+  const say = () => { line.textContent = v.last ? `Final results in ${left}…` : `Next game in ${left}…`; };
+  say();
+  countdownTimer = setInterval(() => { left = Math.max(0, left - 1); if (left > 0) say(); else stopCountdown(); }, 1000);
+  $('resNext').classList.toggle('hidden', !on?.next);
+  // Not showOnline(): the finished game's victory parade keeps running behind this see-through screen.
+  hideScreens();
+  $('scrResult').classList.remove('hidden');
+}
+
+/** The final podium: top 3 on the steps (gold / silver / bronze), 4th below, then PLAY AGAIN and HOME. */
+export function showPartyPodium(v: PartyPodiumView, on: PartyHandlers | null = null) {
+  local = on;
+  stopCountdown();
+  hideAfkPrompt();
+  const teams = v.mode === '2v2';
+  const mine = v.seats.findIndex((s) => s.you);
+  const myPlace = mine < 0 ? -1 : teams ? (v.seats[mine].team === v.winnerTeam ? 0 : 1) : v.order.indexOf(mine);
+  const youWon = myPlace === 0;
+  const titleEl = $('onlineOverTitle');
+  if (teams) {
+    titleEl.textContent = (youWon ? '🏆 ' : '') + (TEAM_NAMES[v.winnerTeam] ?? 'TEAM') + ' WIN THE PARTY!';
+    titleEl.style.color = TEAM_COLS[v.winnerTeam] ?? '';
+  } else {
+    titleEl.textContent = ['🏆 YOU WIN THE PARTY!', '🥈 2ND PLACE!', '🥉 3RD PLACE!', '4TH PLACE'][myPlace] ?? 'PARTY OVER';
+    titleEl.style.color = '';
+  }
+  titleEl.className = youWon ? 'win' : myPlace === 3 ? 'lose' : 'mid';
+  $('onlineOverSub').textContent = (v.games > 1 ? `${v.games} games played` : 'Game over') + (v.xp ? ` · +${v.xp} XP` : '');
+
+  const pod = $('partyPodium');
+  const list = $('onlineResList');
+  list.innerHTML = '';
+  list.className = 'pBelow';
+  const ptsOf = (seat: number) => (teams ? v.points[v.seats[seat].team ?? 0] : v.points[seat]) ?? 0;
+  const row = (seat: number, place: number) => {
+    const s = v.seats[seat];
+    const h = heroOf(s.heroKey);
+    const team = teams ? ` <i class="pTeamDot" style="background:${TEAM_COLS[(s.team ?? 0) % 2]}"></i>` : '';
+    return `<div class="resRow${place === 0 ? ' first' : ''}${s.you ? ' you' : ''}" style="--pc:${h.col}"><b class="rk rk${place + 1}">${place + 1}</b>${faceIcon(h)}` +
+      `<div class="rn" style="color:${h.col}">${seatNameHtml(s)}${team}${forHtml(s)}</div><div class="rs">${ptsOf(seat)} pts</div></div>`;
+  };
+  if (teams) {
+    // Two teams: a podium of three makes no sense — the winners, then the others.
+    pod.classList.add('hidden');
+    pod.innerHTML = '';
+    list.innerHTML = v.order.map((seat) => row(seat, v.seats[seat].team === v.winnerTeam ? 0 : 1)).join('');
+  } else {
+    pod.classList.remove('hidden');
+    list.innerHTML = v.order.slice(3).map((seat, i) => row(seat, 3 + i)).join('');
+  }
+  attachFaces(list);
+
+  const rb = $('onlineRematch') as HTMLButtonElement;
+  rb.disabled = false;
+  rb.textContent = '🔁 PLAY AGAIN';
+  const inRoom = !!v.room;
+  $('onlineToParty').classList.toggle('hidden', !inRoom);
+  $('onlineFindNew').textContent = inRoom ? '🚪 LEAVE PARTY' : '🏠 HOME';
+  $('endReact').style.display = on ? 'none' : 'flex';
+  $('rematchStatus').textContent = on ? '' : inRoom
+    ? `Everyone must tap PLAY AGAIN — or the party returns to its room in ${v.lobbyInSec ?? 30}s.`
+    : 'A new party with the same players starts when everyone taps PLAY AGAIN.';
+  showOnline('scrOnlineOver');
+  $('scrOnlineOver').scrollTop = 0;
+  // After showOnline(): it stops the hero-select renderer, the podium restarts it with live posed heroes.
+  if (!teams) {
+    mountPodium(pod, v.order.slice(0, 3).map((seat) => {
+      const s = v.seats[seat];
+      return { hero: heroOf(s.heroKey), name: plainName(s) + (s.bot ? ' 🤖' : ''), you: s.you, sub: `${ptsOf(seat)} pts` };
+    }), v.order.length);
+  }
+  const first = v.seats[v.order[0]];
+  const col = first ? heroOf(first.heroKey).col : '#FFD23F';
+  confetti($('partyConfetti'), [col, '#FFD23F', '#FFFFFF', col], youWon ? 60 : 30);
+}
+
+// --- the online party: the server's messages drive the same screens ------------------
 
 function renderIntermission(m: SeriesNextMsg) {
+  const fromQueue = !!finding && visible('scrQueue');
+  cancelPlay();
   haltMatch(); // halt the just-finished game's 3D during the countdown
   hideReconnect();
   markLive(true);
   setTv(m.tv);
-  if (m.room) roomCode = m.room;
+  if (m.room) { roomCode = m.room; flow = 'friends'; }
   if (typeof m.youSlot === 'number') mySlot = m.youSlot; // back after a drop / reload
-  seriesPlayers = m.players;
-  const def = gameById(m.nextGameId);
-  document.getElementById('serTitle')!.textContent = `GAME ${m.gameNum} / ${m.ofN}`;
-  // Same HOW TO PLAY card as the offline versus screen; the server countdown
-  // below is the reading time.
-  document.getElementById('serGame')!.innerHTML = howToCardHtml(def.id, def.icon, def.name);
-  document.getElementById('serScore')!.innerHTML = seriesScoreHtml(m.mode, m.score, m.players);
-  const last = document.getElementById('serLast') as HTMLElement;
-  if (m.lastRanking && m.lastRanking.length) {
-    last.textContent = m.mode === '2v2'
-      ? `${TEAM_NAMES[m.lastWinnerTeam ?? 0]} took the last game.`
-      : `${m.lastRanking[0].name} won the last game.`;
-    last.style.display = '';
-  } else {
-    last.style.display = 'none';
+  else if (m.gameNum === 1) {
+    // A fresh party: find our seat by name + hero (match:start confirms it).
+    const me = m.players.findIndex((p) => !p.bot && p.name === net.me?.name && p.heroKey === hero.key);
+    const any = m.players.findIndex((p) => !p.bot && p.name === net.me?.name);
+    mySlot = me >= 0 ? me : any >= 0 ? any : mySlot;
   }
-  startCountdown(m.inSec);
-  showOnline('scrSeries');
+  seriesPlayers = m.players;
+  const deadline = Date.now() + m.inSec * 1000;
+  const view = (): PartyCardView => ({
+    gameNum: m.gameNum, ofN: m.ofN, gameId: m.nextGameId, mode: m.mode, seats: seatsOf(m.players),
+    points: m.points ?? m.score, firsts: m.score, lastOrder: (m.lastRanking ?? []).map((r) => (m.mode === '2v2' ? r.team : r.slot)),
+    inSec: Math.max(1, Math.round((deadline - Date.now()) / 1000)), askStay: !!m.afk?.includes(mySlot),
+  });
+  if (fromQueue && m.gameNum === 1) {
+    // Show who sits in the four seats for a moment, then the first card.
+    paintSeats(seatsOf(m.players));
+    $('queueStatus').textContent = 'Party ready!';
+    $('findHero').classList.add('hidden');
+    SFX.gem();
+    const t = setTimeout(() => { if (visible('scrQueue')) showPartyCard(view()); }, 900);
+    findTimers.push(t);
+    return;
+  }
+  showPartyCard(view());
+}
+
+function renderGameResult(m: PartyResultMsg) {
+  hideReconnect();
+  markLive(true);
+  if (typeof m.youSlot === 'number') { mySlot = m.youSlot; haltMatch(); } // back after a drop: nothing is running behind
+  seriesPlayers = m.players;
+  showNetChip(false);
+  showPartyResult({
+    gameNum: m.gameNum, ofN: m.ofN, gameId: m.gameId, mode: m.mode, seats: seatsOf(m.players),
+    rows: m.ranking.map((r) => ({ seat: r.slot, pts: r.pts, label: r.label })), winnerTeam: m.winnerTeam, inSec: m.inSec, last: m.last,
+  });
 }
 
 function renderSeriesEnd(m: SeriesEndMsg) {
   haltMatch();
-  stopCountdown();
   hideReconnect();
   markLive(true);
   if (typeof m.youSlot === 'number') mySlot = m.youSlot; // back after a drop / reload
   seriesPlayers = m.players;
-  const myTeam = m.players[mySlot]?.team ?? 0;
-  const topSlot = [...m.standings].sort((a, b) => b.wins - a.wins)[0]?.slot;
-  const youWon = m.mode === '2v2' ? myTeam === m.winnerTeam : topSlot === mySlot;
+  const teams = m.mode === '2v2';
+  const order = m.standings.map((r) => r.slot);
+  const youWon = teams ? m.players[mySlot]?.team === m.winnerTeam : order[0] === mySlot;
   const myHero = m.players[mySlot]?.heroKey ?? hero.key;
   (youWon ? characterVoice.victory(myHero) : characterVoice.losing(myHero)).catch(() => {});
-  const titleEl = document.getElementById('onlineOverTitle')!;
-  titleEl.textContent = m.mode === '2v2'
-    ? (youWon ? '🏆 ' : '') + TEAM_NAMES[m.winnerTeam] + ' WIN THE SERIES!'
-    : youWon ? '🏆 YOU WIN THE SERIES!' : 'SERIES OVER';
-  (titleEl as HTMLElement).style.color = m.mode === '2v2' ? TEAM_COLS[m.winnerTeam] : '';
-  document.getElementById('onlineOverSub')!.textContent = m.mode === '2v2'
-    ? `Final: BLUE ${m.score[0]} – ${m.score[1]} RED`
-    : 'Best of 5 complete.';
-  const list = document.getElementById('onlineResList')!;
-  list.className = '';
-  list.innerHTML = '';
-  [...m.standings].sort((a, b) => b.wins - a.wins).forEach((r, i) => {
-    const hh = HEROES.find((x) => x.key === r.heroKey) ?? HEROES[0];
-    const d = document.createElement('div');
-    d.className = 'resRow' + (i === 0 ? ' first' : '');
-    const teamChip = m.mode === '2v2' ? `<span style="color:${TEAM_COLS[r.team]};font-size:10px"> ${TEAM_NAMES[r.team]}</span>` : '';
-    d.innerHTML = `<img src="${heroImg(hh)}"><div class="rn" style="color:${hh.col}">${i + 1}. ${r.name}${r.slot === mySlot ? ' (YOU)' : ''}${teamChip}</div><div class="rs">${r.wins} 🏆</div>`;
-    list.appendChild(d);
+  // An older server sends wins only: they stand in for the points.
+  const points = m.points ?? (teams ? m.score : m.players.map((_, i) => m.standings.find((r) => r.slot === i)?.wins ?? 0));
+  showPartyPodium({
+    mode: m.mode, seats: seatsOf(m.players), order, points, games: m.games ?? 5, winnerTeam: m.winnerTeam,
+    xp: m.standings.find((r) => r.slot === mySlot)?.xp, room: m.room, lobbyInSec: m.lobbyInSec,
   });
-  (list as HTMLElement).style.cssText = 'display:flex;flex-direction:column;gap:8px';
-  const rb = document.getElementById('onlineRematch') as HTMLButtonElement;
-  rb.disabled = false; rb.textContent = '🔁 REMATCH';
-  // A party room outlives its series: it becomes a lobby again by itself.
-  const inRoom = !!m.room;
-  document.getElementById('onlineToParty')!.classList.toggle('hidden', !inRoom);
-  document.getElementById('onlineFindNew')!.textContent = inRoom ? '🚪 LEAVE PARTY' : '🔎 FIND NEW GAME';
-  document.getElementById('rematchStatus')!.textContent = inRoom
-    ? `Everyone must accept to rematch — or the party returns to its room in ${m.lobbyInSec ?? 30}s.`
-    : 'Everyone must accept to run another 5-game series.';
-  showOnline('scrOnlineOver');
 }
 
 function updateRematch(m: RematchUpdateMsg) {
+  if (local) return;
   const voted = m.votedSlots.length, need = Math.max(1, m.humanSlots.length);
   const rb = document.getElementById('onlineRematch') as HTMLButtonElement | null;
-  if (rb) rb.textContent = `🔁 REMATCH (${voted}/${need})`;
+  if (rb) rb.textContent = `🔁 PLAY AGAIN (${voted}/${need})`;
   const status = document.getElementById('rematchStatus');
-  if (status) status.textContent = `Rematch: ${voted}/${need} accepted.`;
+  if (status && voted > 0) status.textContent = `Play again: ${voted}/${need} ready.`;
 }
 
 function popReaction(m: ReactionShowMsg) {
@@ -835,7 +1346,7 @@ function startCountdown(sec: number) {
     if (!e) return;
     e.textContent = t;
     // 3-2-1: the big popping digits + beeps of the offline countdown. GO! itself
-    // is shown over the arena when the server's match message arrives.
+    // is shown over the arena when the game starts.
     const last3 = n > 0 && n <= 3;
     e.classList.toggle('count3', last3);
     if (last3) { e.style.animation = 'none'; void e.offsetWidth; e.style.animation = ''; SFX.countdown(); }
@@ -852,22 +1363,38 @@ function stopCountdown() {
   if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
 }
 
+/** Hide the party screens (an offline party is about to start its game). */
+export function clearPartyScreens() {
+  stopCountdown();
+  hideAfkPrompt();
+  hideOnlineScreens();
+}
+
 /** Title-screen LEADERBOARD: fetch the top players from the game server. */
 export async function showLeaderboard() {
   hideScreens();
-  document.getElementById('scrBoard')!.classList.remove('hidden');
-  const list = document.getElementById('boardList')!;
-  const note = (t: string) => { list.innerHTML = `<p class="tag">${t}</p>`; };
+  $('scrBoard').classList.remove('hidden');
+  const list = $('boardList');
+  // Without a server there is no board to show: say so plainly, and offer what does work.
+  const off = (configured: boolean) => {
+    list.innerHTML = `<div class="noSrvIc" aria-hidden="true">📡</div><p class="tag"><b>${configured ? 'The leaderboard is not answering right now' : 'Online play is not switched on yet'}</b></p>` +
+      `<p class="tag">${configured ? 'Please try again in a minute.' : 'The leaderboard arrives together with online play.'}</p>` +
+      `<p class="tag">You can still play: tap PLAY for a party of 5 games against bots.</p>`;
+    $('boardTag').classList.add('hidden');
+    $('boardPlay').classList.remove('hidden');
+  };
+  $('boardTag').classList.remove('hidden');
+  $('boardPlay').classList.add('hidden');
   const server = resolveServerUrl();
-  if (!server) { note('The leaderboard lives on the online server, which is not set up for this site yet.'); return; }
-  note('Loading…');
+  if (!server) { off(false); return; }
+  list.innerHTML = '<p class="tag">Loading…</p>';
   try {
     const ctl = new AbortController();
-    const to = setTimeout(() => ctl.abort(), 8000);
+    const to = setTimeout(() => ctl.abort(), 6000);
     const res = await fetch(`${server.replace(/\/$/, '')}/leaderboard`, { signal: ctl.signal });
     clearTimeout(to);
     const rows: { name: string; wins: number; games: number; bestStreak: number; streak: number }[] = (await res.json()).rows;
-    if (!rows.length) { note('No ranked games yet — be the first to win a series!'); return; }
+    if (!rows.length) { list.innerHTML = '<p class="tag">No parties finished yet — be the first to win one!</p>'; return; }
     list.innerHTML = '';
     rows.forEach((r, i) => {
       const d = document.createElement('div');
@@ -883,6 +1410,6 @@ export async function showLeaderboard() {
       list.appendChild(d);
     });
   } catch {
-    note('Could not reach the server right now. Try again in a minute.');
+    off(true);
   }
 }

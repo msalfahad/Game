@@ -3,6 +3,7 @@ import { preloadCharModel } from '../game/char3d';
 import type {
   InputMsg, MatchEndMsg, MatchStartMsg, QueueUpdateMsg, ReactionShowMsg, RematchUpdateMsg,
   RoomUpdateMsg, SeriesEndMsg, SeriesNextMsg, StateMsg, TvClosedMsg, TvJoinAck, WelcomeMsg,
+  AfkRemovedMsg, AfkWarnMsg, PartyResultMsg, SeatUpdateMsg,
 } from './protocol';
 import { store } from '../core/storage';
 
@@ -91,6 +92,13 @@ export interface NetCallbacks {
   onSeriesEnd?: (m: SeriesEndMsg) => void;
   onReaction?: (m: ReactionShowMsg) => void;
   onRematch?: (m: RematchUpdateMsg) => void;
+  // PARTY (round 4): the quick result after each game, seats changing hands, the AFK rule.
+  onPartyResult?: (m: PartyResultMsg) => void;
+  onSeat?: (m: SeatUpdateMsg) => void;
+  onAfkWarn?: (m: AfkWarnMsg) => void;
+  onAfkRemoved?: (m: AfkRemovedMsg) => void;
+  /** The others started a new party without this device (it did not tap PLAY AGAIN in time). */
+  onSeriesClosed?: () => void;
   // TV mode (src/ui/tv.ts): fired after every sign-in, including automatic
   // re-connects, and when the watched series closed because every player left.
   // `again` = this is a re-connect of a session that was signed in before.
@@ -241,6 +249,11 @@ export class Net {
       socket.on('series:end', (m: SeriesEndMsg) => this.cb.onSeriesEnd?.(m));
       socket.on('reaction:show', (m: ReactionShowMsg) => this.cb.onReaction?.(m));
       socket.on('rematch:update', (m: RematchUpdateMsg) => this.cb.onRematch?.(m));
+      socket.on('party:result', (m: PartyResultMsg) => this.cb.onPartyResult?.(m));
+      socket.on('seat:update', (m: SeatUpdateMsg) => this.cb.onSeat?.(m));
+      socket.on('afk:warn', (m: AfkWarnMsg) => this.cb.onAfkWarn?.(m));
+      socket.on('afk:removed', (m: AfkRemovedMsg) => this.cb.onAfkRemoved?.(m));
+      socket.on('series:closed', () => this.cb.onSeriesClosed?.());
       socket.on('tv:closed', (m: TvClosedMsg) => this.cb.onTvClosed?.(m));
       socket.on('disconnect', (reason: string) => {
         if (socket !== this.socket) return;
@@ -305,6 +318,10 @@ export class Net {
   }
   leaveSeries() {
     this.socket?.emit('series:leave');
+  }
+  /** "I am still here": answers the AFK question of a card or a game. */
+  afkHere() {
+    this.socket?.emit('afk:here');
   }
 
   // --- TV mode: a big screen that watches a room without taking a seat ---------
